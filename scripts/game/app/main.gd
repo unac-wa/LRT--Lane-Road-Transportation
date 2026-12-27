@@ -198,7 +198,7 @@ func _process_frame(_delta: float) -> void:
 	# @AI:WHY first: autosave keeps ticking even while the cursor is over the HUD
 	_flush_shape_preview()
 	if not _shape_drag_active() and not hud.is_dragging_wait_curve():
-		_buildings.refresh_roads()
+		_buildings.refresh_roads(true)
 	_tick_autosave()
 	if _radial_pending and not _radial_shown and Time.get_ticks_msec() - _right_press_time >= 300:
 		_open_context_wheel()

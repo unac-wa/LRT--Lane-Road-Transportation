@@ -11,6 +11,8 @@ const PATH_Y := MeshContext.ROAD_Y
 
 var _instances := {}
 var _gardens := Node3D.new()
+var _garden_cache := {}
+var _pending_gardens: Array[Dictionary] = []
 var _paths := MeshInstance3D.new()
 var _guides := MeshInstance3D.new()
 var _draft := MeshInstance3D.new()
@@ -18,6 +20,7 @@ var _guide_material := StandardMaterial3D.new()
 
 
 func _ready() -> void:
+	set_process(false)
 	add_child(_gardens)
 	_guide_material.vertex_color_use_as_albedo = true
 	_guide_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
@@ -28,7 +31,7 @@ func _ready() -> void:
 	_draft.material_override = _guide_material
 
 
-func sync(data: Dictionary, access: Dictionary, paths_changed := true, roads: Dictionary = {}, preview: Dictionary = {}) -> void:
+func sync(data: Dictionary, access: Dictionary, paths_changed := true, roads: Dictionary = {}, preview: Dictionary = {}, stagger := false) -> void:
 	for id in _instances.keys():
 		if not data.buildings.has(id):
 			_instances[id].node.queue_free()
@@ -49,7 +52,7 @@ func sync(data: Dictionary, access: Dictionary, paths_changed := true, roads: Di
 		return
 	var preview_lines: Array = preview.get("lines", [])
 	var preview_width: float = preview.get("width", Plan.DEFAULT_SETTINGS.path_width)
-	_refresh_gardens(data, access, roads, preview_lines, preview_width)
+	_refresh_gardens(data, access, roads, preview_lines, stagger)
 	# Only access links and uncommitted preview walks are drawn here; committed
 	# walkways are main-program sidewalk road edges.
 	var surface := SurfaceBuilder.new(SurfaceBuilder.SIDEWALK_UV_SCALE)
@@ -82,10 +85,13 @@ static func _signature(row: Dictionary) -> Array:
 		row.get("overrides", {})]
 
 
-func _refresh_gardens(data: Dictionary, access: Dictionary, roads: Dictionary, preview_lines: Array, preview_width: float) -> void:
-	for garden in _gardens.get_children():
-		garden.queue_free()
+func _refresh_gardens(data: Dictionary, access: Dictionary, roads: Dictionary, preview_lines: Array, stagger: bool) -> void:
+	_cancel_gardens()
 	var blocks: Array = data.blocks.values().filter(func(b: Dictionary) -> bool: return b.settings.has("profile"))
+	for id in _garden_cache.keys():
+		if not data.blocks.has(id) or not data.blocks[id].settings.has("profile"):
+			_garden_cache[id].node.queue_free()
+			_garden_cache.erase(id)
 	if blocks.is_empty():
 		return
 	var obstacles: Array = []
@@ -93,8 +99,13 @@ func _refresh_gardens(data: Dictionary, access: Dictionary, roads: Dictionary, p
 		obstacles.append(row.footprint)
 	for link: Dictionary in access.links:
 		obstacles.append(link.corridor)
-	obstacles.append_array(roads.get("obstacles", []))
 	var bounds := Plan._bounds_for(obstacles)
+	var road_shapes: Array = roads.get("obstacles", [])
+	obstacles.append_array(road_shapes)
+	if roads.get("obstacle_bounds", []).size() == road_shapes.size():
+		bounds.append_array(roads.get("obstacle_bounds", []))
+	else:
+		bounds.append_array(Plan._bounds_for(road_shapes))
 	for block: Dictionary in blocks:
 		var box := Plan.Roads._bounds(block.boundary)
 		var nearby: Array = []
@@ -110,10 +121,59 @@ func _refresh_gardens(data: Dictionary, access: Dictionary, roads: Dictionary, p
 		var paths: Array = Plan.Roads.block_paths(roads, block.get("sidewalk_edges", []), block.settings.path_width)
 		if paths.is_empty() and not preview_lines.is_empty():
 			paths = preview_lines
-		var frontage := Frontage.build(block, nearby, entries)
-		var garden := Garden.build(block, nearby, paths)
-		garden.add_child(frontage)
-		_gardens.add_child(garden)
+		# Frontage appends its own obstacles. Snapshot only the original inputs.
+		var inputs := [block.boundary, block.settings, nearby, entries, paths]
+		var cached: Dictionary = _garden_cache.get(block.id, {})
+		if not cached.is_empty():
+			if cached.inputs == inputs:
+				continue
+		var request := {"block": block, "inputs": inputs.duplicate(true), "nearby": nearby,
+			"entries": entries, "paths": paths}
+		if stagger:
+			_pending_gardens.append(request)
+			set_process(true)
+		else:
+			_build_frontage(request)
+			_install_garden(request)
+
+
+# Keep the previous garden visible until both parts of its replacement exist.
+func _process(_delta: float) -> void:
+	if _pending_gardens.is_empty():
+		set_process(false)
+		return
+	var request: Dictionary = _pending_gardens.back()
+	if not request.has("frontage"):
+		_build_frontage(request)
+	else:
+		_install_garden(_pending_gardens.pop_back())
+		set_process(not _pending_gardens.is_empty())
+
+
+func _build_frontage(request: Dictionary) -> void:
+	request.frontage = Frontage.build(request.block, request.nearby, request.entries)
+
+
+func _install_garden(request: Dictionary) -> void:
+	var garden := Garden.build(request.block, request.nearby, request.paths)
+	garden.add_child(request.frontage)
+	var id: int = request.block.id
+	if _garden_cache.has(id):
+		_garden_cache[id].node.queue_free()
+	_gardens.add_child(garden)
+	_garden_cache[id] = {"inputs": request.inputs, "node": garden}
+
+
+func _cancel_gardens() -> void:
+	for request in _pending_gardens:
+		if request.has("frontage"):
+			request.frontage.free()
+	_pending_gardens.clear()
+	set_process(false)
+
+
+func _exit_tree() -> void:
+	_cancel_gardens()
 
 
 func guides(data: Dictionary, access: Dictionary, selected: int, block_id: int, wall: int,

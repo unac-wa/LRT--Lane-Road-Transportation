@@ -20,6 +20,8 @@ var _builder: RoadMeshBuilder
 var _graph: RoadGraph
 var _roads := Roads.capture(null)
 var _published := true
+var _task := -1
+var _job: AccessJob
 var _virtual_roads := false
 var _boundary := PackedVector2Array()
 var _preview := {}
@@ -32,6 +34,14 @@ var _wall := 0
 var _angle := 0.0
 var _cursor := Vector2.INF
 var _footprint_bounds := {}
+
+
+class AccessJob:
+	var roads: Dictionary
+	var result: Dictionary
+
+	func solve(snapshot: Dictionary) -> void:
+		result = Access.solve(snapshot, roads)
 
 
 func setup(panel: PanelUI, builder: RoadMeshBuilder, graph: RoadGraph) -> void:
@@ -49,17 +59,47 @@ func _on_published() -> void:
 
 # Called after input/drag handling. A final drag frame may already have been
 # published before mouse release, so retain the notification until it settles.
-func refresh_roads() -> void:
+func refresh_roads(background := false) -> void:
+	if _task >= 0:
+		if background and not WorkerThreadPool.is_task_completed(_task):
+			return
+		_finish_access()
 	if not _published or (not active and is_empty()) or not _builder.geometry_settled():
 		return
 	_published = false
 	_virtual_roads = false
-	_roads = Roads.capture(_builder)
+	# Capture reuses mutable sidewalk spans. Only one snapshot may be solving
+	# at a time, and interactive planning always joins it before using roads.
+	var roads := Roads.capture(_builder)
+	if background and not active and _preview.is_empty() and (data.buildings.size() >= 64 or not data.blocks.is_empty()):
+		_job = AccessJob.new()
+		_job.roads = roads
+		_task = WorkerThreadPool.add_task(_job.solve.bind(data.duplicate(true)))
+		return
+	_roads = roads
 	if not _preview.is_empty():
 		_back()
 	_sync()
 	if active:
 		_status()
+
+
+func _finish_access(discard := false) -> void:
+	if _task < 0:
+		return
+	WorkerThreadPool.wait_for_task_completion(_task)
+	_task = -1
+	var completed := _job
+	_job = null
+	if discard or _published:
+		return
+	_roads = completed.roads
+	access = completed.result
+	_view.sync(data, access, true, _roads, {}, not active)
+
+
+func _exit_tree() -> void:
+	_finish_access(true)
 
 
 func is_empty() -> bool:
@@ -81,6 +121,9 @@ func activate(enabled: bool) -> void:
 
 
 func restore(snapshot: Dictionary, loading := false) -> void:
+	if _task >= 0:
+		_finish_access(true)
+		_published = true
 	_preview.clear()
 	_preview_roads.clear()
 	_preview_matches.clear()

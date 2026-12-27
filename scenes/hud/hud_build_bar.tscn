@@ -143,68 +143,68 @@ tooltip_text = "终点高度归零"
 focus_mode = 0
 text = "0"
 
-[node name="RelaxedBuild" type="CheckButton" parent="Box/HeightRow"]
+[node name="RelaxedBuild" type="CheckButton" parent="Box/HeightRow" unique_id=698868663]
 unique_name_in_owner = true
 layout_mode = 2
 tooltip_text = "关闭道路物理碰撞和建造校验，发布可生成的网格。"
 focus_mode = 0
 text = "宽松建造"
 
-[node name="RampOptions" type="Button" parent="Box/HeightRow"]
+[node name="RampOptions" type="Button" parent="Box/HeightRow" unique_id=1338319829]
 unique_name_in_owner = true
 layout_mode = 2
 focus_mode = 0
 toggle_mode = true
 text = "匝道接入"
 
-[node name="RampRows" type="HFlowContainer" parent="Box"]
+[node name="RampRows" type="HFlowContainer" parent="Box" unique_id=1181838635]
 unique_name_in_owner = true
 visible = false
 layout_mode = 2
 theme_override_constants/h_separation = 16
 
-[node name="Start" type="HBoxContainer" parent="Box/RampRows"]
+[node name="Start" type="HBoxContainer" parent="Box/RampRows" unique_id=1687729628]
 layout_mode = 2
 
-[node name="Title" type="Label" parent="Box/RampRows/Start"]
+[node name="Title" type="Label" parent="Box/RampRows/Start" unique_id=1798426292]
 layout_mode = 2
 text = "起点"
 
-[node name="Required" type="CheckBox" parent="Box/RampRows/Start"]
+[node name="Required" type="CheckBox" parent="Box/RampRows/Start" unique_id=875863501]
 layout_mode = 2
-focus_mode = 0
 tooltip_text = "要求起点始终以匝道接入。条件不满足时保留草稿。"
+focus_mode = 0
 text = "锁定接入"
 
-[node name="Method" type="OptionButton" parent="Box/RampRows/Start"]
+[node name="Method" type="OptionButton" parent="Box/RampRows/Start" unique_id=1129668655]
 layout_mode = 2
 focus_mode = 0
 
-[node name="Length" type="LineEdit" parent="Box/RampRows/Start"]
+[node name="Length" type="LineEdit" parent="Box/RampRows/Start" unique_id=2141421268]
 visible = false
 custom_minimum_size = Vector2(74, 0)
 layout_mode = 2
 tooltip_text = "变速车道目标长度（m），0 = 自动"
 script = ExtResource("2_drag")
 
-[node name="End" type="HBoxContainer" parent="Box/RampRows"]
+[node name="End" type="HBoxContainer" parent="Box/RampRows" unique_id=1340871072]
 layout_mode = 2
 
-[node name="Title" type="Label" parent="Box/RampRows/End"]
+[node name="Title" type="Label" parent="Box/RampRows/End" unique_id=1758646139]
 layout_mode = 2
 text = "终点"
 
-[node name="Required" type="CheckBox" parent="Box/RampRows/End"]
+[node name="Required" type="CheckBox" parent="Box/RampRows/End" unique_id=1541221992]
 layout_mode = 2
-focus_mode = 0
 tooltip_text = "要求终点始终以匝道接入。条件不满足时保留草稿。"
+focus_mode = 0
 text = "锁定接入"
 
-[node name="Method" type="OptionButton" parent="Box/RampRows/End"]
+[node name="Method" type="OptionButton" parent="Box/RampRows/End" unique_id=169274365]
 layout_mode = 2
 focus_mode = 0
 
-[node name="Length" type="LineEdit" parent="Box/RampRows/End"]
+[node name="Length" type="LineEdit" parent="Box/RampRows/End" unique_id=732020233]
 visible = false
 custom_minimum_size = Vector2(74, 0)
 layout_mode = 2

@@ -268,5 +268,3 @@ static func _batch(root: Node3D, label: String, mesh: Mesh, color: Color, transf
 	node.material_override = override
 	node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if override != null else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	root.add_child(node)
-
-
