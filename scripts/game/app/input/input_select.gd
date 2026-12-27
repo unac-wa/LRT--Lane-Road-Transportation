@@ -10,6 +10,8 @@ const NODE_RING_PICK_MARGIN := 0.5
 
 var _drag_target := Vector3.INF
 var _drag_curve: CurveSample
+var _road_node_handle_drag := false
+var _shape_screen_grab := Vector2.ZERO
 var _last_shape_frame := -1
 var _pending_shape_screen := Vector2.INF
 var _bridge_drag_error := ""
@@ -21,11 +23,36 @@ func _begin_curve_handle_drag(index: int) -> bool:
 	_drag_curve = builder.get_edge_control_points(_selected_edge)
 	if _drag_curve == null:
 		return false
+	var control := _drag_curve.ctrl_a if index == 0 else _drag_curve.ctrl_b
+	control.y = _drag_curve.points[0 if index == 0 else -1].y
+	_shape_screen_grab = camera_rig.get_camera().unproject_position(control) - _press_px
+	_road_overlay.begin_shape_handle(false, index)
 	_dragging_handle = HandleId.A if index == 0 else HandleId.B
 	_dragging = false
 	_dragging_member = -1
 	_drag_started = false
 	return true
+
+
+func _begin_road_node_handle_drag(index: int) -> bool:
+	var edge: RoadEdge = graph.edges.get(_selected_edge)
+	if edge == null or index < 0 or index > 1:
+		return false
+	var node_id := edge.a if index == 0 else edge.b
+	if not graph.nodes.has(node_id):
+		return false
+	var anchor: Vector3 = graph.nodes[node_id]
+	anchor.y = graph.get_node_height(node_id)
+	# The badge can be offset to keep it clear of the other handles.
+	_shape_screen_grab = camera_rig.get_camera().unproject_position(anchor) - _press_px
+	_road_node_handle_drag = true
+	_dragging = true
+	_drag_started = false
+	_drag_member = node_id
+	_drag_grab = Vector3.ZERO
+	_road_overlay.begin_shape_handle(true, index)
+	return true
+
 
 # @AI:FN select tool: member button, arm handle, then node or road
 # @AI:WHY handle radius 2.4m in XZ: forgiving pick without stealing node clicks far away
@@ -166,7 +193,7 @@ func _flush_shape_preview(force := false) -> void:
 		height = graph.get_node_height(member)
 	else:
 		return
-	var hit := _ground_point_at(screen, height)
+	var hit := _ground_point_at(screen + _shape_screen_grab, height)
 	if not hit.is_hit():
 		return
 	_drag_started = true
@@ -221,6 +248,8 @@ func _finish_shape_drag(commit: bool) -> void:
 	_pending_shape_screen = Vector2.INF
 	_last_shape_frame = -1
 	var changed := _drag_started or _shape_history_open
+	var selected_endpoint := _drag_member if commit and _road_node_handle_drag and not changed else -1
+	var had_road_handle := _road_node_handle_drag or _dragging_handle != HandleId.NONE
 	if commit and not _bridge_drag_error.is_empty():
 		commit = false
 		hud.set_info(_bridge_drag_error + "，已恢复原道路")
@@ -241,11 +270,20 @@ func _finish_shape_drag(commit: bool) -> void:
 	_drag_started = false
 	_drag_curve = null
 	_drag_target = Vector3.INF
-	if changed:
+	_shape_screen_grab = Vector2.ZERO
+	_road_node_handle_drag = false
+	if graph.nodes.has(selected_endpoint):
+		_selected_node = graph.junction_rep(selected_endpoint)
+		_selected_edge = -1
+		_selected_lane = -1
+		_lane_active = false
+		_popup_mark = null
+		hud.close_marking_popup()
+	if changed or had_road_handle:
 		_road_overlay.clear()
 		_update_markers()
 		if commit:
-			_update_info(false)
+			_update_info(selected_endpoint >= 0)
 
 
 # @AI:FN <=_line_click replace branch ; one click swaps the road under the cursor
