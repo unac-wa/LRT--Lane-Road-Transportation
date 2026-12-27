@@ -255,7 +255,9 @@ func _draw_lane(index: int, cell: Rect2) -> void:
 	# @AI:WHY adaptive fonts: 11-lane roads leave ~24 px per cell, number stays readable
 	_draw_text(cell, "%02d" % (_lanes.size() - index), 24.0, 12 if cell.size.x >= 26.0 else 11, top_color)
 	if is_median:
-		var kind_text := "护栏" if lane.kind == Lane.Kind.MEDIAN_RAIL else "绿化"
+		var kind_text := "栅栏" if lane.kind == Lane.Kind.MEDIAN_RAIL else "绿化"
+		if lane.kind == Lane.Kind.MEDIAN_HIGHWAY:
+			kind_text = "波形"
 		_draw_text(cell, kind_text, 74.0, 12, HudChromeStyle.COLOR_ACCENT_HOVER if selected else TEXT_VALUE)
 	elif mixed_kind:
 		_draw_text(cell, "混合", 74.0, 13, HudChromeStyle.COLOR_ACCENT_HOVER if selected else TEXT_TOP)
@@ -271,7 +273,7 @@ func _draw_lane(index: int, cell: Rect2) -> void:
 	var width_text := "—" if mixed_width and not draft else "%.2f" % _width(index)
 	if selected or cell.size.x >= 42.0:
 		_draw_text(cell, width_text, 112.0, 15 if cell.size.x >= 42.0 else 12, HudChromeStyle.COLOR_ACCENT_HOVER if selected else TEXT_VALUE, _value_font())
-	if selected and lane.kind != Lane.Kind.MEDIAN_RAIL:
+	if selected and not Lane.is_rail(lane.kind):
 		var handle := Rect2(cell.end.x - 4.0, cell.get_center().y - HANDLE_H * 0.5, HANDLE_W, HANDLE_H)
 		draw_style_box(_box(HudChromeStyle.COLOR_ACCENT, 4, Color("#342920"), 2), handle)
 
@@ -307,7 +309,7 @@ func _hit(point: Vector2, grip: bool) -> int:
 	for i in _cells.size():
 		var rect := _cells[i]
 		if grip:
-			if _lanes[i].kind == Lane.Kind.MEDIAN_RAIL:
+			if Lane.is_rail(_lanes[i].kind):
 				continue
 			rect = Rect2(rect.end.x - GRIP, rect.position.y, GRIP * 2.0, rect.size.y)
 		if rect.has_point(point):

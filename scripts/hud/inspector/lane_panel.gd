@@ -31,7 +31,7 @@ const FONT_SMALL := 13
 const ICON_SIZE := 17
 const ARROW_TILE_HEIGHT := 30.0
 const ARROW_COLUMNS := 7
-const KIND_ICONS: PackedStringArray = ["car", "bus", "walk", "tree", "guard"]
+const KIND_ICONS: PackedStringArray = ["car", "bus", "walk", "tree", "guard", "guard"]
 const ARROW_ICONS: PackedStringArray = ["", "ban", "up", "left", "turn", "both", "undo", "", "", "", "", "", "", ""]
 const ARROW_TEXTS: PackedStringArray = ["自动", "", "", "", "", "", "", "直左", "直右", "左掉", "右掉", "直掉", "左前", "右前"]
 const RAMP_LABELS: PackedStringArray = ["变速段 (m)", "导流段 (m)", "平行段 (%)"]
@@ -794,7 +794,7 @@ func _on_bike_setbacks_changed(left: float, right: float) -> void:
 func _refresh_lane_controls() -> void:
 	var has_lane := _selected_lane >= 0 and _selected_lane < _lanes.size()
 	var is_median := has_lane and Lane.is_median(_lanes[_selected_lane].kind)
-	var is_rail := has_lane and _lanes[_selected_lane].kind == Lane.Kind.MEDIAN_RAIL
+	var is_rail := has_lane and Lane.is_rail(_lanes[_selected_lane].kind)
 	_lane_props.visible = has_lane
 	_empty_hint.visible = _lanes.is_empty()
 	_hint_row.visible = not _lanes.is_empty()

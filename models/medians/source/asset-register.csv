@@ -1,0 +1,5 @@
+asset_id,file_path,source_type,source_url_or_prompt,license,attribution,derivatives,verified
+urban,source/rails.blend,AI-assisted original Blender geometry,用户参考图1 白蓝城市隔离栏,project,none,urban.res + urban_end.res,true
+highway,source/rails.blend,AI-assisted original Blender geometry,用户参考图2 双面绿色波形梁,project,none,highway.res + highway_end.res,true
+hedge,source/garden.blend,AI-assisted original Blender geometry,用户参考图3 修剪绿篱,project,none,hedge.res,true
+shrub,source/garden.blend,AI-assisted original Blender geometry,用户参考图3 红叶球形灌木,project,none,shrub.res,true

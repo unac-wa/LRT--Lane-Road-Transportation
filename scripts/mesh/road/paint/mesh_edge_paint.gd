@@ -1065,7 +1065,7 @@ const ROAD_Y := MeshContext.ROAD_Y
 
 # @AI:BLOCK tags=median,strip,rail
 # @AI:FN <=_task_edge ; raised strips for every median lane, one builder per kind
-# @AI:INVARIANT strip bands follow the lane layout, clamped inside the asphalt like paint
+# @AI:INVARIANT strip bands follow the lane layout, clamped to the asphalt, including outer rail slots
 func _build_edge_median(edge: RoadEdge, curve: CurveSample, green: SurfaceBuilder, rail: SurfaceBuilder) -> void:
 	var span := ctx.marking_span(curve, edge)
 	if span.y - span.x < MIN_MARKING_SPAN:
@@ -1076,7 +1076,7 @@ func _build_edge_median(edge: RoadEdge, curve: CurveSample, green: SurfaceBuilde
 		var lane := lane_group.lanes[lane_index]
 		if Lane.is_median(lane.kind):
 			var target := green
-			if lane.kind == Lane.Kind.MEDIAN_RAIL:
+			if Lane.is_rail(lane.kind):
 				target = rail
 			# @AI:WHY median follows its own two edge lines: each side resolves separately
 			var retreat_a := maxf(_boundary_trim(edge, lane_index, true), _boundary_trim(edge, lane_index + 1, true))
@@ -1092,7 +1092,7 @@ func _build_edge_median(edge: RoadEdge, curve: CurveSample, green: SurfaceBuilde
 
 # @AI:FN <=_build_edge_median ; one strip between two lane-frame offsets
 func _build_median_strip(curve: CurveSample, span: Vector2, from_offset: float, to_offset: float, kind: int, builder: SurfaceBuilder) -> void:
-	var limit := curve.half_width - EDGE_LINE_INSET
+	var limit := curve.half_width
 	var lo := clampf(from_offset, -limit, limit)
 	var hi := clampf(to_offset, -limit, limit)
 	if hi - lo < MIN_MEDIAN_WIDTH:
@@ -1114,77 +1114,9 @@ func _build_median_strip(curve: CurveSample, span: Vector2, from_offset: float, 
 # @AI:INVARIANT lo_points is the right boundary, hi_points the left one of the strip
 # @AI:WHY shared body: edge strips and transition bands must loft identically
 func build_median_strip_points(lo_points: PackedVector3Array, hi_points: PackedVector3Array, kind: int, builder: SurfaceBuilder, caps: bool) -> void:
-	var count := mini(lo_points.size(), hi_points.size())
-	if count < 2:
-		return
-	var height := _median_height(kind)
-	var rail := kind == Lane.Kind.MEDIAN_RAIL
-	var lateral := Vector3.RIGHT
-	for i in range(count - 1):
-		var a_lo := lo_points[i]
-		var a_hi := hi_points[i]
-		var b_lo := lo_points[i + 1]
-		var b_hi := hi_points[i + 1]
-		var across := a_hi - a_lo
-		if across.length() >= RoadGeometry.EPS:
-			lateral = across.normalized()
-		if rail:
-			# @AI:WHY skip: a tapered tail has no rail line left to draw
-			if a_hi.distance_to(a_lo) < MIN_MEDIAN_WIDTH:
-				continue
-			_add_median_rail(builder, a_lo, a_hi, b_lo, b_hi, lateral, i % MEDIAN_RAIL_POST_STEP == 0)
-			continue
-		builder.add_quad(
-			RoadGeometry.at_height(a_lo, height), RoadGeometry.at_height(b_lo, height),
-			RoadGeometry.at_height(b_hi, height), RoadGeometry.at_height(a_hi, height), UP)
-		builder.add_wall(RoadGeometry.at_height(a_lo, 0.0), RoadGeometry.at_height(b_lo, 0.0), height, -lateral)
-		builder.add_wall(RoadGeometry.at_height(a_hi, 0.0), RoadGeometry.at_height(b_hi, 0.0), height, lateral)
-	# @AI:WHY end caps: an open tube would show the asphalt through the strip ends
-	if rail or not caps:
-		return
-	var last := count - 1
-	var travel := lo_points[1] - lo_points[0]
-	if travel.length() >= RoadGeometry.EPS:
-		_add_median_cap(builder, lo_points[0], hi_points[0], height, -travel.normalized())
-	travel = lo_points[last] - lo_points[last - 1]
-	if travel.length() >= RoadGeometry.EPS:
-		_add_median_cap(builder, lo_points[last], hi_points[last], height, travel.normalized())
+	if mini(lo_points.size(), hi_points.size()) >= 2:
+		MedianStrip.new(lo_points, hi_points, builder).build(kind, caps)
 
 
-# @AI:FN <=_build_median_strip ; two horizontal rail bands plus an optional post
-func _add_median_rail(builder: SurfaceBuilder, a_lo: Vector3, a_hi: Vector3, b_lo: Vector3, b_hi: Vector3, lateral: Vector3, post: bool) -> void:
-	_add_vertical_band(builder, a_lo, b_lo, MEDIAN_RAIL_LOWER, MEDIAN_RAIL_UPPER, -lateral)
-	_add_vertical_band(builder, a_hi, b_hi, MEDIAN_RAIL_LOWER, MEDIAN_RAIL_UPPER, lateral)
-	if not post:
-		return
-	var dir := RoadGeometry.travel_from_lateral(lateral)
-	builder.add_quad(
-		RoadGeometry.at_height(a_lo, 0.0), RoadGeometry.at_height(a_hi, 0.0),
-		RoadGeometry.at_height(a_hi, MEDIAN_RAIL_HEIGHT), RoadGeometry.at_height(a_lo, MEDIAN_RAIL_HEIGHT), dir)
-
-
-# @AI:FN <=_add_median_rail, _add_median_cap ; vertical band between two heights
-func _add_vertical_band(builder: SurfaceBuilder, p0: Vector3, p1: Vector3, bottom: float, top: float, normal: Vector3) -> void:
-	builder.add_quad(
-		RoadGeometry.at_height(p0, bottom), RoadGeometry.at_height(p1, bottom),
-		RoadGeometry.at_height(p1, top), RoadGeometry.at_height(p0, top), normal)
-
-
-# @AI:FN <=_build_median_strip_points ends ; one end cap so green strips read solid
-func _add_median_cap(builder: SurfaceBuilder, lo_point: Vector3, hi_point: Vector3, height: float, normal: Vector3) -> void:
-	builder.add_quad(
-		RoadGeometry.at_height(lo_point, 0.0), RoadGeometry.at_height(hi_point, 0.0),
-		RoadGeometry.at_height(hi_point, height), RoadGeometry.at_height(lo_point, height), normal)
-
-
-# @AI:FN <=_build_median_strip ; strip height per median kind
-func _median_height(kind: int) -> float:
-	if kind == Lane.Kind.MEDIAN_RAIL:
-		return MEDIAN_RAIL_HEIGHT
-	return MEDIAN_GREEN_HEIGHT
-const MEDIAN_GREEN_HEIGHT := MeshContext.MEDIAN_GREEN_HEIGHT
-const MEDIAN_RAIL_HEIGHT := MeshContext.MEDIAN_RAIL_HEIGHT
-const MEDIAN_RAIL_LOWER := MeshContext.MEDIAN_RAIL_LOWER
-const MEDIAN_RAIL_UPPER := MeshContext.MEDIAN_RAIL_UPPER
-const MEDIAN_RAIL_POST_STEP := MeshContext.MEDIAN_RAIL_POST_STEP
+const MedianStrip := preload("res://scripts/mesh/road/paint/median_strip.gd")
 const MIN_MEDIAN_WIDTH := MeshContext.MIN_MEDIAN_WIDTH

@@ -51,7 +51,7 @@ static func _continue_medians(ctx: MeshContext, plan: RampPlan, painter: MeshEdg
 			continue
 		var left := _column_points(plan.surface.trunk, j)
 		var right := _column_points(plan.surface.trunk, j + 1)
-		painter.build_median_strip_points(left, right, kind, rail if kind == Lane.Kind.MEDIAN_RAIL else green, false)
+		painter.build_median_strip_points(left, right, kind, rail if Lane.is_rail(kind) else green, false)
 
 
 # @AI:FN <=build ; the validated asphalt mesh uses full-width road faces and shared gore edges

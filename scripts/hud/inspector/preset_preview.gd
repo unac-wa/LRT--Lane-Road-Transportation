@@ -164,6 +164,8 @@ func _lane_fill(kind: int) -> Color:
 			return COLOR_MEDIAN_GREEN
 		Lane.Kind.MEDIAN_RAIL:
 			return COLOR_MEDIAN_RAIL
+		Lane.Kind.MEDIAN_HIGHWAY:
+			return Color("#228969")
 	return Color(0.0, 0.0, 0.0, 0.0)
 
 

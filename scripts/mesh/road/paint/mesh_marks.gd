@@ -107,7 +107,7 @@ func build_transition_median(nid: int, start_arm: ArmInfo, end_arm: ArmInfo, lef
 	if start_runs.is_empty() and end_runs.is_empty():
 		return
 	for band in _pair_median_runs(start_runs, end_runs, ctx.snap_transition_median_pairs(nid)):
-		var builder := rail if band.kind == Lane.Kind.MEDIAN_RAIL else green
+		var builder := rail if Lane.is_rail(band.kind) else green
 		_build_median_band(left_points, right_points, band.lo0, band.hi0, band.lo1, band.hi1, band.kind, builder)
 
 

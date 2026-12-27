@@ -28,6 +28,7 @@ func _ready() -> void:
 	_test_fine_adjust(page._lane_width)
 	_check(is_equal_approx(source.lanes[1].width, 3.5), "editing a field must not mutate the supplied lanes")
 	_test_mixed_lane(page, source)
+	_test_rails(page)
 	_test_preset(source)
 	await _test_slider_scroll()
 	print("HUD lane: ALL PASS" if _failures == 0 else "HUD lane: %d FAILURES" % _failures)
@@ -152,6 +153,25 @@ func _test_slider_scroll() -> void:
 	wheel.global_position = wheel.position
 	get_viewport().push_input(wheel, true)
 	_check(slider.value == 45.0 and scroll.scroll_vertical > 0, "wheel over a slider scrolls the inspector without changing the value")
+
+
+func _test_rails(page: HudLanePage) -> void:
+	var panel := preload("res://scenes/hud/inspector/lane_panel.tscn").instantiate() as HudSurfacePanel
+	add_child(panel)
+	panel.attach(self)
+	var group := LaneGroup.from_dict({"lanes": [{"kind": 4}, {"kind": Lane.Kind.MEDIAN_HIGHWAY, "width": 2.0}]})
+	var restored := LaneGroup.from_dict(group.to_dict())
+	_check(restored.lanes[0].kind == Lane.Kind.MEDIAN_RAIL, "saved kind 4 remains the urban railing")
+	_check(restored.lanes[1].kind == Lane.Kind.MEDIAN_HIGHWAY, "the highway guardrail survives reload")
+	for i in restored.lanes.size():
+		var lane := restored.lanes[i]
+		_check(lane.width == Lane.RAIL_WIDTH and Lane.is_median(lane.kind), "both rail styles keep a fixed median width")
+		HudLaneBus.lanes_changed.emit(restored, i)
+		_check(panel._lane_kind.selected == lane.kind and not panel._lane_width.editable, "the inspector also locks both rail styles")
+		_check(page._lane_kind.selected == lane.kind and page._lane_kind.text == Lane.kind_label(lane.kind), "the rail style appears in the selector")
+		_check(not page._lane_width.editable and page._lane_arrow.disabled, "rail width and travel arrows are locked")
+		_check(page._section._hit(page._section._cells[i].end - Vector2(0, 20), true) == -1, "rails have no resize grip")
+	panel.queue_free()
 
 
 func _test_preset(source: LaneGroup) -> void:

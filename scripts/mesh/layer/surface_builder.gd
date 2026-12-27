@@ -26,6 +26,7 @@ var uv_origin := Vector2.ZERO
 var _verts := PackedVector3Array()
 var _normals := PackedVector3Array()
 var _uvs := PackedVector2Array()
+var _colors := PackedColorArray()
 # @AI:VAR geometry bounds, accumulated on append; drives the sector part index
 var _bounds := AABB()
 var _has_bounds := false
@@ -62,6 +63,20 @@ func _uv(p: Vector3) -> Vector2:
 # @AI:FN <=hull/fillet flat polygons
 func add_tri(a: Vector3, b: Vector3, c: Vector3, normal: Vector3) -> void:
 	_append_tri(a, b, c, normal, _uv(a), _uv(b), _uv(c))
+
+
+# Only coloured layers allocate this channel. Unpainted faces default to white.
+func add_colored_tri(a: Vector3, b: Vector3, c: Vector3, normal: Vector3, color: Color) -> void:
+	_fill_colors()
+	_append_tri(a, b, c, normal, Vector2.ZERO, Vector2.ZERO, Vector2.ZERO)
+	_colors.append(color)
+	_colors.append(color)
+	_colors.append(color)
+
+
+func _fill_colors() -> void:
+	while _colors.size() < _verts.size():
+		_colors.append(Color.WHITE)
 
 
 # @AI:FN <=all swept quads (asphalt/sidewalk/markings/tints/selection)
@@ -183,6 +198,9 @@ func _expand_bounds(a: Vector3, b: Vector3, c: Vector3, d: Vector3) -> void:
 func append_from(other: SurfaceBuilder) -> void:
 	if other == null or other._verts.is_empty():
 		return
+	if not other._colors.is_empty():
+		_fill_colors()
+		_colors.append_array(other._colors)
 	_verts.append_array(other._verts)
 	_normals.append_array(other._normals)
 	_uvs.append_array(other._uvs)
@@ -218,6 +236,9 @@ func build_into(mesh: ArrayMesh, material: Material) -> void:
 	_arrays[Mesh.ARRAY_VERTEX] = _verts
 	_arrays[Mesh.ARRAY_NORMAL] = _normals
 	_arrays[Mesh.ARRAY_TEX_UV] = _uvs
+	if not _colors.is_empty():
+		_fill_colors()
+		_arrays[Mesh.ARRAY_COLOR] = _colors
 	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, _arrays)
 	if material != null:
 		mesh.surface_set_material(0, material)

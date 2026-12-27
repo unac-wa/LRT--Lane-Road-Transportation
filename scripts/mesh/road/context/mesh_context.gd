@@ -103,12 +103,7 @@ const OVERLAY_CUSTOM_YELLOW := 2
 const OVERLAY_CUSTOM_ORANGE := 3
 const OVERLAY_ARROW_BASE := 100
 
-# @AI:VAR median strips: heights per kind, rail band span, minimum visible width
-const MEDIAN_GREEN_HEIGHT := 0.35
-const MEDIAN_RAIL_HEIGHT := 0.75
-const MEDIAN_RAIL_LOWER := 0.42
-const MEDIAN_RAIL_UPPER := 0.72
-const MEDIAN_RAIL_POST_STEP := 3
+# @AI:VAR median strips: minimum visible width
 const MIN_MEDIAN_WIDTH := 0.05
 # @AI:SYNC paint/mesh_marking_rules.gd:MEDIAN_LINE_CLEARANCE ; the value is defined there only
 const MEDIAN_LINE_CLEARANCE := MeshMarkingRules.MEDIAN_LINE_CLEARANCE

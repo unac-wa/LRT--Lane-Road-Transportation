@@ -55,12 +55,10 @@ const PREVIEW_BORDER_GAIN := 0.95
 const GIZMO_HOVER_WHITEN := 0.45
 const GIZMO_HOVER_RIM_GAIN := 1.45
 
-# @AI:VAR median strips: grey belt, steel rail
-const MEDIAN_GREEN_COLOR := Color(0.62, 0.62, 0.6)
-const MEDIAN_RAIL_COLOR := Color(0.68, 0.7, 0.72)
+# @AI:VAR median strips: planting bed and painted steel
 const MEDIAN_GREEN_ROUGHNESS := 0.9
 const MEDIAN_RAIL_ROUGHNESS := 0.45
-const MEDIAN_RAIL_METALLIC := 0.55
+const MEDIAN_RAIL_METALLIC := 0.22
 
 # @AI:VAR arrow sticker decal: bright white paint, bevel + rim shadow from the alpha silhouette
 const ARROW_STICKER_TINT := Color(0.678, 0.689, 0.656, 1.0)
@@ -248,12 +246,12 @@ static func lane_tint_material(color: Color) -> ShaderMaterial:
 	return mat
 
 
-# @AI:FN =>road_mesh_builder.setup (median green) ; solid grey belt, no texture
+# @AI:FN =>road_mesh_builder.setup (median green) ; kerb, soil and plant colours from mesh
 static func median_green_material() -> StandardMaterial3D:
 	if _median_green_material != null:
 		return _median_green_material
 	var mat := StandardMaterial3D.new()
-	mat.albedo_color = MEDIAN_GREEN_COLOR
+	mat.vertex_color_use_as_albedo = true
 	mat.roughness = MEDIAN_GREEN_ROUGHNESS
 	mat.cull_mode = BaseMaterial3D.CULL_BACK
 	_median_green_material = mat
@@ -265,7 +263,7 @@ static func median_rail_material() -> StandardMaterial3D:
 	if _median_rail_material != null:
 		return _median_rail_material
 	var mat := StandardMaterial3D.new()
-	mat.albedo_color = MEDIAN_RAIL_COLOR
+	mat.vertex_color_use_as_albedo = true
 	mat.metallic = MEDIAN_RAIL_METALLIC
 	mat.roughness = MEDIAN_RAIL_ROUGHNESS
 	mat.cull_mode = BaseMaterial3D.CULL_BACK

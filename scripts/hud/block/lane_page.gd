@@ -368,7 +368,7 @@ func _refresh_lane_controls() -> void:
 	# @AI:WHY median rows carry no speed limit; direction picks the retreat end and stays editable
 	var is_median := has_lane and Lane.is_median(_lanes[_selected_lane].kind)
 	# @AI:WHY rail width is fixed at Lane.RAIL_WIDTH: the field is read-only for that kind
-	var is_rail := has_lane and _lanes[_selected_lane].kind == Lane.Kind.MEDIAN_RAIL
+	var is_rail := has_lane and Lane.is_rail(_lanes[_selected_lane].kind)
 	_lane_scroll.visible = has_lane
 	_lane_props.visible = has_lane
 	_lane_hint.visible = not has_lane

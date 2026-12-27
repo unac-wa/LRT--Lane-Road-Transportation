@@ -15,6 +15,7 @@ enum Kind {
 	BIKE,
 	MEDIAN_GREEN,
 	MEDIAN_RAIL,
+	MEDIAN_HIGHWAY,
 }
 
 # @AI:VAR lane guidance arrows per GB 5768.3-2025 line 30: left/right branch share one stem
@@ -44,7 +45,7 @@ enum ArrowSize {
 	S9,
 }
 
-const KIND_COUNT := 5
+const KIND_COUNT := 6
 const ARROW_COUNT := 14
 const ARROW_SIZE_COUNT := 5
 const ARROW_BASE_LENGTH := 3.0
@@ -102,13 +103,19 @@ static func kind_label(kind_id: int) -> String:
 		Kind.MEDIAN_GREEN:
 			return "绿化带"
 		Kind.MEDIAN_RAIL:
-			return "护栏"
+			return "城市隔离栏"
+		Kind.MEDIAN_HIGHWAY:
+			return "公路波形护栏"
 	return "机动车道"
 
 
 # @AI:FN <=HUD, mesh, graph ; true for every median kind
 static func is_median(kind_id: int) -> bool:
 	return kind_id >= Kind.MEDIAN_GREEN and kind_id < KIND_COUNT
+
+
+static func is_rail(kind_id: int) -> bool:
+	return kind_id == Kind.MEDIAN_RAIL or kind_id == Kind.MEDIAN_HIGHWAY
 
 
 # @AI:FN <=HUD, graph ; clamp raw indices to a valid kind
@@ -119,7 +126,7 @@ static func clamp_kind(kind_id: int) -> int:
 # @AI:FN <=HUD lane width field, Lane.from_row, RoadGraph.set_lane_kind ; legal width span
 # @AI:INVARIANT rail is fixed: both bounds are RAIL_WIDTH so the field reads 0.25 and locks
 static func width_range(kind_id: int) -> Vector2:
-	if kind_id == Kind.MEDIAN_RAIL:
+	if is_rail(kind_id):
 		return Vector2(RAIL_WIDTH, RAIL_WIDTH)
 	return Vector2(MEDIAN_WIDTH_MIN, MEDIAN_WIDTH_MAX)
 
@@ -139,7 +146,7 @@ static func fit_width(kind_id: int, width: float) -> float:
 
 # @AI:FN <=HUD lane width tooltip and clamp hint ; short legal range text
 static func width_hint(kind_id: int) -> String:
-	if kind_id == Kind.MEDIAN_RAIL:
+	if is_rail(kind_id):
 		return "护栏宽度固定 %.2f m" % RAIL_WIDTH
 	return "绿化带宽度范围 %.2f ~ %.2f m" % [MEDIAN_WIDTH_MIN, MEDIAN_WIDTH_MAX]
 

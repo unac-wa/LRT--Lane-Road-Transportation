@@ -107,14 +107,20 @@ func _draw() -> void:
 		var fill := UITheme.COLOR_PANEL_HOVER if i == _hovered else UITheme.COLOR_PANEL
 		var mixed_kind := _mixed_fields.is_lane_kind_mixed(i)
 		if not mixed_kind and Lane.is_median(lane.kind):
-			fill = Color("394837") if lane.kind == Lane.Kind.MEDIAN_GREEN else UITheme.COLOR_TEXT_DIM
+			match lane.kind:
+				Lane.Kind.MEDIAN_GREEN:
+					fill = Color("394837")
+				Lane.Kind.MEDIAN_HIGHWAY:
+					fill = Color("228969")
+				Lane.Kind.MEDIAN_RAIL:
+					fill = UITheme.COLOR_TEXT_DIM
 		if i == _selected:
 			fill = fill.lerp(UITheme.COLOR_ACCENT, 0.22)
 		draw_rect(cell, fill)
 		draw_rect(cell, UITheme.COLOR_BORDER, false)
 		var label := "↑" if lane.forward else "↓"
 		if lane.kind != Lane.Kind.MOTOR:
-			label = ["", "公交", "骑行", "绿化", "栏"][lane.kind]
+			label = ["", "公交", "骑行", "绿化", "栏", "波"][lane.kind]
 			if not Lane.is_median(lane.kind):
 				label += "↑" if lane.forward else "↓"
 		_label(cell, "混合" if mixed_kind else label, 23.0, 15)
@@ -124,7 +130,7 @@ func _draw() -> void:
 		if i == _selected or i == _hovered or i == _drop:
 			var outline := UITheme.COLOR_ACCENT if i == _selected else Color("65d3de")
 			draw_rect(cell, outline, false, 2.0)
-		if i == _selected and lane.kind != Lane.Kind.MEDIAN_RAIL:
+		if i == _selected and not Lane.is_rail(lane.kind):
 			draw_rect(Rect2(cell.end.x - 2.5, cell.position.y + 19.0, 5.0, 21.0), UITheme.COLOR_ACCENT)
 
 
@@ -145,7 +151,7 @@ func _hit(point: Vector2, grip: bool) -> int:
 	for i in _cells.size():
 		var rect := _cells[i]
 		if grip:
-			if _lanes[i].kind == Lane.Kind.MEDIAN_RAIL:
+			if Lane.is_rail(_lanes[i].kind):
 				continue
 			rect = Rect2(rect.end.x - GRIP, rect.position.y, GRIP * 2.0, rect.size.y)
 		if rect.has_point(point):
