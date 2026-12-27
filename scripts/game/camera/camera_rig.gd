@@ -65,6 +65,13 @@ func is_orbiting() -> bool:
 	return _orbiting
 
 
+func set_navigation_enabled(enabled: bool) -> void:
+	if not enabled:
+		_cancel_pointer_input()
+	set_process(enabled)
+	set_process_unhandled_input(enabled)
+
+
 # @AI:FN keyboard pan; movement scaled by distance so screen speed stays constant
 func _process(delta: float) -> void:
 	if _pan_from.is_finite():

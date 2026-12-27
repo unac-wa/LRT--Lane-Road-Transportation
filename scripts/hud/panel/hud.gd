@@ -25,11 +25,15 @@ const SIGNAL_MAP_EDITOR_SCENE := preload("res://scenes/hud/signal_map_editor.tsc
 
 signal wait_controls_changed(node: int, edge: int, slot: int, controls: PackedVector2Array)
 signal junction_setback_changed(node: int, edge: int, slot: int, value: float)
+signal junction_map_guide_toggled(node: int, pair: Vector4i)
 signal junction_editor_toggled(open: bool)
 
 # @AI:VAR signal map overlay: editor, floating entry button and selection box
 var _junction_editor: HudSignalMapEditor
 var _junction_button: Button
+var _junction_gizmo_hint: Label
+var _junction_map_node := -1
+var _selected_junction := -1
 var _selection_box: ColorRect
 
 # @AI:VAR shared tool ids; main.gd compares against RoadHUD.Tool
@@ -179,6 +183,9 @@ func _bind_scene() -> void:
 	_status_block = _chrome.footer if _chrome != null else null
 	_marking_popup = %MarkingPopup as HudMarkingPopup
 	_junction_button = %JunctionMapButton as Button
+	_junction_gizmo_hint = %JunctionGizmoHint as Label
+	_junction_gizmo_hint.add_theme_stylebox_override(&"normal", HudChromeStyle.flat_box(
+		HudChromeStyle.COLOR_PANEL, HudChromeStyle.COLOR_BORDER, 7, 1, 10.0, 6.0))
 	_selection_box = %SelectionBox as ColorRect
 	_selection_box.draw.connect(_draw_selection_border)
 
@@ -449,7 +456,7 @@ func _input(event: InputEvent) -> void:
 				_junction_editor.canvas.cancel_drag()
 			elif _junction_editor.is_close_confirmation_open():
 				_junction_editor.dismiss_close_confirmation()
-			else:
+			elif not _junction_editor.cancel_guide_selection():
 				_junction_editor.close()
 			get_viewport().set_input_as_handled()
 		return
@@ -550,8 +557,10 @@ func set_edge_metrics(length: float) -> void:
 
 
 # @AI:FN <=selection_presenter.gd ; road vs junction decides the visible tabs
-func set_selection_mode(mode: int) -> void:
+func set_selection_mode(mode: int, junction := -1) -> void:
 	_selection_mode = mode
+	_selected_junction = junction if mode == SelectionMode.JUNCTION else -1
+	_sync_junction_map_availability()
 	if mode != SelectionMode.NONE:
 		_ensure_inspector()
 	if _prop_card != null:
@@ -759,10 +768,12 @@ func highlight_junction_marking_row(key: String) -> void:
 
 
 # @AI:BLOCK tags=facade,signal
-func set_junction_map(node: int, rows: Array[Dictionary], arms: Dictionary[int, Dictionary]) -> void:
+func set_junction_map(node: int, rows: Array[Dictionary], arms: Dictionary[int, Dictionary], links: Array[Vector4i]) -> void:
+	_junction_map_node = node if not rows.is_empty() else -1
+	_sync_junction_map_availability()
 	if _signal_page != null:
-		_signal_page.set_map_available(not rows.is_empty())
-		_junction_page.set_map_available(not rows.is_empty())
+		_signal_page.set_map_available(has_junction_map())
+		_junction_page.set_map_available(has_junction_map())
 	if _junction_editor == null:
 		if rows.is_empty() or _signal_page == null:
 			return
@@ -771,12 +782,28 @@ func set_junction_map(node: int, rows: Array[Dictionary], arms: Dictionary[int, 
 		_junction_editor.bind(_signal_page)
 		_junction_editor.controls_changed.connect(wait_controls_changed.emit)
 		_junction_editor.setback_changed.connect(junction_setback_changed.emit)
+		_junction_editor.guide_toggled.connect(junction_map_guide_toggled.emit)
 		_junction_editor.visibility_changed.connect(func() -> void: junction_editor_toggled.emit(is_junction_editor_open()))
-		HudSignalBus.map_edit_requested.connect(_open_junction_editor)
-		HudJunctionBus.wait_curve_requested.connect(_open_junction_editor)
-		_junction_button.pressed.connect(_open_junction_editor)
+		HudSignalBus.map_edit_requested.connect(open_junction_editor)
+		HudJunctionBus.wait_curve_requested.connect(open_junction_editor)
+		_junction_button.pressed.connect(open_junction_editor)
 	_junction_editor.set_rows(node, rows, arms)
-	if rows.is_empty():
+	set_junction_map_guides(links)
+
+
+func set_junction_map_guides(links: Array[Vector4i]) -> void:
+	if _junction_editor != null:
+		_junction_editor.set_guide_links(links)
+
+
+func has_junction_map() -> bool:
+	return _junction_map_node >= 0 and _selected_junction == _junction_map_node
+
+
+func _sync_junction_map_availability() -> void:
+	var available := has_junction_map()
+	_chrome.action_bar.set_junction_map_available(available)
+	if not available:
 		_junction_button.hide()
 
 
@@ -784,7 +811,9 @@ func orient_junction_map(angle: float) -> void:
 	_junction_editor.canvas.orient(angle)
 
 
-func _open_junction_editor(edge := -1, slot := -1) -> void:
+func open_junction_editor(edge := -1, slot := -1) -> void:
+	if not has_junction_map() or _junction_editor == null or _hud_hidden or is_junction_editor_open():
+		return
 	_release_input_focus()
 	_stack.move_child(_junction_editor, -1)
 	_junction_editor.open(edge, slot)
@@ -793,8 +822,12 @@ func _open_junction_editor(edge := -1, slot := -1) -> void:
 func place_junction_button(point: Vector2) -> void:
 	if _junction_button == null or _junction_editor == null:
 		return
+	if not point.is_finite():
+		_junction_button.hide()
+		return
+	point = _stack.get_global_transform_with_canvas().affine_inverse() * point
 	var view := _stack.size
-	_junction_button.visible = not is_junction_editor_open() and Rect2(Vector2.ZERO, view).has_point(point)
+	_junction_button.visible = has_junction_map() and not is_junction_editor_open() and Rect2(Vector2.ZERO, view).has_point(point)
 	if not _junction_button.visible:
 		return
 	var box := _junction_button.size
@@ -807,6 +840,25 @@ func place_junction_button(point: Vector2) -> void:
 		if rect.intersects(Rect2(pos, box)):
 			pos.x = rect.position.x - box.x if rect.get_center().x > point.x else rect.end.x
 	_junction_button.position = pos.clamp(Vector2(6, 6), view - box - Vector2(6, 6))
+
+
+func set_junction_gizmo_hint(message: String, screen := Vector2.ZERO) -> void:
+	if _junction_gizmo_hint == null:
+		return
+	if message.is_empty():
+		_junction_gizmo_hint.hide()
+		return
+	if _junction_gizmo_hint.text != message:
+		_junction_gizmo_hint.text = message
+		_junction_gizmo_hint.reset_size()
+	var box := _junction_gizmo_hint.size
+	var inset := Vector2(6, 6)
+	var point := _stack.get_global_transform_with_canvas().affine_inverse() * screen
+	var pos := point + Vector2(16, 18)
+	if pos.y + box.y > _stack.size.y - inset.y:
+		pos.y = point.y - box.y - 12.0
+	_junction_gizmo_hint.position = pos.clamp(inset, (_stack.size - box - inset).max(inset))
+	_junction_gizmo_hint.show()
 
 
 func is_junction_editor_open() -> bool:

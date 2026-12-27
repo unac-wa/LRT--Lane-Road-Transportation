@@ -84,6 +84,7 @@ func _ready() -> void:
 	hud.wait_controls_changed.connect(_on_wait_controls_changed)
 	hud.junction_editor_toggled.connect(_on_junction_editor_toggled)
 	hud.junction_setback_changed.connect(_on_junction_setback_changed)
+	hud.junction_map_guide_toggled.connect(_on_junction_map_guide_toggled)
 	_setup_build_assist()
 	_road_presets = RoadPreset.load_all()
 	_publish_road_presets()
@@ -238,6 +239,7 @@ func _process_frame(_delta: float) -> void:
 			_buildings.hover(PointUtil.point_to_xz(hit.point) if free and hit.is_hit() else Vector2.INF)
 		return
 	if camera_rig.is_orbiting() or cam_moving:
+		hud.set_junction_gizmo_hint("")
 		# @AI:WHY dirty: the first frame the view settles must repick at the new pose
 		_hover_dirty = true
 		if _hover_marker.visible:
@@ -543,10 +545,36 @@ func _on_junction_guide_clear_requested() -> void:
 
 # @AI:BLOCK tags=signal,phase,timing,monitor
 func _on_junction_editor_toggled(open: bool) -> void:
-	camera_rig.set_process(not open)
+	camera_rig.set_navigation_enabled(not open)
 	if open:
+		_cancel_pointer_gestures()
+		if _guide_edit:
+			_on_junction_guide_edit_toggled(false)
+			hud.set_junction_guide_edit(false)
+		hud.set_junction_gizmo_hint("")
+		hud.place_junction_button(Vector2.INF)
 		var right := camera_rig.get_camera().global_basis.x
 		hud.orient_junction_map(-PointUtil.point_to_xz(right).angle())
+	_hover_dirty = true
+
+
+func _on_junction_map_guide_toggled(node: int, pair: Vector4i) -> void:
+	if node != _selected_node or not graph.nodes.has(node) or not hud.is_junction_editor_open():
+		return
+	var lanes := sim_world.lanes
+	if lanes == null or pair.x == pair.z or not graph.edges.has(pair.x) or not graph.edges.has(pair.z):
+		return
+	# The map is built from the lane table, which can become available before the mesh gizmos.
+	var source := lanes.lane_at(pair.x, pair.y)
+	var target := lanes.lane_at(pair.z, pair.w)
+	if source < 0 or target < 0 or lanes.slot_of[source] != pair.y or lanes.slot_of[target] != pair.w \
+			or lanes.exit_node[source] != node or lanes.entry_node[target] != node:
+		return
+	var added := _toggle_guide_pair(node, pair)
+	var design := graph.get_junction_design(node)
+	if design != null:
+		hud.set_junction_map_guides(design.guide_overrides)
+	hud.set_info("已%s路口 #%d 的导向连线" % ["建立" if added else "删除", node])
 
 
 func _tick_signal_ui(delta: float) -> void:
@@ -599,7 +627,10 @@ func _refresh_signal_editor() -> void:
 	var design := graph.get_junction_design(node)
 	for edge_id in arms:
 		arms[edge_id].channel = design.channelization.get(edge_id, Vector4.ZERO) if design != null else Vector4.ZERO
-	hud.set_junction_map(node, _map_rows(node, arms), arms)
+	var links: Array[Vector4i] = []
+	if design != null:
+		links = design.guide_overrides
+	hud.set_junction_map(node, _map_rows(node, arms), arms, links)
 	var plan := sim_world.signals.plan_for(node)
 	if plan == null:
 		var empty: Array[Dictionary] = []

@@ -152,6 +152,7 @@ theme_override_font_sizes/font_size = 15
 text = "返回路网"
 
 [node name="Phases" type="HBoxContainer" parent="Card/Stack"]
+unique_name_in_owner = true
 layout_mode = 2
 theme_override_constants/separation = 8
 
@@ -193,9 +194,23 @@ theme_override_constants/separation = 14
 layout_mode = 2
 size_flags_horizontal = 3
 
-[node name="Tools" type="HBoxContainer" parent="Card/Stack/Work/MapBox"]
+[node name="Tools" type="HFlowContainer" parent="Card/Stack/Work/MapBox"]
 layout_mode = 2
-theme_override_constants/separation = 8
+theme_override_constants/h_separation = 8
+theme_override_constants/v_separation = 4
+
+[node name="GuideSwitch" type="Button" parent="Card/Stack/Work/MapBox/Tools"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 36)
+layout_mode = 2
+mouse_default_cursor_shape = 2
+tooltip_text = "在地图上选择进口车道，再添加或移除手动出口"
+theme_override_colors/font_pressed_color = Color(1, 0.64, 0.25, 1)
+theme_override_colors/font_hover_pressed_color = Color(1, 0.64, 0.25, 1)
+theme_override_styles/pressed = SubResource("StyleBoxFlat_choice_value")
+theme_override_styles/hover_pressed = SubResource("StyleBoxFlat_choice_value")
+toggle_mode = true
+text = "导向连线"
 
 [node name="EnableSwitch" type="CheckButton" parent="Card/Stack/Work/MapBox/Tools"]
 unique_name_in_owner = true
@@ -224,9 +239,13 @@ layout_mode = 2
 size_flags_horizontal = 3
 mouse_filter = 2
 
-[node name="ZoomOutButton" type="Button" parent="Card/Stack/Work/MapBox/Tools"]
+[node name="Zoom" type="HBoxContainer" parent="Card/Stack/Work/MapBox/Tools"]
+layout_mode = 2
+theme_override_constants/separation = 4
+
+[node name="ZoomOutButton" type="Button" parent="Card/Stack/Work/MapBox/Tools/Zoom"]
 unique_name_in_owner = true
-custom_minimum_size = Vector2(0, 36)
+custom_minimum_size = Vector2(36, 36)
 layout_mode = 2
 tooltip_text = "缩小"
 focus_mode = 0
@@ -234,9 +253,9 @@ mouse_default_cursor_shape = 2
 theme_override_font_sizes/font_size = 15
 text = "−"
 
-[node name="ZoomInButton" type="Button" parent="Card/Stack/Work/MapBox/Tools"]
+[node name="ZoomInButton" type="Button" parent="Card/Stack/Work/MapBox/Tools/Zoom"]
 unique_name_in_owner = true
-custom_minimum_size = Vector2(0, 36)
+custom_minimum_size = Vector2(36, 36)
 layout_mode = 2
 tooltip_text = "放大"
 focus_mode = 0
@@ -244,7 +263,7 @@ mouse_default_cursor_shape = 2
 theme_override_font_sizes/font_size = 15
 text = "＋"
 
-[node name="FitButton" type="Button" parent="Card/Stack/Work/MapBox/Tools"]
+[node name="FitButton" type="Button" parent="Card/Stack/Work/MapBox/Tools/Zoom"]
 unique_name_in_owner = true
 custom_minimum_size = Vector2(0, 36)
 layout_mode = 2
@@ -274,6 +293,14 @@ mouse_filter = 2
 theme_override_colors/font_color = Color(1, 0.64, 0.25, 1)
 theme_override_font_sizes/font_size = 14
 text_overrun_behavior = 3
+
+[node name="NavigationHint" type="Label" parent="Card/Stack/Work/MapBox"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_colors/font_color = Color(0.74, 0.74, 0.74, 1)
+theme_override_font_sizes/font_size = 13
+text = "滚轮缩放  ·  中键或拖动空白处平移"
+autowrap_mode = 3
 
 [node name="Legend" type="HBoxContainer" parent="Card/Stack/Work/MapBox/Footer"]
 unique_name_in_owner = true
@@ -305,6 +332,7 @@ theme_override_font_sizes/font_size = 13
 text = "● 放行"
 
 [node name="SidebarScroll" type="ScrollContainer" parent="Card/Stack/Work"]
+unique_name_in_owner = true
 custom_minimum_size = Vector2(354, 0)
 layout_mode = 2
 horizontal_scroll_mode = 0
@@ -773,6 +801,38 @@ min_value = 0.5
 max_value = 2.0
 step = 0.5
 decimals = 1
+
+[node name="GuideSidebar" type="VBoxContainer" parent="Card/Stack/Work"]
+unique_name_in_owner = true
+visible = false
+custom_minimum_size = Vector2(354, 0)
+layout_mode = 2
+theme_override_constants/separation = 12
+
+[node name="GuideStatus" type="Label" parent="Card/Stack/Work/GuideSidebar"]
+unique_name_in_owner = true
+layout_mode = 2
+mouse_filter = 2
+theme_override_colors/font_color = Color(0.376471, 0.831373, 1, 1)
+theme_override_font_sizes/font_size = 17
+autowrap_mode = 3
+
+[node name="GuideInstructions" type="Label" parent="Card/Stack/Work/GuideSidebar"]
+unique_name_in_owner = true
+layout_mode = 2
+mouse_filter = 2
+theme_override_colors/font_color = Color(0.909804, 0.909804, 0.909804, 1)
+theme_override_font_sizes/font_size = 15
+autowrap_mode = 3
+
+[node name="GuideResetSource" type="Button" parent="Card/Stack/Work/GuideSidebar"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 0
+custom_minimum_size = Vector2(0, 36)
+mouse_default_cursor_shape = 2
+tooltip_text = "也可以按 Esc 或在地图上按右键"
+text = "取消进口选择"
 
 [node name="CloseConfirm" type="ConfirmationDialog" parent="."]
 unique_name_in_owner = true

@@ -58,11 +58,17 @@ unique_name_in_owner = true
 visible = false
 custom_minimum_size = Vector2(158, 36)
 layout_mode = 0
-tooltip_text = "打开路口俯视图，调整信号灯、斑马线、停车线和待行区"
+tooltip_text = "打开路口俯视图，编辑导向连线、信号灯、斑马线和待行区 (J)"
 focus_mode = 0
 mouse_default_cursor_shape = 2
 theme_type_variation = &"PrimaryButton"
-text = "在路口上编辑"
+text = "路口俯视编辑"
+
+[node name="JunctionGizmoHint" type="Label" parent="HUDRoot/HUDStack"]
+unique_name_in_owner = true
+visible = false
+layout_mode = 0
+mouse_filter = 2
 
 [node name="RadialMenu" type="Control" parent="HUDRoot" unique_id=82262907]
 unique_name_in_owner = true

@@ -15,6 +15,7 @@ const MODE_NAMES := ["停车", "放行", "进入待行区"]
 
 signal controls_changed(node: int, edge: int, slot: int, controls: PackedVector2Array)  # @AI:SIG emit=_apply_controls ; connect=hud.gd:set_junction_map
 signal setback_changed(node: int, edge: int, slot: int, value: float)  # @AI:SIG emit=_set_marking ; connect=hud.gd:set_junction_map
+signal guide_toggled(node: int, pair: Vector4i)
 
 # @AI:VAR static scene bindings: every control is declared in signal_map_editor.tscn
 @onready var canvas: HudJunctionCanvas = %MapCanvas
@@ -23,6 +24,13 @@ signal setback_changed(node: int, edge: int, slot: int, value: float)  # @AI:SIG
 @onready var _live: Label = %Live
 @onready var _hint: Label = %Hint
 @onready var _legend: HBoxContainer = %Legend
+@onready var _guide_toggle: Button = %GuideSwitch
+@onready var _guide_sidebar: VBoxContainer = %GuideSidebar
+@onready var _guide_status: Label = %GuideStatus
+@onready var _guide_instructions: Label = %GuideInstructions
+@onready var _guide_reset_source: Button = %GuideResetSource
+@onready var _sidebar: ScrollContainer = %SidebarScroll
+@onready var _phases: HBoxContainer = %Phases
 @onready var _feedback: Label = %Feedback
 @onready var _phase_list: HBoxContainer = %PhaseList
 @onready var _phase_scroll: ScrollContainer = %PhaseScroll
@@ -85,6 +93,8 @@ func bind(page: HudSignalPage) -> void:
 	_close_confirm.confirmed.connect(_discard_and_close)
 	_enable.toggled.connect(_toggle_lights)
 	_crosswalks.toggled.connect(_toggle_crosswalks)
+	_guide_toggle.toggled.connect(_set_guide_mode)
+	_guide_reset_source.pressed.connect(cancel_guide_selection)
 	%TracesSwitch.toggled.connect(canvas.set_traces)
 	%ZoomOutButton.pressed.connect(canvas.zoom.bind(false))
 	%ZoomInButton.pressed.connect(canvas.zoom.bind(true))
@@ -107,6 +117,8 @@ func bind(page: HudSignalPage) -> void:
 	canvas.edit_curve.connect(_apply_controls)
 	canvas.edit_length.connect(_set_length)
 	canvas.hint_changed.connect(_hint_text)
+	canvas.guide_source_changed.connect(_refresh_guide_status)
+	canvas.guide_toggled.connect(_toggle_guide)
 	_page.draft_changed.connect(_refresh)
 	HudSignalBus.signal_monitor_changed.connect(_monitor)
 
@@ -129,6 +141,11 @@ func set_rows(node: int, rows: Array[Dictionary], arms: Dictionary[int, Dictiona
 	_refresh()
 
 
+func set_guide_links(links: Array[Vector4i]) -> void:
+	canvas.set_guide_links(links)
+	_refresh_guide_status()
+
+
 func open(edge := -1, slot := -1) -> void:
 	if _rows.is_empty():
 		return
@@ -140,6 +157,8 @@ func open(edge := -1, slot := -1) -> void:
 	_title.text = "路口 #%d" % _node
 	_live.text = ""
 	_shown_phase = -1
+	_guide_toggle.set_pressed_no_signal(false)
+	canvas.set_guide_mode(false)
 	show()
 	canvas.fit()
 	_refresh()
@@ -156,6 +175,7 @@ func close(force := false) -> void:
 			return
 	if visible:
 		canvas.cancel_drag()
+		cancel_guide_selection()
 		hide()
 
 
@@ -166,6 +186,36 @@ func is_close_confirmation_open() -> bool:
 func dismiss_close_confirmation() -> void:
 	if is_close_confirmation_open():
 		_close_confirm.hide()
+
+
+func cancel_guide_selection() -> bool:
+	return canvas.cancel_guide_selection()
+
+
+func _set_guide_mode(enabled: bool) -> void:
+	_finish_input()
+	canvas.set_guide_mode(enabled)
+	_refresh()
+
+
+func _toggle_guide(pair: Vector4i) -> void:
+	guide_toggled.emit(_node, pair)
+
+
+func _refresh_guide_status() -> void:
+	if not canvas.guide_mode:
+		return
+	var index := canvas.guide_source_index()
+	_guide_reset_source.disabled = index < 0
+	if index < 0:
+		_guide_status.text = "选择进口车道"
+		_guide_instructions.text = "点击「入」车道按钮选择进口。同一进口可配置多个手动出口，改动即时应用并可撤销。"
+		return
+	var row := _rows[index]
+	var count := canvas.guide_link_count()
+	var state := "自动匹配出口" if count == 0 else "%d 个手动出口" % count
+	_guide_status.text = "%s · %s\n%s" % [row.edge_label, row.label, state]
+	_guide_instructions.text = "点击 ＋ 添加手动出口，点击 − 移除，改动即时应用。移除最后一条手动连线后，恢复自动匹配。"
 
 
 func _discard_and_close() -> void:
@@ -279,6 +329,15 @@ func _refresh() -> void:
 	canvas.draft = _page.get_draft()
 	canvas.phase = _page.current_phase()
 	canvas.queue_redraw()
+	var guiding := canvas.guide_mode
+	_guide_sidebar.visible = guiding
+	_sidebar.visible = not guiding
+	_live.visible = not guiding
+	_enable.visible = not guiding
+	_crosswalks.visible = not guiding
+	%TracesSwitch.visible = not guiding
+	_refresh_guide_status()
+	_hint_text("")
 	_lane.select(canvas.selected)
 	_route.text = row.route
 	_route.visible = not _route.text.is_empty()
@@ -318,8 +377,11 @@ func _refresh() -> void:
 			_details.text = ""
 		_details.visible = not _details.text.is_empty()
 	var on := canvas.draft != null
-	for control: Control in [_commands, _timing, _save, _add, _remove, _phase_scroll, _legend]:
+	for control: Control in [_commands, _timing]:
 		control.visible = on
+	_save.visible = on and not guiding
+	_phases.visible = on and not guiding
+	_legend.visible = on and not guiding
 	_enable.set_pressed_no_signal(on)
 	_lane_live.visible = on
 	_show_lane_state(row.state)
@@ -331,7 +393,8 @@ func _refresh() -> void:
 		return
 	var plan := canvas.draft
 	var current := canvas.phase
-	_cycle.text = "周期 %.1f 秒" % plan.cycle_length()
+	if not guiding:
+		_cycle.text = "周期 %.1f 秒" % plan.cycle_length()
 	_save.text = "保存方案 *" if _page.is_dirty() else "保存方案"
 	_remove.disabled = plan.phases.size() <= 1
 	var tabs_changed := _phase_list.get_child_count() != plan.phases.size()
@@ -408,4 +471,11 @@ func _show_lane_state(state: int) -> void:
 
 
 func _hint_text(value: String) -> void:
-	_hint.text = value
+	if not value.is_empty():
+		_hint.text = value
+	elif canvas.guide_mode:
+		_hint.text = "点击进口车道" if canvas.guide_source_index() < 0 else "点击 ＋ / − 编辑出口  ·  Esc 取消进口选择"
+	elif not _rows.is_empty() and _rows[canvas.selected].get("path") != null:
+		_hint.text = "蓝点调整曲线  ·  橙线调整待行长度"
+	else:
+		_hint.text = "点击车道或斑马线选择编辑对象"

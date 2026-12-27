@@ -183,10 +183,7 @@ func _unhandled_input(event: InputEvent) -> void:
 				if _tool == RoadHUD.Tool.SELECT and not _guide_edit and not (mb.shift_pressed or mb.ctrl_pressed) and graph.edges.has(_selected_edge):
 					var camera := camera_rig.get_camera()
 					var node_handle := _road_overlay.node_handle_at(camera, mb.position)
-					if node_handle >= 0:
-						var selected_road := graph.edges[_selected_edge]
-						var node_id := selected_road.a if node_handle == 0 else selected_road.b
-						_select_click(graph.nodes[node_id])
+					if node_handle >= 0 and _begin_road_node_handle_drag(node_handle):
 						_hover_dirty = true
 						return
 					var curve_handle := _road_overlay.curve_handle_at(camera, mb.position)
@@ -263,6 +260,9 @@ func _unhandled_input(event: InputEvent) -> void:
 			_focus_selected()
 		elif event.is_action_pressed(&"focus_network"):
 			_focus_network()
+		elif event.is_action_pressed(&"edit_junction_map", false, true) and _tool == RoadHUD.Tool.SELECT:
+			if not _shape_drag_active() and not _batch.box_start.is_finite() and not _radial_pending:
+				hud.open_junction_editor()
 		elif event.is_action_pressed(&"cancel"):
 			_cancel_step(false)
 		elif event.is_action_pressed(&"delete_selected"):
@@ -498,13 +498,14 @@ func _cancel_step(single_step: bool) -> void:
 
 func _open_context_wheel() -> void:
 	_radial_shown = true
+	hud.set_junction_gizmo_hint("")
 	_wheel_edge = -1
 	_wheel_node = -1
 	var hit := _ground_point_at(_radial_anchor)
 	var mode := RoadHUD.SelectionMode.NONE
 	if hit.is_hit():
 		_wheel_point = hit.point
-		_wheel_node = graph.nearest_node(hit.point, node_pick)
+		_wheel_node = _pick_select_node(hit.point)
 		if _wheel_node != -1:
 			mode = RoadHUD.SelectionMode.JUNCTION
 		else:

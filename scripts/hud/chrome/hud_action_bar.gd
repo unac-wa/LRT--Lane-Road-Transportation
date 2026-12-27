@@ -22,10 +22,13 @@ const ICON_GAP := 8
 @onready var _copy_button: Button = %CopyButton
 @onready var _replace_button: Button = %ReplaceButton
 @onready var _elevation_button: Button = %ElevationButton
+@onready var _junction_map_button: Button = %JunctionMapButton
 @onready var _delete_button: Button = %DeleteRoadButton
 
 # @AI:VAR elevation state: true only while the elevation section is the active bottom-bar function
 var _elevation_active := false
+var _tool := RoadHUD.Tool.SELECT
+var _junction_map_available := false
 
 
 # @AI:FN <=scene ready ; skin the bar, wire the buttons and mirror replace state
@@ -39,14 +42,17 @@ func _ready() -> void:
 	_apply_skin(_copy_button, "copy", HudChromeStyle.COLOR_TEXT, false)
 	_apply_skin(_replace_button, "swap", HudChromeStyle.COLOR_TEXT, false)
 	_apply_skin(_elevation_button, "curve", HudChromeStyle.COLOR_TEXT, false)
+	_apply_skin(_junction_map_button, "cross", HudChromeStyle.COLOR_ACCENT_HOVER, true)
 	_apply_skin(_delete_button, "trash", HudChromeStyle.COLOR_DANGER, false)
 	_copy_button.pressed.connect(_on_copy_pressed)
 	_replace_button.pressed.connect(_on_replace_pressed)
 	_elevation_button.pressed.connect(_on_elevation_pressed)
+	_junction_map_button.pressed.connect(HudSignalBus.map_edit_requested.emit)
 	_delete_button.pressed.connect(_on_delete_pressed)
 	_copy_button.tooltip_text = "复制所选路段的参数并建造，未选路段时使用吸管"
 	_replace_button.tooltip_text = "单击替换一条路，或拖框批量替换"
 	_delete_button.tooltip_text = "切换到拆除工具"
+	_junction_map_button.tooltip_text = "打开俯视图，编辑导向连线、信号灯、斑马线和待行区 (J)"
 	_on_selection_mode_changed(RoadHUD.SelectionMode.NONE)
 	HudBuildBus.replace_mode_state_changed.connect(_on_replace_mode_state_changed)
 	HudSessionBus.tool_state_changed.connect(_on_tool_state_changed)
@@ -117,8 +123,20 @@ func _on_replace_mode_state_changed(on: bool) -> void:
 
 # @AI:FN <=HudSessionBus.tool_state_changed ; another tool was picked, elevation is no longer the active action
 func _on_tool_state_changed(tool: int) -> void:
+	_tool = tool
 	visible = tool != RoadHUD.Tool.BUILDING
+	_sync_junction_map_action()
 	set_elevation_active(false)
+
+
+func set_junction_map_available(available: bool) -> void:
+	_junction_map_available = available
+	_sync_junction_map_action()
+
+
+func _sync_junction_map_action() -> void:
+	_junction_map_button.visible = _junction_map_available and _tool == RoadHUD.Tool.SELECT
+	_elevation_button.visible = not _junction_map_button.visible
 
 
 # @AI:FN <=HudSessionBus.selection_mode_changed ; a new selection resets the action highlight

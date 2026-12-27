@@ -840,19 +840,22 @@ func _guide_pick_click(row: Dictionary) -> void:
 		_guide_click_row = row.duplicate()
 		set_guide_click_source(_guide_click_row)
 		return
-	# @AI:WHY the link table only: lane guidance is no longer painted, the sim reads design.guide_overrides
-	_begin_edit()
-	var created := graph.toggle_junction_guide_override(_selected_node, pair.x, pair.y, pair.z, pair.w)
-	_refresh_guide_lane_arrow(_selected_node, pair.x, pair.y)
-	# @AI:WHY chain refresh: for A -> transition -> B a change on B must walk back to A
-	_propagate_guide_arrows_upstream([Vector2i(pair.x, pair.y)])
-	_end_edit("guide.link")
+	var created := _toggle_guide_pair(_selected_node, pair)
 	# @AI:WHY keep the source: one entry lane must fan out to many exits
 	set_guide_click_source(_guide_click_row)
 	# @AI:WHY set it before and after: _update_info may rebuild the markers, the highlight must survive that
 	_update_info()
 	set_guide_click_source(_guide_click_row)
 	hud.set_info("已%s对接: 可继续点击其他目标\n右键或 Esc 取消当前源" % ["建立" if created else "删除"])
+
+
+func _toggle_guide_pair(node: int, pair: Vector4i) -> bool:
+	_begin_edit()
+	var created := graph.toggle_junction_guide_override(node, pair.x, pair.y, pair.z, pair.w)
+	_refresh_guide_lane_arrow(node, pair.x, pair.y)
+	_propagate_guide_arrows_upstream([Vector2i(pair.x, pair.y)])
+	_end_edit("guide.link")
+	return created
 
 
 # @AI:FN <=_guide_arrow ; arm face outward, graph fallback for a deg-2 transition node

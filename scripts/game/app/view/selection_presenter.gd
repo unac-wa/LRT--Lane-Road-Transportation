@@ -64,6 +64,7 @@ func set_guide_edit(on: bool) -> void:
 # @AI:BLOCK tags=markers,gizmo,refresh,node.dot,multimesh,guide.edit
 # @AI:FN selection visual sync; also pushes edge selection to builder (ribbon rebuild)
 func _update_markers() -> void:
+	hud.set_junction_gizmo_hint("")
 	_node_marker.visible = false
 	if _selected_node != -1 and graph.nodes.has(_selected_node):
 		_node_marker.visible = true
@@ -671,17 +672,19 @@ func _ensure_guide_link() -> MeshInstance3D:
 # @AI:FN <=main.gd:_process ; one gizmo lights up under the cursor, same radii as _select_click
 # @AI:WHY select tool only: no other tool acts on a handle, a highlight would promise a drag
 func _update_gizmo_hover(hit: PointHit, blocked: bool) -> void:
-	if not _handles_visible or blocked or not hit.is_hit() or _tool != RoadHUD.Tool.SELECT:
+	if not _handles_visible or blocked or not hit.is_hit() or _tool != RoadHUD.Tool.SELECT \
+			or _guide_edit or _radial_pending or _dragging or _dragging_member >= 0 \
+			or _dragging_arm.is_active() or _dragging_handle != HandleId.NONE:
 		_clear_hover_gizmo()
+		hud.set_junction_gizmo_hint("")
 		return
-	if _dragging_arm.is_active() or _dragging_handle != HandleId.NONE:
-		_clear_hover_gizmo()
-		return
-	var member_id := pick_member_handle_at(camera_rig.get_camera(), get_viewport().get_mouse_position())
+	var mouse := get_viewport().get_mouse_position()
+	var member_id := pick_member_handle_at(camera_rig.get_camera(), mouse)
 	if member_id >= 0:
 		var member_index := _member_handle_ids.find(member_id)
 		if member_index >= 0 and member_index < _member_handles.size():
 			_set_hover_gizmo(_member_handles[member_index], COLOR_NODE)
+			hud.set_junction_gizmo_hint("拖动控制点 %d · 调整单个接入端点" % (member_index + 1), mouse)
 			return
 	var point := hit.point
 	var arm := _try_pick_arm_handle(point)
@@ -689,8 +692,10 @@ func _update_gizmo_hover(hit: PointHit, blocked: bool) -> void:
 		var index := _arm_handle_data.find(arm)
 		if index != -1:
 			_set_hover_gizmo(_arm_handles[index], COLOR_ARM_SLIDE)
+			hud.set_junction_gizmo_hint("沿道路拖动 · 调整端面退距 %.1f m" % arm.face.slide, mouse)
 			return
 	_clear_hover_gizmo()
+	hud.set_junction_gizmo_hint("")
 
 
 # @AI:FN <=_update_info ; one line naming what the next staged click places
@@ -801,7 +806,7 @@ func _update_info(reload_lanes: bool = true) -> void:
 				_selected_edge, edge_chord, edge.lane_group.lane_count(),
 			])
 	elif _selected_node != -1 and graph.nodes.has(_selected_node):
-		hud.set_selection_mode(RoadHUD.SelectionMode.JUNCTION)
+		hud.set_selection_mode(RoadHUD.SelectionMode.JUNCTION, _selected_node)
 		hud.set_prop_context(graph.get_node_prop_override(_selected_node), true)
 		_push_default_params()
 		# @AI:WHY both fields: a junction has one elevation, both ends read the same node
@@ -822,7 +827,11 @@ func _update_info(reload_lanes: bool = true) -> void:
 		hud.set_crosswalks(graph.get_junction_crosswalk(_selected_node))
 		hud.set_lights(graph.get_junction_lights(_selected_node))
 		hud.set_transition_median_pairs(_build_median_pair_entries(_selected_node))
-		hud.set_info("已选中路口 #%d\n连接 %d 条道路,拖动节点可变形" % [_selected_node, graph.junction_degree(_selected_node)])
+		var degree := graph.junction_degree(_selected_node)
+		if graph.is_junction_member(_selected_node):
+			hud.set_info("路口 #%d · %d 条接入道路\n拖中央圆环移动整个路口，拖编号控制点调整单个端点" % [_selected_node, degree])
+		else:
+			hud.set_info("节点 #%d · %d 条接入道路\n拖中央圆环移动节点" % [_selected_node, degree])
 	else:
 		_selected_arms.clear()
 		hud.set_selection_mode(RoadHUD.SelectionMode.NONE)

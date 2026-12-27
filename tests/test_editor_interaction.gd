@@ -283,6 +283,7 @@ func _test_junction_buttons(graph: RoadGraph) -> void:
 	_app._selected_lane = -1
 	_app._selected_arms = graph.junction_incident_edges(members[0])
 	_app._set_tool(RoadHUD.Tool.SELECT)
+	_app._update_info()
 	_app._update_markers()
 	_app.camera_rig.focus_on(Vector3.ZERO, 65.0)
 	for frame in 90:
@@ -341,6 +342,57 @@ func _test_junction_buttons(graph: RoadGraph) -> void:
 		var grip := _app._arm_handles[0].get_node_or_null("SlideGrip") as MeshInstance3D
 		var inset := _app._arm_handles[0].get_node_or_null("SlideButtonInset") as MeshInstance3D
 		_check(grip != null and grip.mesh is BoxMesh and inset != null, "slide arrow has a distinct button grip")
+	await _test_junction_map_entry(graph, members[0], capture_dir)
+
+
+func _test_junction_map_entry(graph: RoadGraph, node: int, capture_dir: String) -> void:
+	var hud := _app.hud
+	var action := hud._chrome.action_bar._junction_map_button
+	_check(action.is_visible_in_tree() and hud.has_junction_map(), "the selected junction has a persistent map entry")
+	if not hud.has_junction_map():
+		return
+	hud.place_junction_button(Vector2.INF)
+	_check(not hud._junction_button.visible and action.is_visible_in_tree(), "the bottom action remains available when the map marker is outside the view")
+	action.pressed.emit()
+	_check(hud.is_junction_editor_open() and not _app.camera_rig.is_processing_unhandled_input(),
+		"the bottom action opens the map and stops 3D camera input")
+	if not hud.is_junction_editor_open():
+		return
+	hud._junction_editor.close()
+	var key := InputEventKey.new()
+	key.keycode = KEY_J
+	key.pressed = true
+	get_viewport().push_input(key, true)
+	_check(hud.is_junction_editor_open(), "J opens the selected junction's map")
+	if DisplayServer.get_name() != "headless" and not capture_dir.is_empty():
+		await RenderingServer.frame_post_draw
+		get_viewport().get_texture().get_image().save_png(capture_dir.path_join("junction-map.png"))
+	var points := _app.builder.get_junction_guide_points(node)
+	var pair := Vector4i(-1, -1, -1, -1)
+	for source in points:
+		if not source.get("in", false):
+			continue
+		for target in points:
+			pair = _app._guide_pair(source, target)
+			if pair.x >= 0:
+				break
+		if pair.x >= 0:
+			break
+	_check(pair.x >= 0, "the fixture has a connectable entry and exit")
+	var design := graph.get_junction_design(node)
+	var before := design != null and design.has_guide_override(pair.x, pair.y, pair.z, pair.w)
+	if pair.x >= 0:
+		hud._junction_editor.guide_toggled.emit(node, pair)
+		design = graph.get_junction_design(node)
+		_check(design != null and design.has_guide_override(pair.x, pair.y, pair.z, pair.w) != before,
+			"the map changes the same guide table as the 3D editor")
+	hud._junction_editor.close()
+	_check(_app.camera_rig.is_processing_unhandled_input(), "closing the map restores 3D camera input")
+	if pair.x >= 0:
+		_app._history_undo()
+		design = graph.get_junction_design(node)
+		var restored := design != null and design.has_guide_override(pair.x, pair.y, pair.z, pair.w)
+		_check(restored == before and not action.visible, "one undo restores the guide connection and clears the map entry")
 
 
 func _test_shape_drags(node: int, edge: int) -> void:
@@ -380,6 +432,13 @@ func _test_shape_drags(node: int, edge: int) -> void:
 		_app._road_overlay._project_handles(camera)
 		var curve_button := _app._road_overlay._handle_positions[4]
 		var node_button := _app._road_overlay._handle_positions[6]
+		var overlay := _app._road_overlay
+		for i in overlay.HANDLE_COUNT:
+			_check(overlay._handle_positions[i].is_finite(), "selected road exposes every edit handle")
+			for j in range(i):
+				_check(not overlay._handle_rect(i).grow(overlay.HANDLE_HIT_MARGIN).intersects(
+					overlay._handle_rect(j).grow(overlay.HANDLE_HIT_MARGIN)),
+					"road handle hit areas remain separate")
 		_check(_app._road_overlay._handle_rect(4).size != _app._road_overlay._handle_rect(2).size,
 			"curve and elevation controls have distinct sizes")
 		_check(not _app._road_overlay._handle_rect(6).intersects(_app._road_overlay._handle_rect(2).grow(4.0)),
@@ -392,10 +451,16 @@ func _test_shape_drags(node: int, edge: int) -> void:
 			"curve control button is pickable")
 		_check(_app._road_overlay.node_handle_at(camera, node_button) == 0,
 			"node control button is pickable")
-		_app._press_px = curve_button
+		var press_offset := Vector2(6, 4)
+		var pointer_delta := Vector2(16, 11)
+		_app._press_px = curve_button + press_offset
 		_app._begin_curve_handle_drag(0)
-		_app._preview_shape(_app._press_px + Vector2(16, 11))
+		var anchor := curve.ctrl_a + Vector3.UP * curve.points[0].y
+		var expected := _app._ground_point_at(camera.unproject_position(anchor) + pointer_delta, anchor.y)
+		_app._preview_shape(_app._press_px + pointer_delta)
 		_check(graph.edges[edge].manual_curve and changes[0] == 1, "curve drag rebuilds live geometry")
+		_check(expected.is_hit() and (graph.edges[edge].ctrl_a + curve.p0).distance_to(_app._snap_point(expected.point)) < 0.001,
+			"dragging an offset curve badge uses its geometric anchor without a jump")
 		_app._dragging_arm.edge_id = edge
 		_app._road_overlay.preview_arm(Vector3.ZERO, Vector3.RIGHT, 14.0, 1.25)
 		_app._dragging_arm.clear()
@@ -403,6 +468,42 @@ func _test_shape_drags(node: int, edge: int) -> void:
 		_check(graph.edges[edge].manual_curve and changes[0] == 1, "curve drag commits one live geometry update")
 		_app._history_undo()
 		_check(not graph.edges[edge].manual_curve, "curve undo restores auto tangents")
+		_app._selected_edge = edge
+		_app._update_markers()
+		overlay.sync(curve, graph.edges[edge], false)
+		var width_px := overlay._handle_positions[0]
+		_check(overlay.begin(camera, width_px, graph.edges[edge], graph), "width badge starts a parameter drag")
+		var old_width := graph.edges[edge].width
+		overlay.move(width_px + Vector2.ONE)
+		_check(is_equal_approx(overlay.value, old_width), "a click on the width badge leaves its value unchanged")
+		overlay.move(width_px + overlay._screen_axis.normalized() * 16.0)
+		_check(overlay.value > old_width and graph.edges[edge].width == old_width,
+			"dragging outward previews width without changing the graph")
+		_app._finish_parameter_drag(false)
+		_check(graph.edges[edge].width == old_width, "cancelling width preview restores the selected road")
+		overlay.sync(curve, graph.edges[edge])
+		var press := InputEventMouseButton.new()
+		press.button_index = MOUSE_BUTTON_LEFT
+		press.pressed = true
+		press.position = overlay._handle_positions[6]
+		_app._unhandled_input(press)
+		var expected_node := _app._ground_point_at(camera.unproject_position(origin) + pointer_delta, 0.0)
+		_app._preview_shape(press.position + pointer_delta)
+		_app._finish_shape_drag(true)
+		_check(expected_node.is_hit() and graph.nodes[node].distance_to(_app._snap_point(expected_node.point)) < 0.001,
+			"dragging a separated node badge moves the selected endpoint without a jump")
+		_check(_app._selected_edge == edge, "endpoint drag keeps the road ready for another edit")
+		_app._history_undo()
+		_check(graph.nodes[node] == origin, "one undo restores the endpoint")
+		_app._selected_edge = edge
+		_app._update_markers()
+		overlay.sync(curve, graph.edges[edge])
+		press.position = overlay._handle_positions[7]
+		_app._unhandled_input(press)
+		_app._finish_shape_drag(true)
+		_check(_app._selected_node == graph.junction_rep(graph.edges[edge].b) and _app._selected_edge == -1,
+			"a node badge click selects its exact endpoint")
+		_app._clear_selection()
 	var face := ArmFace.new()
 	face.outward = Vector3.RIGHT
 	face.left = RoadGeometry.lateral(face.outward)

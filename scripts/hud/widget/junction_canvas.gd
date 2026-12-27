@@ -25,16 +25,28 @@ const ARROWS := {
 }
 const MIN_APPROACH := 14.0
 const HIT := 14.0
+const GUIDE_EMPTY := Vector2i(-1, -1)
+const GUIDE_ADD := Color("#61dd9b")
+const GUIDE_CLICK_SLOP := 6.0
 enum Drag { NONE, FIRST, SECOND, STOP, PAN }
 
 signal picked(index: int)
 signal edit_curve(controls: PackedVector2Array)
 signal edit_length(metres: float)
 signal hint_changed(text: String)
+signal guide_source_changed
+signal guide_toggled(pair: Vector4i)
 
 var rows: Array[Dictionary] = []
 var arms: Dictionary[int, Dictionary] = {}
 var show_traces := false
+var guide_mode := false
+var _guide_inlets: Dictionary[Vector2i, int] = {}
+var _guide_outlets: Dictionary[Vector2i, Dictionary] = {}
+var _guide_links: Array[Vector4i] = []
+var _guide_source := GUIDE_EMPTY
+var _guide_hover := GUIDE_EMPTY
+var _guide_press := GUIDE_EMPTY
 var _angle := 0.0
 var selected := 0
 var draft: SignalPlan
@@ -77,12 +89,59 @@ func set_rows(next: Array[Dictionary], index: int, reset: bool, roads: Dictionar
 	arms = roads
 	selected = index
 	_hover = -1
+	_guide_hover = GUIDE_EMPTY
+	_guide_press = GUIDE_EMPTY
+	_guide_inlets.clear()
+	_guide_outlets.clear()
+	for i in rows.size():
+		var row := rows[i]
+		if row.slot >= 0:
+			_guide_inlets[Vector2i(row.edge, row.slot)] = i
+	for arm in arms.values():
+		for lane: Dictionary in arm.exits:
+			_guide_outlets[Vector2i(arm.edge, lane.slot)] = lane
+	if reset or not _guide_inlets.has(_guide_source):
+		cancel_guide_selection()
 	_approach = MIN_APPROACH
 	for row in rows:
 		_approach = maxf(_approach, row.stop_offset + 7.0)
 	orient(_angle)
 	if reset:
 		fit()
+
+
+func set_guide_mode(enabled: bool) -> void:
+	guide_mode = enabled
+	if not cancel_guide_selection():
+		cancel_drag()
+
+
+func set_guide_links(links: Array[Vector4i]) -> void:
+	_guide_links = links.duplicate()
+	if guide_mode:
+		_update_guide_hint()
+		queue_redraw()
+
+
+func guide_source_index() -> int:
+	return _guide_inlets.get(_guide_source, -1)
+
+
+func guide_link_count() -> int:
+	var count := 0
+	for link in _guide_links:
+		if Vector2i(link.x, link.y) == _guide_source and _can_guide_to(Vector2i(link.z, link.w)):
+			count += 1
+	return count
+
+
+func cancel_guide_selection() -> bool:
+	if _guide_source == GUIDE_EMPTY and _guide_press == GUIDE_EMPTY:
+		return false
+	_guide_source = GUIDE_EMPTY
+	cancel_drag()
+	guide_source_changed.emit()
+	return true
 
 
 # Match the 3D camera on open. Project and unproject every gesture in this frame.
@@ -105,7 +164,7 @@ func orient(angle: float) -> void:
 func fit() -> void:
 	_zoom = 1.0
 	_pan = Vector2.ZERO
-	queue_redraw()
+	_leave()
 
 
 func zoom(closer: bool) -> void:
@@ -175,7 +234,8 @@ func _draw() -> void:
 		_draw_exits(row, end)
 		var label_pos := center + end + end.normalized() * 18.0
 		if Rect2(Vector2.ZERO, size).has_point(label_pos):
-			var tint := ORANGE if row.edge == rows[selected].edge else HudStyle.COLOR_ROW_LABEL
+			var active_edge: int = _guide_source.x if guide_mode else rows[selected].edge
+			var tint := ORANGE if row.edge == active_edge else HudStyle.COLOR_ROW_LABEL
 			_text(label_pos.clamp(Vector2(50, 10), size - Vector2(50, 10)), row.edge_label, tint, 15)
 	if mouths.size() >= 3:
 		var hull := Geometry2D.convex_hull(mouths)
@@ -184,6 +244,9 @@ func _draw() -> void:
 			draw_colored_polygon(hull, ROAD)
 	for i in rows.size():
 		_draw_lane(i)
+	if guide_mode:
+		_draw_guides()
+		return
 	for i in rows.size():
 		if rows[i].get("path") != null and i != selected:
 			_draw_path(rows[i].path, false)
@@ -212,7 +275,7 @@ func _draw_exits(arm: Dictionary, end: Vector2) -> void:
 	var s := _scale()
 	for lane in arm.exits:
 		var start := _screen(lane.entry)
-		var active: bool = show_traces and rows[selected].target == lane.id
+		var active: bool = not guide_mode and show_traces and rows[selected].target == lane.id
 		var tint := BLUE if active else Color("#abb8c3")
 		var line := start + out * s * (LaneGraph.STOP_PAD + float(arm.crossing_width) + 0.5)
 		var shift := out.orthogonal() * s * float(lane.width) * 0.5
@@ -244,8 +307,127 @@ func _draw_trace(row: Dictionary, active: bool) -> void:
 	draw_colored_polygon(PackedVector2Array([tip, tip - dir * 12 + side, tip - dir * 12 - side]), tint)
 
 
+func _draw_guides() -> void:
+	var source := guide_source_index()
+	if source >= 0:
+		var row := rows[source]
+		var has_manual := false
+		for link in _guide_links:
+			if Vector2i(link.x, link.y) != _guide_source:
+				continue
+			var target := Vector2i(link.z, link.w)
+			if _can_guide_to(target):
+				has_manual = true
+				_draw_guide_wire(row, target, ORANGE, 4.0 if target == _guide_hover else 2.5)
+		if not has_manual:
+			for target in _guide_outlets:
+				if _guide_outlets[target].id == row.target:
+					_draw_guide_wire(row, target, Color(HudStyle.COLOR_ROW_LABEL, 0.6), 2.0)
+					break
+		if _can_guide_to(_guide_hover) and not _guide_links.has(_guide_pair_to(_guide_hover)):
+			_draw_guide_wire(row, _guide_hover, GUIDE_ADD, 3.5)
+	for key in _guide_inlets:
+		var row := rows[_guide_inlets[key]]
+		var tint := BLUE if key == _guide_source else HudStyle.COLOR_ROW_LABEL
+		_draw_guide_badge(key, _badge(row), float(row.width), "入%d" % (key.y + 1), tint)
+	for key in _guide_outlets:
+		var lane := _guide_outlets[key]
+		var tint := HudStyle.COLOR_MUTED
+		var label := "出%d" % (key.y + 1)
+		if _can_guide_to(key):
+			var linked := _guide_links.has(_guide_pair_to(key))
+			tint = ORANGE if linked else GUIDE_ADD
+			label = ("−%d" if linked else "+%d") % (key.y + 1)
+		_draw_guide_badge(key, _outlet_badge(key), float(lane.width), label, tint)
+
+
+func _draw_guide_wire(row: Dictionary, target: Vector2i, tint: Color, width: float) -> void:
+	var start := _screen(row.entry)
+	var finish := _screen(_guide_outlets[target].entry)
+	var reach := start.distance_to(finish) * 0.40
+	if reach < 0.1:
+		return
+	var first: Vector2 = start - row.outward.rotated(_angle) * reach
+	var second: Vector2 = finish - arms[target.x].outward.rotated(_angle) * reach
+	var points := PackedVector2Array()
+	for i in range(25):
+		points.append(start.bezier_interpolate(first, second, finish, i / 24.0))
+	draw_polyline(points, INK, width + 3.0, true)
+	draw_polyline(points, tint, width, true)
+	var tip := points[-1]
+	var direction := points[-2].direction_to(tip)
+	var base := tip - direction * 12.0
+	var side := direction.orthogonal() * 5.0
+	draw_colored_polygon(PackedVector2Array([tip, base + side, base - side]), tint)
+
+
+func _draw_guide_badge(key: Vector2i, point: Vector2, lane_width: float, label: String, tint: Color) -> void:
+	var radius := _guide_badge_radius(lane_width)
+	draw_circle(point, radius + 2.0, INK, true, -1, true)
+	if key == _guide_hover or key == _guide_source:
+		draw_circle(point, radius + 4.0, Color.WHITE, false, 2.0, true)
+	draw_circle(point, radius, tint, true, -1, true)
+	_text(point, label, INK, 13)
+
+
+func _guide_badge_radius(lane_width: float) -> float:
+	return clampf(_scale() * lane_width * 0.42, 12.0, 21.0)
+
+
+func _outlet_badge(target: Vector2i) -> Vector2:
+	return _screen(_guide_outlets[target].entry + arms[target.x].outward * (_approach - 3.0))
+
+
+func _can_guide_to(target: Vector2i) -> bool:
+	return _guide_source != GUIDE_EMPTY and target.x != _guide_source.x and _guide_outlets.has(target)
+
+
+func _guide_pair_to(target: Vector2i) -> Vector4i:
+	return Vector4i(_guide_source.x, _guide_source.y, target.x, target.y)
+
+
+func _pick_guide(pos: Vector2) -> Vector2i:
+	var best := GUIDE_EMPTY
+	var distance := INF
+	for key in _guide_inlets:
+		var row := rows[_guide_inlets[key]]
+		var d := pos.distance_to(_badge(row))
+		if d < distance and d <= _guide_badge_radius(row.width) + 4.0:
+			distance = d
+			best = key
+	for key in _guide_outlets:
+		if not _can_guide_to(key):
+			continue
+		var d := pos.distance_to(_outlet_badge(key))
+		if d < distance and d <= _guide_badge_radius(_guide_outlets[key].width) + 4.0:
+			distance = d
+			best = key
+	return best
+
+
+func _update_guide_hint() -> void:
+	if _guide_inlets.has(_guide_hover):
+		var row := rows[_guide_inlets[_guide_hover]]
+		var action := "取消进口选择" if _guide_hover == _guide_source else "选为进口"
+		hint_changed.emit("%s · %s · 点击%s" % [row.edge_label, row.label, action])
+	elif _can_guide_to(_guide_hover):
+		var action := "移除" if _guide_links.has(_guide_pair_to(_guide_hover)) else "添加"
+		hint_changed.emit("%s · %d 号车道 · 点击%s手动出口" % [arms[_guide_hover.x].edge_label, _guide_hover.y + 1, action])
+	else:
+		hint_changed.emit("")
+
+
+func _activate_guide(key: Vector2i) -> void:
+	if _guide_inlets.has(key):
+		_guide_source = GUIDE_EMPTY if _guide_source == key else key
+		guide_source_changed.emit()
+	elif _can_guide_to(key):
+		guide_toggled.emit(_guide_pair_to(key))
+	_update_guide_hint()
+
+
 func _color(row: Dictionary) -> Color:
-	if draft == null:
+	if guide_mode or draft == null:
 		return HudStyle.COLOR_ROW_LABEL
 	return MODES[draft.lane_mode(phase, row.key, row.arm)]
 
@@ -256,7 +438,7 @@ func _draw_lane(i: int) -> void:
 	var right := out.orthogonal()
 	var p := _screen(row.entry)
 	var s := _scale()
-	var active := selected == i or _hover == i
+	var active := _guide_source == Vector2i(row.edge, row.slot) if guide_mode else selected == i or _hover == i
 	var color := _color(row)
 	var half := float(row.width) * 0.5
 	if row.kind == "walk":
@@ -410,6 +592,15 @@ func _gui_input(event: InputEvent) -> void:
 			_pan += event.relative
 		elif is_dragging():
 			_move(event.position)
+		elif guide_mode:
+			var hit := _pick_guide(event.position)
+			if _guide_press != GUIDE_EMPTY and event.position.distance_to(_grab) > GUIDE_CLICK_SLOP:
+				_guide_press = GUIDE_EMPTY
+			mouse_default_cursor_shape = CURSOR_POINTING_HAND if hit != GUIDE_EMPTY else CURSOR_ARROW
+			if hit == _guide_hover:
+				return
+			_guide_hover = hit
+			_update_guide_hint()
 		else:
 			var handle := _handle(event.position)
 			var hit := _pick(event.position) if handle == Drag.NONE else -1
@@ -441,21 +632,33 @@ func _gui_input(event: InputEvent) -> void:
 				cancel_drag()
 		MOUSE_BUTTON_RIGHT:
 			if event.pressed:
-				cancel_drag()
+				if _drag != Drag.NONE or _guide_press != GUIDE_EMPTY or not cancel_guide_selection():
+					cancel_drag()
 		MOUSE_BUTTON_LEFT:
 			if event.pressed:
 				if _drag != Drag.NONE:
 					return
 				_grab = pos
-				_drag = _handle(pos)
-				if _drag == Drag.NONE:
-					var hit := _pick(pos)
-					if hit >= 0:
-						picked.emit(hit)
-					else:
+				if guide_mode:
+					_guide_press = _pick_guide(pos)
+					if _guide_press == GUIDE_EMPTY:
 						_start_pan(MOUSE_BUTTON_LEFT)
+				else:
+					_drag = _handle(pos)
+					if _drag == Drag.NONE:
+						var hit := _pick(pos)
+						if hit >= 0:
+							picked.emit(hit)
+						else:
+							_start_pan(MOUSE_BUTTON_LEFT)
 			elif _pan_button == MOUSE_BUTTON_LEFT:
 				cancel_drag()
+			elif guide_mode:
+				var key := _guide_press
+				_guide_press = GUIDE_EMPTY
+				if key != GUIDE_EMPTY and pos.distance_to(_grab) <= GUIDE_CLICK_SLOP and _pick_guide(pos) == key:
+					_guide_hover = key
+					_activate_guide(key)
 			elif is_dragging():
 				_move(pos)
 				if _moved and not _invalid:
@@ -509,6 +712,7 @@ func is_dragging() -> bool:
 func _leave() -> void:
 	_hover = -1
 	_hover_handle = Drag.NONE
+	_guide_hover = GUIDE_EMPTY
 	if not is_dragging():
 		mouse_default_cursor_shape = CURSOR_DRAG if _drag == Drag.PAN else CURSOR_ARROW
 		hint_changed.emit("")
@@ -518,6 +722,7 @@ func _leave() -> void:
 func cancel_drag() -> void:
 	_drag = Drag.NONE
 	_pan_button = MOUSE_BUTTON_NONE
+	_guide_press = GUIDE_EMPTY
 	_preview = null
 	_moved = false
 	_invalid = false
