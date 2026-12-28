@@ -2,7 +2,9 @@ extends RefCounted
 
 # @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
 #@ai:role=building.access|deps=building_roads.gd,road_snapshot.gd,walk_query.gd,access_link.gd,building_plan.gd,building_plan_state.gd,building_record.gd,block_record.gd,geometry2d_util.gd|callers=building_tool.gd,building_view.gd|risk=4
-#@ai:tags=building,access,solve,entry,door,walk,path,cache
+#@ai:tags=building,access,solve,entry,door,walk,path,cache,span.grid
+# @AI:INVARIANT every connected building id appears in Result.connected exactly once
+# @AI:INVARIANT each building emits at most one DOOR link ; each connected sidewalk component one ENTRY link
 
 const Roads = preload("res://scripts/building/building_roads.gd")
 const Plan = preload("res://scripts/building/building_plan.gd")
@@ -12,6 +14,8 @@ const PlanState = preload("res://scripts/building/building_plan_state.gd")
 const Geometry = preload("res://scripts/core/util/geometry2d_util.gd")
 
 
+# @AI:SCHEMA Result: links:Array[AccessLink] ; connected:Dictionary[int,bool] ; walks:Dictionary[int,Array]
+# @AI:WHY plain snapshot data: preview/undo copies never own compiled paths
 # Pure snapshot data for path finding. Preview and undo documents never own
 # compiled paths. The main thread and the existing access worker both use this.
 class Result:
@@ -20,11 +24,16 @@ class Result:
 	var walks: Dictionary[int, Array] = {}
 
 
+# @AI:BLOCK tags=span.grid,nearest.component,broad.phase,ring.search
+# @AI:SCHEMA SpanGrid: starts/ends:PackedVector2Array ; owners:PackedInt32Array ; boxes:Array[Rect2] ; cells:Dictionary[Vector2i,PackedInt32Array] ; marks:PackedInt32Array ; stamp:int ; min_cell/max_cell:Vector2i
+# @AI:WHY expanding ring search with bounds prune -> stops once ring gap exceeds best distance
 # Nearest-component broad phase over all spans of one block. Distances match
 # _distance_to_outer, and equal distances keep the lower component index.
 class SpanGrid:
+	# @AI:VAR grid: CELL cell size m
 	const CELL := 16.0
 
+	# @AI:VAR spans: outer endpoints A/B ; owners component index ; boxes ; cells grid ; marks/stamp scratch
 	var starts := PackedVector2Array()
 	var ends := PackedVector2Array()
 	var owners := PackedInt32Array()
@@ -32,9 +41,11 @@ class SpanGrid:
 	var cells: Dictionary[Vector2i, PackedInt32Array] = {}
 	var marks := PackedInt32Array()
 	var stamp := 0
+	# @AI:VAR extent: occupied cell bounds for ring iteration limit
 	var min_cell := Vector2i.ZERO
 	var max_cell := Vector2i.ZERO
 
+	# @AI:WHY build grid once per block entry -> component lookup per building is grid query
 	func _init(components: Array[RoadSnapshot.SidewalkComponent]) -> void:
 		var first := true
 		for index in components.size():
@@ -64,6 +75,7 @@ class SpanGrid:
 					max_cell = max_cell.max(hi)
 		marks.resize(starts.size())
 
+	# @AI:WHY -1 when no span exists ; tie-break lower component index
 	func nearest_component(point: Vector2) -> int:
 		if starts.is_empty():
 			return -1
@@ -137,6 +149,7 @@ static func solve(data: PlanState, roads: RoadSnapshot) -> Result:
 	var road_index: Roads.ObstacleIndex = cache.road_index
 	var block_cache: Dictionary[int, RoadSnapshot.BlockAccessCache] = cache.blocks
 
+	# @AI:VAR rows: all buildings flattened ; blocked: footprints blocking corridors
 	var rows: Array[BuildingRecord] = []
 	rows.assign(data.buildings.values())
 
@@ -150,10 +163,12 @@ static func solve(data: PlanState, roads: RoadSnapshot) -> Result:
 		blocked_bounds[i] = Geometry.polygon_bounds(footprint) if footprint.size() >= 3 else Rect2()
 	var blocked_index := Roads.ObstacleIndex.new(blocked, blocked_bounds)
 
+	# @AI:VAR block_rows: buildings grouped per block id for component assignment
 	# One pass: mark doors near a sidewalk, connect the rest and group rows by block.
 	var block_rows: Dictionary[int, Array] = {}
 	for row: BuildingRecord in rows:
 		var has_block := row.block_id >= 0
+		# @AI:WHY door already within DOOR_REACH of sidewalk -> no explicit DOOR link needed
 		if has_block and Roads.near_sidewalk(row.entrance, roads, Roads.DOOR_REACH, spatial):
 			connected[row.id] = true
 		else:
@@ -181,9 +196,11 @@ static func solve(data: PlanState, roads: RoadSnapshot) -> Result:
 		if edges.is_empty():
 			continue
 		var width: float = block.settings.path_width
+		# @AI:WHY cache key hash(edges,width) -> re-filter indices only when block walks change
 		var key := hash(edges) ^ hash(width)
 		var entry_cache: RoadSnapshot.BlockAccessCache = block_cache.get(block.id)
 		if entry_cache == null or entry_cache.key != key:
+			# @AI:VAR excluded: own block walk edge ids hidden from entry queries
 			var excluded: Dictionary[int, bool] = {}
 			for eid: int in edges:
 				excluded[eid] = true
@@ -219,6 +236,7 @@ static func solve(data: PlanState, roads: RoadSnapshot) -> Result:
 
 
 # @AI:FN <=building_tool.refresh_roads ; compiled walks for the current access links
+# @AI:WHY fill WalkQuery then delegate compile -> walk polylines per building
 static func walking_paths(data: PlanState, roads: RoadSnapshot, result: Result) -> Dictionary[int, PackedVector3Array]:
 	if result.links.is_empty():
 		return {}
@@ -240,12 +258,14 @@ static func walking_paths(data: PlanState, roads: RoadSnapshot, result: Result) 
 	return PedestrianGraph.compile_paths(query, roads).paths
 
 
+# @AI:WHY block path width or default for free-standing buildings
 static func _width(data: PlanState, row: BuildingRecord) -> float:
 	if row.block_id >= 0 and data.blocks.has(row.block_id):
 		return data.blocks[row.block_id].settings.path_width
 	return Plan.DEFAULT_PATH_WIDTH
 
 
+# @AI:WHY door belongs to nearest sidewalk component -> one street entry serves its users
 static func _users_by_component(rows: Array, components: Array[RoadSnapshot.SidewalkComponent]) -> Dictionary[int, PackedInt32Array]:
 	var assigned: Dictionary[int, PackedInt32Array] = {}
 	var grid := SpanGrid.new(components)
@@ -258,6 +278,8 @@ static func _users_by_component(rows: Array, components: Array[RoadSnapshot.Side
 	return assigned
 
 
+# @AI:WHY score component candidate points by distance plus center penalty, then take first clear link
+# @AI:HAZARD penalty disabled for compact profile -> corner entries allowed there
 static func _entry_link(block: BlockRecord, component: RoadSnapshot.SidewalkComponent, street: RoadSnapshot,
 		blocked: Array[PackedVector2Array], width: float, spatial: Roads.FrontageIndex,
 		street_obstacles: Roads.ObstacleIndex, blocked_obstacles: Roads.ObstacleIndex) -> AccessLink:

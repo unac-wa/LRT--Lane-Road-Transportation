@@ -1,20 +1,29 @@
 extends RefCounted
 # @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
 #@ai:role=building_mesh|deps=building_record.gd,community_spec.gd|callers=building_view.gd:Components,community_frontage.gd:Wall|risk=4
-#@ai:tags=building,mesh,roof,facade,wall,procedural
+#@ai:tags=building,mesh,roof,facade,wall,procedural,residential,legacy.facade,window,balcony
+# @AI:INVARIANT single SurfaceTool, vertex color = albedo, output ArrayMesh in world XY ground plane
+# @AI:INVARIANT footprint winding sign decides outward normal ; reversed footprint yields same facade
 
 const Community = preload("res://scripts/building/community_spec.gd")
+# @AI:VAR colors: GLASS window sheet ; RAIL_GLASS balcony balustrade
 const GLASS := Color("#4a6170")
 const RAIL_GLASS := Color("#758e9c")
 
+# @AI:VAR cache: shared vertex-color material for all building meshes
 static var _material: StandardMaterial3D
 
 
+# @AI:WHY report overrides whose edge/floor index is out of range -> UI can drop them
 # Overrides use "edge:floor" keys, both zero-based; invalid entries stay reported.
 static func invalid_overrides(record: BuildingRecord) -> PackedStringArray:
 	return record.overrides.invalid_keys(record.footprint.size(), maxi(1, record.floors))
 
 
+# @AI:BLOCK tags=mesh.build,residential,legacy.facade,roof.deck,roof.hip,roof.parapet
+# @AI:FN <=community_spec.gd:has_preset ; <=building_record.gd:Roof
+# @AI:WHY residential path needs axis-aligned rect + known profile ; else legacy facade
+# @AI:HAZARD degenerate or self-intersecting footprint -> empty mesh instead of crash
 static func build(record: BuildingRecord) -> ArrayMesh:
 	var mesh := ArrayMesh.new()
 	var points := record.footprint
@@ -29,6 +38,7 @@ static func build(record: BuildingRecord) -> ArrayMesh:
 	var area := 0.0
 	for i in points.size():
 		area += points[i].cross(points[(i + 1) % points.size()])
+	# @AI:VAR entrance: nearest boundary edge -> portal edge index and along-edge door center
 	var entrance := record.entrance
 	var entrance_edge := -1
 	var best_distance := INF
@@ -45,10 +55,12 @@ static func build(record: BuildingRecord) -> ArrayMesh:
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	if Community.has_preset(profile) and bounds.has_area():
+		# @AI:VAR palette: profile colors ; units: module count along width (>=5 m each)
 		var palette := ResidentialPalette.new(profile, warm)
 		var units := clampi(record.units, 1, maxi(1, int(bounds.size.x / 5.0)))
 		for edge in points.size():
 			var face := WallFace.new(st, points[edge], points[(edge + 1) % points.size()], area > 0.0)
+			# @AI:INVARIANT door_center < 0 means this edge has no entrance
 			var door_center := -1.0
 			if edge == entrance_edge:
 				door_center = (entrance - points[edge]).dot(face.direction)
@@ -67,6 +79,7 @@ static func build(record: BuildingRecord) -> ArrayMesh:
 			_hip_roof(st, bounds, height, roof_color, roof_color.lightened(0.15))
 		else:
 			_roof_deck(st, points, triangles, height, roof_color)
+	# @AI:WHY shared material with vertex color albedo -> one material for all buildings
 	if _material == null:
 		_material = StandardMaterial3D.new()
 		_material.vertex_color_use_as_albedo = true
@@ -77,6 +90,7 @@ static func build(record: BuildingRecord) -> ArrayMesh:
 	return mesh
 
 
+# @AI:WHY roof extra height must match _roof_style fallback -> collision box stays in sync
 static func roof_extension(record: BuildingRecord) -> float:
 	match _roof_style(record, _rectangular_bounds(record.footprint)):
 		BuildingRecord.Roof.HIP:
@@ -86,12 +100,14 @@ static func roof_extension(record: BuildingRecord) -> float:
 	return 0.0
 
 
+# @AI:WHY hip roof needs axis-aligned rect -> non-rect footprint falls back to FLAT
 static func _roof_style(record: BuildingRecord, bounds: Rect2) -> BuildingRecord.Roof:
 	if record.roof == BuildingRecord.Roof.HIP and not bounds.has_area():
 		return BuildingRecord.Roof.FLAT
 	return record.roof
 
 
+# @AI:WHY empty Rect2 = not an axis-aligned rect >= 1 m -> gates residential/roof features
 static func _rectangular_bounds(points: PackedVector2Array) -> Rect2:
 	if points.size() != 4:
 		return Rect2()
@@ -104,10 +120,14 @@ static func _rectangular_bounds(points: PackedVector2Array) -> Rect2:
 	return bounds if minf(bounds.size.x, bounds.size.y) >= 1.0 else Rect2()
 
 
+# @AI:BLOCK tags=legacy.facade,window.panel,stair.band,door
+# @AI:WHY arbitrary footprint or unknown profile -> simple banded facade with punched windows
+# @AI:HAZARD area sign decides outward normal ; reversed footprint flips facing
 static func _legacy_walls(st: SurfaceTool, record: BuildingRecord, points: PackedVector2Array, area: float,
 		entrance: Vector2, entrance_edge: int, floors: int, floor_height: float, roof: BuildingRecord.Roof,
 		warm: bool) -> void:
 	var height := floors * floor_height
+	# @AI:VAR colors: wall body ; trim bands ; glass ; door panel
 	var wall := Color("#c6ab90") if warm else Color("#94a8b6")
 	var trim := wall.darkened(0.26)
 	var glass := Color("#344e60")
@@ -151,20 +171,26 @@ static func _legacy_walls(st: SurfaceTool, record: BuildingRecord, points: Packe
 				_point(a, height + BuildingRecord.PARAPET_EXTRA), -normal, trim)
 
 
+# @AI:WHY triangulated cap at roof height UP -> flat roof deck matches footprint
 static func _roof_deck(st: SurfaceTool, points: PackedVector2Array, triangles: PackedInt32Array, height: float, color: Color) -> void:
 	for i in range(0, triangles.size(), 3):
 		WallFace.triangle(st, _point(points[triangles[i]], height), _point(points[triangles[i + 1]], height), _point(points[triangles[i + 2]], height), Vector3.UP, color)
 
 
+# @AI:BLOCK tags=residential.wall,portal,unit.bay,overrides
+# @AI:WHY long_side = east/west facing eave wall carries living units ; gable wall gets one window
+# @AI:HAZARD overrides.is_solid skips opening pass but wall panel already painted -> solid blank floor
 static func _residential_wall(face: WallFace, edge: int, door_center: float, record: BuildingRecord,
 		floors: int, story: float, units: int, palette: ResidentialPalette) -> void:
 	# World +Z is south. Reversing the saved footprint does not change facade orientation.
 	var long_side := absf(face.outward.y) > 0.5
 	var south := face.outward.y > 0.5
 	var module_width := face.length / units
+	# @AI:VAR bands: base_floors count ; portal_width clamped to wall ; height total
 	var base_floors := mini(2 if palette.tower else 1, floors - 1)
 	var height := floors * story
 	var portal_width := minf(3.35, face.length * 0.8)
+	# @AI:WHY clamp door center inside portal width -> portal never overhangs wall corner
 	if door_center >= 0.0:
 		door_center = clampf(door_center, portal_width * 0.5, face.length - portal_width * 0.5)
 	for floor_index in floors:
@@ -196,6 +222,7 @@ static func _residential_wall(face: WallFace, edge: int, door_center: float, rec
 		_portal(face, door_center, portal_width, story, palette)
 
 
+# @AI:WHY unit layout: core axis center, living/room bays left+right symmetric ; openings masked by portal
 static func _residential_unit(face: WallFace, left: float, width: float, low: float, story: float,
 		south: bool, door_center: float, portal_width: float, palette: ResidentialPalette) -> void:
 	var center := left + width * 0.5
@@ -226,6 +253,7 @@ static func _residential_unit(face: WallFace, left: float, width: float, low: fl
 				_window(face, glazing, 0.016, palette.frame)
 
 
+# @AI:WHY frame panel + inset glass + center mullion when wide -> readable window at distance
 static func _window(face: WallFace, opening: Rect2, depth: float, frame: Color) -> void:
 	var inset := minf(0.065, opening.size.x * 0.12)
 	face.panel(opening, depth, frame)
@@ -234,7 +262,11 @@ static func _window(face: WallFace, opening: Rect2, depth: float, frame: Color) 
 		face.panel(_opening(opening.get_center().x, 0.06, opening.position.y, opening.end.y), depth + 0.012, frame)
 
 
+# @AI:BLOCK tags=balcony,rail,portal,mask
+# @AI:WHY projecting deck + double-sided glass rail -> south-facing balconies read as volume
+# @AI:HAZARD z offsets differ by 0.001 per layer -> prevents z-fight
 static func _balcony(face: WallFace, center: float, width: float, low: float, story: float, palette: ResidentialPalette) -> void:
+	# @AI:VAR DEPTH: projection from wall ; deck_top/rail_top: deck and railing heights
 	const DEPTH := 1.45
 	var deck_top := low + story * 0.06
 	var rail_top := deck_top + minf(1.20, story * 0.46)
@@ -256,6 +288,7 @@ static func _balcony(face: WallFace, center: float, width: float, low: float, st
 		WallFace.quad(face.surface, a, b, c, d, -outer * sign, RAIL_GLASS)
 
 
+# @AI:WHY portal: recessed accent panel, two trim piers, glazed transom, projecting hood
 static func _portal(face: WallFace, center: float, width: float, story: float, palette: ResidentialPalette) -> void:
 	var top := minf(story * 0.97, 3.08)
 	var pier := width * 0.16
@@ -268,22 +301,27 @@ static func _portal(face: WallFace, center: float, width: float, story: float, p
 	face.project(_opening(center, width, top - 0.15, top), 0.10, 1.00, palette.trim)
 
 
+# @AI:INVARIANT true when opening overlaps portal plus 0.10 m margin
 static func _at_portal(center: float, half_width: float, entrance: float, portal_width: float) -> bool:
 	return entrance >= 0.0 and absf(center - entrance) < half_width + portal_width * 0.5 + 0.10
 
 
+# @AI:WHY build rect from center/bottom/top in wall-local coords
 static func _opening(center: float, width: float, bottom: float, top: float) -> Rect2:
 	return Rect2(center - width * 0.5, bottom, width, top - bottom)
 
 
+# @AI:WHY corners from Rect2 for ring walls (parapet, hip roof)
 static func _rectangle(bounds: Rect2) -> PackedVector2Array:
 	return PackedVector2Array([bounds.position, Vector2(bounds.end.x, bounds.position.y),
 		bounds.end, Vector2(bounds.position.x, bounds.end.y)])
 
 
+# @AI:WHY double-wall ring with cap -> parapet reads as thick rim from any side
 static func _parapet(st: SurfaceTool, bounds: Rect2, height: float, palette: ResidentialPalette) -> void:
 	var outer := _rectangle(bounds)
 	var inner := _rectangle(bounds.grow(-0.16))
+	# @AI:VAR top: parapet rim height includes PARAPET_EXTRA
 	var top := height + BuildingRecord.PARAPET_EXTRA
 	for i in 4:
 		var next := (i + 1) % 4
@@ -294,6 +332,8 @@ static func _parapet(st: SurfaceTool, bounds: Rect2, height: float, palette: Res
 		WallFace.quad(st, _point(outer[i], top), _point(outer[next], top), _point(inner[next], top), _point(inner[i], top), Vector3.UP, palette.trim)
 
 
+# @AI:BLOCK tags=roof.hip,roof.face,eave
+# @AI:WHY four slopes from eave rect to inset ridge, 2-step course for pronounced eave
 static func _hip_roof(st: SurfaceTool, bounds: Rect2, height: float, roof_color: Color, fascia: Color) -> void:
 	var extra := BuildingRecord.HIP_EXTRA
 	var cornice := _rectangle(bounds)
@@ -322,6 +362,7 @@ static func _hip_roof(st: SurfaceTool, bounds: Rect2, height: float, roof_color:
 			_point(cornice[i], underside), Vector3.DOWN, fascia)
 
 
+# @AI:WHY force normal upward -> slope faces never flip with winding ; skip degenerate quad
 static func _roof_face(st: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, d: Vector3, color: Color) -> void:
 	var normal := (c - a).cross(b - a).normalized()
 	if normal.y < 0.0:
@@ -331,6 +372,8 @@ static func _roof_face(st: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, d: V
 		WallFace.triangle(st, a, c, d, normal, color)
 
 
+# @AI:SCHEMA ResidentialPalette: wall/base/crown/accent/trim/frame/roof:Color ; tower:bool
+# @AI:WHY warm vs cool facade colors per profile ; crown lightened from wall
 class ResidentialPalette extends RefCounted:
 	var wall: Color
 	var base: Color
@@ -366,6 +409,8 @@ class ResidentialPalette extends RefCounted:
 		roof = Color("#424349") if warm else Color("#47555e")
 
 
+# @AI:SCHEMA WallFace: surface:SurfaceTool ; start:Vector2 ; direction/direction_3d/outward/normal ; length:float
+# @AI:WHY wall-local frame (along, y, depth) -> all facade rects authored in 2D wall space
 class WallFace extends RefCounted:
 	var surface: SurfaceTool
 	var start: Vector2
@@ -384,15 +429,18 @@ class WallFace extends RefCounted:
 		outward = Vector2(direction.y, -direction.x) if positive_winding else Vector2(-direction.y, direction.x)
 		normal = Vector3(outward.x, 0, outward.y)
 
+	# @AI:WHY local (along, y, depth) -> world Vector3 on wall frame
 	func point(along: float, y: float, depth: float) -> Vector3:
 		var base := start + direction * along + outward * depth
 		return Vector3(base.x, y, base.y)
 
+	# @AI:WHY single quad at depth ; facing ZERO -> wall normal
 	func panel(rect: Rect2, depth: float, color: Color, facing: Vector3 = Vector3.ZERO) -> void:
 		WallFace.quad(surface, point(rect.position.x, rect.position.y, depth), point(rect.end.x, rect.position.y, depth),
 			point(rect.end.x, rect.end.y, depth), point(rect.position.x, rect.end.y, depth),
 			normal if facing == Vector3.ZERO else facing, color)
 
+	# @AI:WHY five quads (front + 4 sides) -> box-like projection without back face (hidden by wall)
 	func project(rect: Rect2, near: float, far: float, color: Color) -> void:
 		var a := point(rect.position.x, rect.position.y, near)
 		var b := point(rect.end.x, rect.position.y, near)
@@ -406,6 +454,7 @@ class WallFace extends RefCounted:
 		WallFace.quad(surface, d, a, a + delta, d + delta, -direction_3d, color)
 
 
+	# @AI:HAZARD front face winds clockwise seen from outside -> test cross dot normal to order verts
 	static func quad(st: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, d: Vector3, normal: Vector3, color: Color) -> void:
 		st.set_normal(normal)
 		st.set_color(color)
@@ -428,6 +477,7 @@ class WallFace extends RefCounted:
 			st.add_vertex(d)
 
 
+	# @AI:WHY same winding guard as quad -> triangle always faces normal
 	static func triangle(st: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, normal: Vector3, color: Color) -> void:
 		st.set_normal(normal)
 		st.set_color(color)
@@ -441,10 +491,12 @@ class WallFace extends RefCounted:
 			st.add_vertex(c)
 
 
+# @AI:WHY lift 2D ground point to height y
 static func _point(p: Vector2, y: float) -> Vector3:
 	return Vector3(p.x, y, p.y)
 
 
+# @AI:WHY raw quad at wall-local span [left,right] x [bottom,top] ; offset avoids z-fight vs wall
 static func _panel(st: SurfaceTool, start: Vector2, direction: Vector2, outward: Vector2, left: float, right: float, bottom: float, top: float, color: Color, offset: float = 0.012) -> void:
 	var a := start + direction * left + outward * offset
 	var b := start + direction * right + outward * offset

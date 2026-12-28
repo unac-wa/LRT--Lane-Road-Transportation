@@ -13,7 +13,9 @@ class WriteResult extends RefCounted:
 	var line_edges: PackedInt32Array = PackedInt32Array()
 
 
+# @AI:FN <=building_tool._confirm ; =>building_plan.gd:PlanState.block.sidewalk_edges
 # Writes generated walk polylines as main-program SIDEWALK edges, welded at shared points.
+# @AI:WHY line_edges parallel to lines -> first edge id per line, -1 when line skipped
 static func write(graph: RoadGraph, lines: Array[PackedVector2Array], width: float) -> WriteResult:
 	var result := WriteResult.new()
 	if graph == null or not is_finite(width) or width <= 0.0:
@@ -45,6 +47,7 @@ static func write(graph: RoadGraph, lines: Array[PackedVector2Array], width: flo
 	return result
 
 
+# @AI:WHY cascade -> owned nodes with no remaining edges are removed
 static func erase(graph: RoadGraph, edges: PackedInt32Array) -> void:
 	if graph == null:
 		return
@@ -53,6 +56,7 @@ static func erase(graph: RoadGraph, edges: PackedInt32Array) -> void:
 			graph.remove_edge_cascade(id)
 
 
+# @AI:WHY weld grid -> endpoints within WELD_STEP share one road node
 static func _key(point: Vector2) -> Vector2i:
 	return Vector2i(roundi(point.x / WELD_STEP), roundi(point.y / WELD_STEP))
 

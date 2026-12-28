@@ -3,16 +3,20 @@ extends RefCounted
 # @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
 #@ai:role=building.community_layout|deps=building_layout.gd,community_spec.gd,block_settings.gd|callers=building_plan.gd|risk=4
 #@ai:tags=building,community,layout,rows,walk,network,candidate,budget
+# @AI:INVARIANT budget.settings.profile is a community preset
+# @AI:INVARIANT retained rows stay in place, new rows keep spacing and budget limits
 
 const Layout = preload("res://scripts/building/building_layout.gd")
 const Community = preload("res://scripts/building/community_spec.gd")
 
+# @AI:VAR row planning constants: tolerance, sample step (m), sample cap, door approach (m)
 const EPSILON := Layout.TOLERANCE
 const SAMPLE_STEP := 2.5
 const MAX_SAMPLES := 200
 const DOOR_APPROACH := 1.5
 
 
+# @AI:VAR walk lane: sample points, graph neighbors, door anchors, traversal flag
 class Walk extends RefCounted:
 	var junctions: PackedVector2Array
 	var neighbors: Array[Walk] = []
@@ -23,6 +27,7 @@ class Walk extends RefCounted:
 		junctions = PackedVector2Array([first, last])
 
 
+# @AI:VAR building proposal: footprint, door, walk anchor, floors, units, row walk
 class Candidate extends RefCounted:
 	var footprint: PackedVector2Array = PackedVector2Array()
 	var entrance: Vector2 = Vector2.ZERO
@@ -35,6 +40,7 @@ class Candidate extends RefCounted:
 		return footprint.is_empty()
 
 
+# @AI:VAR preserved row: world footprint and height (m) re-accounted in budget
 class Retained:
 	var footprint: PackedVector2Array
 	var height: float
@@ -44,6 +50,7 @@ class Retained:
 		height = span
 
 
+# @AI:VAR planning budget: settings, used base/floor area (m2), retained rows
 class Budget:
 	var settings: BlockSettings
 	var used_base: float = 0.0
@@ -54,6 +61,7 @@ class Budget:
 		settings = source
 
 
+# @AI:VAR retained row in local frame: shape + height (m)
 class LocalRetained:
 	var shape: Layout.Shape
 	var height: float
@@ -63,6 +71,7 @@ class LocalRetained:
 		height = span
 
 
+# @AI:VAR planner state: local frame, site shape, obstacles, retained rows, preset dimensions
 var _origin: Vector2 = Vector2.ZERO
 var _site: Layout.Shape
 var _blockers: Array[Layout.Shape] = []
@@ -78,6 +87,7 @@ var _floor_height: float = 0.0
 var _max_floors: int = 0
 var _roof_extra: float = 0.0
 var _sun_coeff: float = 0.0
+# @AI:VAR limits and walk registry: area budgets, keep-in rects, axis, stagger, lanes
 var _base_budget: float = 0.0
 var _floor_budget: float = 0.0
 var _walk_limits: Rect2
@@ -90,6 +100,9 @@ var _vertical_walks: Array[Walk] = []
 var _horizontal_walks: Array[Walk] = []
 
 
+# @AI:BLOCK tags=community.configure,community.rows,community.doors,community.candidates,community.networks
+# @AI:FN <=building_plan.generate ; <=building_layout.validate_boundary
+# @AI:WHY validate -> configure local frame -> plan rows in one fresh instance
 static func generate(boundary: PackedVector2Array, budget: Budget, obstacles: Array[PackedVector2Array]) -> Layout.Result:
 	var result := Layout.Result.new()
 	result.error = Layout.validate_boundary(boundary)
@@ -102,6 +115,7 @@ static func generate(boundary: PackedVector2Array, budget: Budget, obstacles: Ar
 	return result
 
 
+# @AI:WHY preset spec -> derived row sizes, clearances, area budgets and local-frame obstacles
 func _configure(boundary: PackedVector2Array, budget: Budget, obstacles: Array[PackedVector2Array]) -> String:
 	var settings := budget.settings
 	_profile = settings.profile
@@ -202,6 +216,7 @@ func _plan(buildings: Array[Layout.Building], networks: Array[Layout.Network]) -
 		walk.neighbors.clear()
 
 
+# @AI:WHY stair-step heights: edge rows lower, center rows taller, clamped by preset and budget
 func _row_floors(row: int) -> int:
 	match _profile:
 		Community.PROFILE_TOWER:
@@ -219,6 +234,7 @@ func _row_floors(row: int) -> int:
 			return mini(_max_floors, 6 + 3 * row)
 
 
+# @AI:WHY sun spacing -> lower row when previous row height needs more gap than available front
 func _fit_row_height(row: int, front: float, previous_floors: int) -> int:
 	var floors := _row_floors(row)
 	var remaining := front - 2.0 * _depth - _build_limits.position.y
@@ -229,11 +245,13 @@ func _fit_row_height(row: int, front: float, previous_floors: int) -> int:
 	return floors
 
 
+# @AI:WHY sun_coeff * height ratio -> minimum gap between row footprints (m)
 func _row_gap(floors: int) -> float:
 	var shadow := (floors * _floor_height + _roof_extra) * _sun_coeff
 	return maxf(maxf(_gap, shadow), 2.0 * _radius + DOOR_APPROACH + 0.5)
 
 
+# @AI:WHY build one candidate per unit slot along the row walk ; values Array[Candidate]
 func _row_candidates(walks: Array[Walk], front: float, floors: int, row: int) -> Array[Array]:
 	var groups: Array[Array] = []
 	var unit_budget := minf(_base_budget, _floor_budget / floors) / (_unit_width * _depth)
@@ -296,6 +314,7 @@ func _row_candidates(walks: Array[Walk], front: float, floors: int, row: int) ->
 	return groups
 
 
+# @AI:WHY walk segment [left, right] -> footprint pushed outward from front, door at walk midpoint
 func _candidate(walks: Array[Walk], left: float, right: float, front: float, floors: int, units: int) -> Candidate:
 	var result := Candidate.new()
 	if left < _build_limits.position.x or right > _build_limits.end.x:
@@ -327,6 +346,7 @@ func _candidate(walks: Array[Walk], left: float, right: float, front: float, flo
 	return result
 
 
+# @AI:WHY preserved rows are fixed obstacles -> reject candidate within sun gap / spacing
 func _spaced_from_retained(shape: Layout.Shape, floors: int) -> bool:
 	for existing: LocalRetained in _retained:
 		var other := existing.shape
@@ -344,6 +364,7 @@ func _spaced_from_retained(shape: Layout.Shape, floors: int) -> bool:
 	return true
 
 
+# @AI:WHY greedy row walk -> pick non-overlapping candidates up to budget, row by row
 func _select(rows: Array[Array]) -> Array[Candidate]:
 	var selected: Array[Candidate] = []
 	var longest := 0
@@ -377,10 +398,12 @@ func _select(rows: Array[Array]) -> Array[Candidate]:
 	return selected
 
 
+# @AI:WHY clearance check: inside build limits and free of blockers and retained rows
 func _clear(shape: Layout.Shape) -> bool:
 	return Layout._within(shape, _site, _setback) and Layout._avoids(shape, _blockers, _setback)
 
 
+# @AI:WHY crosswalk links vertical walks at local row y
 func _add_crosswalk(y: float) -> void:
 	for walk: Walk in _horizontal_walks:
 		if absf(walk.junctions[0].y - y) < 2.0 * _radius:
@@ -388,6 +411,7 @@ func _add_crosswalk(y: float) -> void:
 	_add_walk_runs(Vector2(_walk_limits.position.x, y), Vector2(_walk_limits.end.x, y), _horizontal_walks)
 
 
+# @AI:WHY register axis-aligned segment on matching horizontal/vertical walk lanes
 func _add_walk_runs(start: Vector2, end: Vector2, walks: Array[Walk]) -> void:
 	var count := clampi(ceili(start.distance_to(end) / SAMPLE_STEP), 1, MAX_SAMPLES)
 	var run_start := start
@@ -404,6 +428,7 @@ func _add_walk_runs(start: Vector2, end: Vector2, walks: Array[Walk]) -> void:
 		walks.append(Walk.new(run_start, end))
 
 
+# @AI:WHY connect lane graph -> nearest-lane walk links for door routing
 func _join_walks() -> void:
 	for horizontal: Walk in _horizontal_walks:
 		var h0 := horizontal.junctions[0]
@@ -420,6 +445,7 @@ func _join_walks() -> void:
 			vertical.neighbors.append(horizontal)
 
 
+# @AI:WHY candidates -> Layout.Building rows (local -> world) and merged walk networks
 func _build_networks(candidates: Array[Candidate], buildings: Array[Layout.Building], networks: Array[Layout.Network]) -> void:
 	var occupants: Dictionary[Vector2, Candidate] = {}
 	for candidate: Candidate in candidates:

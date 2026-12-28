@@ -3,24 +3,32 @@ extends RefCounted
 
 # @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
 #@ai:role=building.road_snapshot|deps=sidewalk_frontage.gd,road_spatial.gd,geometry2d_util.gd|callers=building_roads.gd,building_access.gd,pedestrian_graph.gd|risk=4
-#@ai:tags=building,road.snapshot,sidewalk,frontage,obstacle,preview,edge.group
+#@ai:tags=building,road.snapshot,sidewalk,frontage,obstacle,preview,edge.group,component,weld
+# @AI:INVARIANT obstacle_edges[i] is owner edge id or -1 for node obstacle ; obstacle_nodes maps index -> nid
+# @AI:INVARIANT snapshot treated immutable after capture ; filtered copies own new arrays, shared arrays never mutated
+# @AI:INVARIANT listeners may read a retained snapshot on another thread while new publication occurs
 
 const Frontage = preload("res://scripts/mesh/road/sidewalk_frontage.gd")
 const RoadSpatial = preload("res://scripts/building/road_spatial.gd")
 const Geometry = preload("res://scripts/core/util/geometry2d_util.gd")
 
+# @AI:VAR limits: EPS shared ; PREVIEW_EDGE first virtual owner id (-2,-3..) ; INV_WELD_STEP per metre ; cache cap
 const EPS := Frontage.EPS
 const PREVIEW_EDGE := -2
 const INV_WELD_STEP := 100.0
 const SURFACE_CACHE_LIMIT := 1024
 
 
+# @AI:SCHEMA SidewalkComponent: edges:PackedInt32Array ; spans:Array[SidewalkSpan] ; candidates:PackedVector2Array
+# @AI:WHY component = welded sidewalk cluster ; candidates = distinct outer midpoints for entry links
 class SidewalkComponent extends RefCounted:
 	var edges: PackedInt32Array = PackedInt32Array()
 	var spans: Array[Frontage.SidewalkSpan] = []
 	var candidates: PackedVector2Array = PackedVector2Array()
 
 
+# @AI:SCHEMA EdgeGroups: order:PackedInt32Array ; spans:Dictionary[int,Array] ; rank:Dictionary[int,int]
+# @AI:WHY cached grouping of spans per edge in first-occurrence order
 class EdgeGroups extends RefCounted:
 	var order: PackedInt32Array = PackedInt32Array()
 	# @AI:SCHEMA spans: edge:int -> Array[Frontage.SidewalkSpan]
@@ -28,6 +36,7 @@ class EdgeGroups extends RefCounted:
 	var rank: Dictionary[int, int] = {}
 
 
+# @AI:SCHEMA BlockAccessCache: key:int ; spatial:FrontageIndex ; road_index:ObstacleIndex ; components:Array[SidewalkComponent]
 class BlockAccessCache extends RefCounted:
 	var key: int = 0
 	var spatial: RoadSpatial.FrontageIndex
@@ -35,6 +44,7 @@ class BlockAccessCache extends RefCounted:
 	var components: Array[SidewalkComponent] = []
 
 
+# @AI:SCHEMA AccessCache: spatial:FrontageIndex ; road_index:ObstacleIndex ; blocks:Dictionary[int,BlockAccessCache]
 class AccessCache extends RefCounted:
 	var spatial: RoadSpatial.FrontageIndex
 	var road_index: RoadSpatial.ObstacleIndex
@@ -42,6 +52,7 @@ class AccessCache extends RefCounted:
 
 
 # @AI:SCHEMA edge surface cache record: source:WeakRef ; walkable:bool ; obstacles ; spans ; first ; last ; published
+# @AI:WHY WeakRef + instance id key -> cache dies with SurfaceBuilder without leaking ; published copy immutable
 class EdgeSurface extends RefCounted:
 	var source: WeakRef
 	var walkable := false
@@ -80,11 +91,16 @@ var edge_groups: EdgeGroups
 var access_cache: AccessCache
 
 
+# @AI:BLOCK tags=snapshot.capture,edge.capture,node.capture,obstacle.list
+# @AI:WHY sort edge and node ids -> stable obstacle and span order independent of dictionary insertion
+# @AI:FN <=sidewalk_frontage.gd:SidewalkSpan ; <=road_mesh_builder.gd:parts
+# @AI:HAZARD requires all part rows to agree: call at end of committed mesh publication only
 # Call at the end of a committed mesh publication, while all part rows agree.
 static func capture(builder: RoadMeshBuilder) -> RoadSnapshot:
 	var snapshot := RoadSnapshot.new()
 	if builder == null or not builder.parts.ready:
 		return snapshot
+	# @AI:VAR outputs: obstacles and owners ; sidewalks and node panels per node id
 	var obstacles: Array[PackedVector2Array] = []
 	var obstacle_edges := PackedInt32Array()
 	var obstacle_nodes: Dictionary[int, int] = {}
@@ -104,6 +120,7 @@ static func capture(builder: RoadMeshBuilder) -> RoadSnapshot:
 		sidewalks.append_array(_published_edge_spans(sidewalk, first, eid))
 		for polygon: PackedVector2Array in sidewalk.obstacles:
 			obstacles.append(polygon)
+		# @AI:WHY standalone sidewalk ribbon: mirror opposite side and dead-end caps walkable
 		if builder.is_sidewalk_edge(eid) and first < sidewalks.size():
 			var open_first := sidewalks.size()
 			_add_open_sides(builder, eid, sidewalks, first)
@@ -121,6 +138,7 @@ static func capture(builder: RoadMeshBuilder) -> RoadSnapshot:
 			obstacles.append(polygon)
 		var surface: SurfaceBuilder = row.get(MeshContext.LAYER_SIDEWALK)
 		var edges := PackedInt32Array()
+		# @AI:WHY junction face joins incident sidewalk edges only when node has no road asphalt
 		if surface != null and node_asphalt.obstacles.is_empty() and builder._ctx.graph != null:
 			for eid: int in builder._ctx.graph.junction_incident_edges(nid):
 				if builder.is_sidewalk_edge(eid):
@@ -135,6 +153,7 @@ static func capture(builder: RoadMeshBuilder) -> RoadSnapshot:
 			obstacle_edges.append(-1)
 			if sidewalk_panels.has(nid):
 				obstacle_nodes[index] = nid
+	# @AI:WHY bounds parallel to obstacles -> obstacle index and near filters skip polygon scans
 	var obstacle_bounds: Array[Rect2] = []
 	for polygon: PackedVector2Array in obstacles:
 		obstacle_bounds.append(Geometry.polygon_bounds(polygon))
@@ -148,6 +167,7 @@ static func capture(builder: RoadMeshBuilder) -> RoadSnapshot:
 	return snapshot
 
 
+# @AI:WHY unique negative owner per preview line -> opposite road sides never join
 # Preview polylines may lie on opposite sides of a road. Give each its own
 # temporary owner so only welded centerlines join their components.
 static func preview_edges(lines: Array[PackedVector2Array]) -> PackedInt32Array:
@@ -157,6 +177,9 @@ static func preview_edges(lines: Array[PackedVector2Array]) -> PackedInt32Array:
 	return result
 
 
+# @AI:BLOCK tags=snapshot.filter,edge.exclude,panel.drop,span.rebase
+# @AI:WHY excluded edges filtered out ; junction panel dropped with its last incident sidewalk
+# @AI:HAZARD rebase copies only: active background solve may still read unfiltered snapshot
 # Copy without the excluded road edges. Junction panels go away with their last
 # incident sidewalk; the lazy caches are rebuilt on the new snapshot.
 func without_edges(excluded: PackedInt32Array) -> RoadSnapshot:
@@ -170,6 +193,7 @@ func without_edges(excluded: PackedInt32Array) -> RoadSnapshot:
 		result.sidewalk_panels = sidewalk_panels
 		result.sidewalk_node_edges = sidewalk_node_edges
 		return result
+	# @AI:VAR drop: excluded edge ids ; kept_*: filtered parallel arrays ; panels/incident: node panels kept
 	var drop: Dictionary[int, bool] = {}
 	for eid: int in excluded:
 		drop[eid] = true
@@ -237,6 +261,7 @@ func without_edges(excluded: PackedInt32Array) -> RoadSnapshot:
 	return result
 
 
+# @AI:WHY cached grouping reused by components, paths and street copies
 # Sidewalk spans grouped by owning edge in first-occurrence order. Shared by
 # components, paths and street copies; copies erase the cache when they rewrite spans.
 func get_edge_groups() -> EdgeGroups:
@@ -254,12 +279,15 @@ func get_edge_groups() -> EdgeGroups:
 	return groups
 
 
+# @AI:WHY virtual walk lines become two opposing spans plus offset obstacle polygons per segment
+# @AI:HAZARD owner -1 skips line entirely ; segments shorter than EPS ignored
 # Virtual sidewalk spans for generated walk lines. Owners are an edge id or -1 to skip.
 func with_networks(lines: Array[PackedVector2Array], width: float, owners: PackedInt32Array) -> RoadSnapshot:
 	var result := RoadSnapshot.new()
 	result.sidewalk_panels = sidewalk_panels
 	result.sidewalk_node_edges = sidewalk_node_edges
 	result.obstacle_nodes = obstacle_nodes
+	# @AI:VAR output: copies of base arrays with virtual spans and obstacles appended
 	var added_obstacles: Array[PackedVector2Array] = []
 	added_obstacles.assign(obstacles)
 	var added_bounds: Array[Rect2] = []
@@ -306,11 +334,15 @@ func with_networks(lines: Array[PackedVector2Array], width: float, owners: Packe
 	return result
 
 
+# @AI:BLOCK tags=component.union,edge.root,panel.join
+# @AI:WHY union-find over welded centreline keys ; junction panels join trimmed arms like PedestrianGraph
+# @AI:HAZARD spans thinner than min_side_width are caps or slivers and skipped
 # Connected components of block-owned sidewalk edges, keyed by welded centreline points.
 func sidewalk_components(edges: PackedInt32Array, width: float) -> Array[SidewalkComponent]:
 	var owned: Dictionary[int, bool] = {}
 	for eid: int in edges:
 		owned[eid] = true
+	# @AI:VAR union: key_index weld key -> node ; parent union-find ; spans_by_edge owned spans ; min_side_width
 	var key_index: Dictionary[int, int] = {}
 	var parent := PackedInt32Array()
 	var spans_by_edge: Dictionary[int, Array] = {}
@@ -387,11 +419,14 @@ func sidewalk_components(edges: PackedInt32Array, width: float) -> Array[Sidewal
 	return result
 
 
+# @AI:WHY merge span centreline segments into polylines with 0.05 m endpoint tolerance
+# @AI:WHY segment key order-independent -> duplicate spans seen once
 # Centreline polylines of block-owned sidewalk edges, merged from published spans.
 func block_paths(edges: PackedInt32Array, width: float) -> Array[PackedVector2Array]:
 	var owned: Dictionary[int, bool] = {}
 	for eid: int in edges:
 		owned[eid] = true
+	# @AI:VAR seen: welded segment keys ; chains: merged polylines
 	var seen: Dictionary[Vector4i, bool] = {}
 	var chains: Array[PackedVector2Array] = []
 	var groups := get_edge_groups()
@@ -437,6 +472,7 @@ func block_paths(edges: PackedInt32Array, width: float) -> Array[PackedVector2Ar
 	return chains
 
 
+# @AI:WHY build fresh published copies with absolute run indices on first request, then reuse
 # A retained snapshot may be read on another thread while a new one is published.
 static func _published_edge_spans(record: EdgeSurface, first: int, eid: int) -> Array[Frontage.SidewalkSpan]:
 	if record.published_first == first and record.published_edge == eid:
@@ -457,10 +493,12 @@ static func _published_edge_spans(record: EdgeSurface, first: int, eid: int) -> 
 	return published
 
 
+# @AI:WHY mirror opposite side per run and cap open dead ends -> whole ribbon walkable
 # A standalone sidewalk is one walkable ribbon. Its other side and open end
 # caps can be entered; the footprint is recorded once.
 static func _add_open_sides(builder: RoadMeshBuilder, eid: int, spans: Array[Frontage.SidewalkSpan], first: int) -> void:
 	var last := spans.size() - 1
+	# @AI:VAR opposite: mirrored run spans flushed per run end
 	var opposite: Array[Frontage.SidewalkSpan] = []
 	for i in range(first, last + 1):
 		var q := spans[i]
@@ -478,6 +516,7 @@ static func _add_open_sides(builder: RoadMeshBuilder, eid: int, spans: Array[Fro
 		_add_cap(spans, end.inner_b, end.outer_b, end.inner_a, end.outer_a, end)
 
 
+# @AI:HAZARD zero-length end edge skipped -> never appends degenerate cap span
 static func _add_cap(spans: Array[Frontage.SidewalkSpan], a: Vector3, b: Vector3, next_a: Vector3,
 		next_b: Vector3, source: Frontage.SidewalkSpan) -> void:
 	# The first tessellation interval is arbitrary. Use the inward normal and
@@ -497,6 +536,7 @@ static func _add_cap(spans: Array[Frontage.SidewalkSpan], a: Vector3, b: Vector3
 	spans.append(cap)
 
 
+# @AI:WHY WeakRef + instance id key -> reuse capture across refreshes, evict oldest over limit
 # SurfaceBuilder instances stay alive across refreshes when their road part did not rebuild.
 static func _captured_edge_surface(surface: SurfaceBuilder, walkable: bool) -> EdgeSurface:
 	if surface == null:
@@ -520,6 +560,7 @@ static func _captured_edge_surface(surface: SurfaceBuilder, walkable: bool) -> E
 	return record
 
 
+# @AI:WHY same cache pattern as edge surface, keyed also by capture_top flag
 static func _captured_node_surface(surface: SurfaceBuilder, capture_top := false) -> NodeSurface:
 	if surface == null:
 		return NodeSurface.new()
@@ -537,6 +578,7 @@ static func _captured_node_surface(surface: SurfaceBuilder, capture_top := false
 	return record
 
 
+# @AI:WHY upward faces (normal.y > 0.5) become obstacles ; capture_top also collects non-degenerate panels
 static func _capture_node(surface: SurfaceBuilder, obstacles: Array[PackedVector2Array],
 		capture_top: bool) -> PackedVector3Array:
 	if surface == null:
@@ -557,6 +599,7 @@ static func _capture_node(surface: SurfaceBuilder, obstacles: Array[PackedVector
 	return top
 
 
+# @AI:WHY virtual end cap span at line start/end -> preview line behaves like sidewalk ribbon
 static func _add_preview_cap(spans: Array[Frontage.SidewalkSpan], point: Vector2, outward: Vector2, width: float, owner: int) -> void:
 	if outward.length() <= EPS:
 		return
@@ -588,6 +631,7 @@ static func _owned_edges(groups: EdgeGroups, owned: Dictionary[int, bool]) -> Ar
 	return result
 
 
+# @AI:WHY root of first valid side span of this edge ; -1 when edge only has caps or slivers
 static func _edge_root(parent: PackedInt32Array, key_index: Dictionary[int, int], spans: Array,
 		min_side_width: float) -> int:
 	for span: Frontage.SidewalkSpan in spans:
@@ -602,18 +646,22 @@ static func _edge_root(parent: PackedInt32Array, key_index: Dictionary[int, int]
 	return -1
 
 
+# @AI:WHY quantize to centimetres -> endpoints within rounding weld together
 static func _weld(point: Vector2) -> Vector2i:
 	return Vector2i(roundi(point.x * INV_WELD_STEP), roundi(point.y * INV_WELD_STEP))
 
 
+# @AI:WHY pack quantized x and y into one int key
 static func _weld_key(point: Vector2) -> int:
 	return (roundi(point.x * INV_WELD_STEP) << 32) ^ (roundi(point.y * INV_WELD_STEP) & 0xFFFFFFFF)
 
 
+# @AI:WHY width test distinguishes side spans from caps
 static func _is_side_span(span: Frontage.SidewalkSpan, width: float) -> bool:
 	return (span.inner_a_xz - span.outer_a_xz).length() > width * 0.75
 
 
+# @AI:WHY midpoints of inner and outer edges = centreline endpoints
 static func _center_a(span: Frontage.SidewalkSpan) -> Vector2:
 	return (span.inner_a_xz + span.outer_a_xz) * 0.5
 
@@ -622,10 +670,12 @@ static func _center_b(span: Frontage.SidewalkSpan) -> Vector2:
 	return (span.inner_b_xz + span.outer_b_xz) * 0.5
 
 
+# @AI:WHY outer edge midpoint -> candidate street entry point
 static func _outer_midpoint(span: Frontage.SidewalkSpan) -> Vector2:
 	return (span.outer_a_xz + span.outer_b_xz) * 0.5
 
 
+# @AI:WHY canonical direction -> segment key independent of span orientation
 static func _segment_key(a: Vector2, b: Vector2) -> Vector4i:
 	var ka := _weld(a)
 	var kb := _weld(b)

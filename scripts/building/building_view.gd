@@ -2,7 +2,9 @@ extends Node3D
 
 # @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
 #@ai:role=building.view|deps=building_mesh.gd,building_plan.gd,community_garden.gd,community_frontage.gd,building_access.gd,building_plan_state.gd,building_record.gd,block_record.gd,road_snapshot.gd,access_link.gd,block_settings.gd,community_spec.gd,wall_overrides.gd,geometry2d_util.gd|callers=building_tool.gd|risk=3
-#@ai:tags=building,view,mesh,garden,guides,pick,frontage,instance
+#@ai:tags=building,view,mesh,garden,guides,pick,frontage,instance,signature,cache
+# @AI:INVARIANT only access links and preview walks render in _paths ; committed walks are main sidewalk edges
+# @AI:INVARIANT guide and draft meshes are unshaded vertex-color geometry with shadows off
 
 const Components = preload("res://scripts/building/building_mesh.gd")
 const Plan = preload("res://scripts/building/building_plan.gd")
@@ -14,6 +16,7 @@ const AccessLink = preload("res://scripts/building/access_link.gd")
 const Community = preload("res://scripts/building/community_spec.gd")
 const Geometry = preload("res://scripts/core/util/geometry2d_util.gd")
 
+# @AI:VAR guide colors: ACCENT active ; SELECTED focus ; OFFLINE no access ; PATH_Y walk plane height
 const ACCENT := Color("#6adfd7")
 const SELECTED := Color("#ffe196")
 const OFFLINE := Color("#ff8754")
@@ -27,6 +30,7 @@ class Preview extends RefCounted:
 
 
 # @AI:SCHEMA Signature: footprint:PackedVector2Array ; entrance:Vector2 ; floors:int ; floor_height:float ; roof:BuildingRecord.Roof ; facade:BuildingRecord.Facade ; profile:String ; units:int ; overrides:WallOverrides
+# @AI:WHY clone overrides on capture -> later record edits never mutate stored signature
 class Signature extends RefCounted:
 	var footprint: PackedVector2Array
 	var entrance: Vector2
@@ -50,6 +54,7 @@ class Signature extends RefCounted:
 		overrides = row.overrides.clone()
 
 
+	# @AI:WHY signature match skips mesh rebuild when nothing visual changed
 	func matches(other: BuildingRecord) -> bool:
 		if other == null:
 			return false
@@ -59,12 +64,16 @@ class Signature extends RefCounted:
 			and units == other.units and overrides.equals(other.overrides)
 
 
+# @AI:SCHEMA InstanceEntry: node:MeshInstance3D ; signature:Signature ; triangles:TriangleMesh
+# @AI:WHY triangles cached lazily -> picking BVH only built when a ray actually tests the mesh
 class InstanceEntry extends RefCounted:
 	var node: MeshInstance3D
 	var signature: Signature
 	var triangles: TriangleMesh = null
 
 
+# @AI:SCHEMA GardenInputs: boundary ; settings:BlockSettings ; obstacles/walks:Array[PackedVector2Array] ; gates:Array[PackedVector3Array] ; corridors:Array[PackedVector2Array]
+# @AI:WHY deep copy inputs -> Frontage mutates obstacle list yet cache must compare against original
 # Frontage only reads the gate path and corridor, never the list of residents.
 class GardenInputs extends RefCounted:
 	var boundary: PackedVector2Array
@@ -85,6 +94,7 @@ class GardenInputs extends RefCounted:
 			gates.append(link.path.duplicate())
 			corridors.append(link.corridor.duplicate())
 
+	# @AI:INVARIANT true when block, gates, walks and obstacles equal cached snapshot
 	func matches(block: BlockRecord, nearby: Array[PackedVector2Array],
 			entries: Array[AccessLink], paths: Array[PackedVector2Array]) -> bool:
 		if boundary != block.boundary or gates.size() != entries.size() or not settings.equals(block.settings):
@@ -97,11 +107,14 @@ class GardenInputs extends RefCounted:
 		return true
 
 
+# @AI:SCHEMA GardenCacheEntry: inputs:GardenInputs ; node:Node3D
 class GardenCacheEntry extends RefCounted:
 	var inputs: GardenInputs
 	var node: Node3D
 
 
+# @AI:SCHEMA GardenRequest: block:BlockRecord ; inputs/nearby/entries/paths ; frontage:Node3D=null
+# @AI:WHY request record -> staggered build keeps needed data after sync loop ends
 class GardenRequest extends RefCounted:
 	var block: BlockRecord
 	var inputs: GardenInputs
@@ -111,16 +124,20 @@ class GardenRequest extends RefCounted:
 	var frontage: Node3D = null
 
 
+# @AI:VAR view: _instances building meshes per id ; _gardens container ; _garden_cache per block id
 var _instances: Dictionary[int, InstanceEntry] = {}
 var _gardens := Node3D.new()
 var _garden_cache: Dictionary[int, GardenCacheEntry] = {}
 var _pending_gardens: Array[GardenRequest] = []
+# @AI:VAR layers: _paths links/preview surface ; _guides highlights ; _draft footprint ghost ; _guide_material shared
 var _paths := MeshInstance3D.new()
 var _guides := MeshInstance3D.new()
 var _draft := MeshInstance3D.new()
 var _guide_material := StandardMaterial3D.new()
 
 
+# @AI:WHY unshaded vertex-color material and shadows off -> guide lines read as UI overlay
+# @AI:HAZARD set_process(false): stagger queue drives _process only when pending requests exist
 func _ready() -> void:
 	set_process(false)
 	add_child(_gardens)
@@ -134,6 +151,8 @@ func _ready() -> void:
 
 
 # @AI:BLOCK tags=view.sync,instance,garden.cache,preview
+# @AI:WHY free orphan meshes, rebuild only on signature change, refresh walks/gardens when flagged
+# @AI:FN <=building_access.gd:Result ; <=building_mesh.gd:build ; <=community_garden.gd:build
 func sync(data: PlanState, access: Access.Result, paths_changed := true, roads: RoadSnapshot = null, preview: Preview = null, stagger := false) -> void:
 	for id: int in _instances.keys():
 		if not data.buildings.has(id):
@@ -154,6 +173,7 @@ func sync(data: PlanState, access: Access.Result, paths_changed := true, roads: 
 			item.signature = Signature.new(row)
 	if not paths_changed:
 		return
+	# @AI:VAR preview: uncommitted walk lines and width overriding committed walks
 	var preview_lines: Array[PackedVector2Array] = []
 	var preview_width: float = BlockSettings.DEFAULT_PATH_WIDTH
 	if preview != null:
@@ -186,6 +206,9 @@ func sync(data: PlanState, access: Access.Result, paths_changed := true, roads: 
 	_paths.mesh = surface.build(ProceduralTextures.sidewalk_material()) if not surface.is_empty() else null
 
 
+# @AI:BLOCK tags=garden.cache,garden.inputs,stagger
+# @AI:WHY only preset-profile blocks own gardens ; inputs compared against cache to skip rebuild
+# @AI:WHY nearby obstacles prefiltered by boundary AABB -> garden builder gets local set
 func _refresh_gardens(data: PlanState, access: Access.Result, roads: RoadSnapshot, preview_lines: Array[PackedVector2Array], stagger: bool) -> void:
 	_cancel_gardens()
 	var blocks: Array[BlockRecord] = []
@@ -198,9 +221,11 @@ func _refresh_gardens(data: PlanState, access: Access.Result, roads: RoadSnapsho
 			_garden_cache.erase(id)
 	if blocks.is_empty():
 		return
+	# @AI:VAR obstacles: building footprints + access corridors + road obstacles ; bounds parallel to obstacles
 	var obstacles: Array[PackedVector2Array] = []
 	for row: BuildingRecord in data.buildings.values():
 		obstacles.append(row.footprint)
+	# @AI:VAR entries_by_block: ENTRY links grouped by owner block id
 	var entries_by_block: Dictionary[int, Array] = {}
 	for link: AccessLink in access.links:
 		obstacles.append(link.corridor)
@@ -253,6 +278,7 @@ func _refresh_gardens(data: PlanState, access: Access.Result, roads: RoadSnapsho
 			_install_garden(request)
 
 
+# @AI:WHY stagger one garden per frame: frontage first, install next frame -> hitch spread
 # Keep the previous garden visible until both parts of its replacement exist.
 func _process(_delta: float) -> void:
 	if _pending_gardens.is_empty():
@@ -266,10 +292,12 @@ func _process(_delta: float) -> void:
 		set_process(not _pending_gardens.is_empty())
 
 
+# @AI:WHY split frontage build from garden build to allow staggering both passes
 func _build_frontage(request: GardenRequest) -> void:
 	request.frontage = Frontage.build(request.block, request.nearby, request.entries)
 
 
+# @AI:WHY replace cached garden node and attach its frontage ; old node freed via queue_free
 func _install_garden(request: GardenRequest) -> void:
 	var garden := Garden.build(request.block, request.nearby, request.paths)
 	garden.add_child(request.frontage)
@@ -283,6 +311,7 @@ func _install_garden(request: GardenRequest) -> void:
 	_garden_cache[id] = entry
 
 
+# @AI:HAZARD free() not queue_free() on frontage: node was never added to tree
 func _cancel_gardens() -> void:
 	for request: GardenRequest in _pending_gardens:
 		if request.frontage != null:
@@ -291,11 +320,14 @@ func _cancel_gardens() -> void:
 	set_process(false)
 
 
+# @AI:WHY release pending frontage nodes on scene teardown
 func _exit_tree() -> void:
 	_cancel_gardens()
 
 
 # @AI:BLOCK tags=guides,outline,marker,selection
+# @AI:WHY highlight block boundary, selected building outline/wall, offline doors ; preview_from marks new rows
+# @AI:HAZARD roof offset adds roof_extension + 0.06 so outline floats above hip/parapet
 func guides(data: PlanState, access: Access.Result, selected: int, block_id: int, wall: int,
 		preview_from := -1) -> void:
 	var st := _surface()
@@ -321,6 +353,7 @@ func guides(data: PlanState, access: Access.Result, selected: int, block_id: int
 
 
 # @AI:BLOCK tags=draft,footprint,ghost
+# @AI:WHY vertices + edges + closing edge in template mode ; cursor rubber band otherwise
 func draft(points: PackedVector2Array, cursor: Vector2, template: bool) -> void:
 	if points.is_empty():
 		_draft.mesh = null
@@ -342,12 +375,15 @@ func draft(points: PackedVector2Array, cursor: Vector2, template: bool) -> void:
 	_draft.mesh = st.commit()
 
 
+# @AI:WHY clear both guide and draft meshes when selection or tool mode ends
 func hide_guides() -> void:
 	_guides.mesh = null
 	_draft.mesh = null
 
 
 # @AI:BLOCK tags=pick,raycast,triangle
+# @AI:WHY AABB reject then nearest hit -> only tested meshes build their TriangleMesh once
+# @AI:INVARIANT returns building id or -1 when nothing hit
 # Generate the picking mesh lazily so untouched towers need no extra BVH.
 func pick(origin: Vector3, direction: Vector3) -> int:
 	var best := INF
@@ -367,21 +403,25 @@ func pick(origin: Vector3, direction: Vector3) -> int:
 	return id
 
 
+# @AI:WHY new triangle SurfaceTool per guide mesh rebuild
 static func _surface() -> SurfaceTool:
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	return st
 
 
+# @AI:WHY 2D ground point + height -> Vector3
 static func _xyz(point: Vector2, height: float) -> Vector3:
 	return Vector3(point.x, height, point.y)
 
 
+# @AI:WHY closed polyline outline as strips at height y
 static func _outline(st: SurfaceTool, points: PackedVector2Array, y: float, width: float, color: Color) -> void:
 	for i in points.size():
 		_strip(st, points[i], points[(i + 1) % points.size()], y, width, color)
 
 
+# @AI:WHY quad strip between a and b centered on line ; skip degenerate zero-length
 static func _strip(st: SurfaceTool, a: Vector2, b: Vector2, y: float, width: float, color: Color) -> void:
 	if a.is_equal_approx(b):
 		return
@@ -389,6 +429,7 @@ static func _strip(st: SurfaceTool, a: Vector2, b: Vector2, y: float, width: flo
 	_quad(st, _xyz(a - side, y), _xyz(a + side, y), _xyz(b + side, y), _xyz(b - side, y), color)
 
 
+# @AI:HAZARD upward normal forced ; winding swapped when normal.y < 0 -> single-sided top view visible
 static func _quad(st: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, d: Vector3, color: Color) -> void:
 	st.set_color(color)
 	var normal := (c - a).cross(b - a).normalized()

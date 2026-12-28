@@ -1,18 +1,25 @@
 extends RefCounted
 # @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
 #@ai:role=community_garden|deps=building_layout.gd,building_record.gd,prop_mesh_factory.gd|callers=building_view.gd:Garden|risk=3
-#@ai:tags=community,garden,tree,shrub,lawn,prop
+#@ai:tags=community,garden,tree,shrub,lawn,prop,court,planting,multimesh
+# @AI:INVARIANT deterministic layout from settings.seed ; plants <= MAX_PLANTS
 
 const Layout = preload("res://scripts/building/building_layout.gd")
 const Factory = preload("res://scripts/mesh/props/prop_mesh_factory.gd")
+# @AI:VAR limits: MAX_PLANTS cap ; MAX_RADIUS largest pocket ; CELL spatial grid
 const MAX_PLANTS := 360
 # Largest planting pocket has a 4 m radius. Bucket potential blockers once
 # and keep the polygon test for exact clearance at the boundary.
 const MAX_RADIUS := 4.0
 const CELL := 8.0
+
+# @AI:VAR cache: shared grass shader material for courts
 static var _grass: ShaderMaterial
 
 
+# @AI:BLOCK tags=garden.axis,garden.row,garden.pocket,garden.batch
+# @AI:FN <=prop_mesh_factory.gd:tree_mesh ; <=building_layout.gd:Shape
+# @AI:WHY obstacle grid + occupancy grid -> O(1) candidate clearance test
 static func build(block: BlockRecord, obstacles: Array[PackedVector2Array], paths: Array[PackedVector2Array] = []) -> Node3D:
 	var root := Node3D.new()
 	root.name = "CommunityGarden"
@@ -23,6 +30,7 @@ static func build(block: BlockRecord, obstacles: Array[PackedVector2Array], path
 	var rng := RandomNumberGenerator.new()
 	rng.seed = settings.seed + 17123
 	var profile := settings.profile
+	# @AI:VAR bbox: lo/hi/center of boundary ; placements: trees/shrubs/lawns/flowers
 	var lo := boundary[0]
 	var hi := boundary[0]
 	for p in boundary:
@@ -33,8 +41,10 @@ static func build(block: BlockRecord, obstacles: Array[PackedVector2Array], path
 	var shrubs: Array[Transform3D] = []
 	var lawns: Array[Transform3D] = []
 	var flowers: Array[Transform3D] = []
+	# @AI:VAR grids: occupied discs (x,z,radius) ; cells: obstacle shapes per cell ; bounds: obstacle boxes
 	var occupied: PackedVector3Array = PackedVector3Array()
 	var occupied_cells: Dictionary[Vector2i, PackedVector3Array] = {}
+	# @AI:HAZARD cells values hold Layout.Shape refs -> typed loop requires cast-free Array
 	var cells: Dictionary[Vector2i, Array] = {}
 	var bounds: Array[Rect2] = []
 	for polygon: PackedVector2Array in obstacles:
@@ -119,6 +129,7 @@ static func build(block: BlockRecord, obstacles: Array[PackedVector2Array], path
 					var shrub_p: Vector2 = p + direction * (k - 1) * half_length * 0.65
 					shrubs.append(Transform3D(Basis.from_scale(Vector3.ONE * 0.7), Vector3(shrub_p.x, 0.03, shrub_p.y)))
 	# Repeated planted pockets give the open courts a legible rhythm from above.
+	# @AI:WHY tower profile uses wider 17 m grid and larger pockets -> airy plaza look
 	var step := 17.0 if profile == "tower" else 14.0
 	var x := lo.x + step * 0.5
 	var columns := 0
@@ -143,6 +154,7 @@ static func build(block: BlockRecord, obstacles: Array[PackedVector2Array], path
 		x += step
 		columns += 1
 	# Existing street vegetation meshes share the foliage shader with road trees.
+	# @AI:WHY reuse street prop meshes/materials -> consistent foliage and one shader
 	_batch(root, "Trees", Factory.tree_mesh(1, 1), Color.WHITE, trees, Factory.tree_material(1, 1))
 	var lawn := BoxMesh.new()
 	_batch(root, "Lawns", lawn, Color("759c57"), lawns)
@@ -152,11 +164,14 @@ static func build(block: BlockRecord, obstacles: Array[PackedVector2Array], path
 	return root
 
 
+# @AI:BLOCK tags=garden.court,lawn.quad,grass.material
+# @AI:WHY grow court southward from each horizontal walk -> lawn strip bounded by rows
 # Grow a planted court south from each horizontal promenade, stopping before
 # the next row or path. Leave a border of bare ground along the paving.
 static func _courts(root: Node3D, block: BlockRecord, bounds: Array[Rect2], paths: Array[PackedVector2Array]) -> void:
 	var site := Layout.Shape.new(block.boundary)
 	var surface := SurfaceBuilder.new(8.0)
+	# @AI:VAR margin: clear border from paving edge ; cuts: court span bounds along x
 	var margin := block.settings.path_width * 0.5 + 0.65
 	for line: PackedVector2Array in paths:
 		if line.size() < 2:
@@ -192,6 +207,7 @@ static func _courts(root: Node3D, block: BlockRecord, bounds: Array[Rect2], path
 				Vector3(right, 0.012, end), Vector3(left, 0.012, end), Vector3.UP)
 	if surface.is_empty():
 		return
+	# @AI:WHY lazily duplicated ground shader with lawn tint -> shared once
 	if _grass == null:
 		_grass = ProceduralTextures.ground_material().duplicate()
 		_grass.set_shader_parameter(&"tile_uv_scale", 1.0)
@@ -204,16 +220,20 @@ static func _courts(root: Node3D, block: BlockRecord, bounds: Array[Rect2], path
 	root.add_child(node)
 
 
+# @AI:WHY fixed 2.8 m tree clearance ; skip silently when blocked or cap hit
 static func _place_tree(p: Vector2, boundary: PackedVector2Array, cells: Dictionary[Vector2i, Array],
 		occupied: PackedVector3Array, occupied_cells: Dictionary[Vector2i, PackedVector3Array],
 		trees: Array[Transform3D], rng: RandomNumberGenerator) -> void:
 	if trees.size() >= MAX_PLANTS or not _clear(p, 2.8, boundary, cells, occupied, occupied_cells):
 		return
 	_occupy(occupied, occupied_cells, p, 2.8)
+	# @AI:VAR scale: tree crown size jitter 0.68..0.78
 	var scale := rng.randf_range(0.68, 0.78)
 	trees.append(Transform3D(Basis.from_scale(Vector3.ONE * scale), Vector3(p.x, 0.0, p.y)))
 
 
+# @AI:SCHEMA item: x:float ; y:float=radius ; z:float
+# @AI:WHY record center and radius together -> one flat array + cell grid twin
 static func _occupy(occupied: PackedVector3Array, occupied_cells: Dictionary[Vector2i, PackedVector3Array], p: Vector2, radius: float) -> void:
 	var item := Vector3(p.x, radius, p.y)
 	occupied.append(item)
@@ -223,6 +243,8 @@ static func _occupy(occupied: PackedVector3Array, occupied_cells: Dictionary[Vec
 	occupied_cells[key].append(item)
 
 
+# @AI:WHY check occupied discs first, then boundary, then obstacle shapes -> cheapest first
+# @AI:HAZARD neighbor cell radius uses MAX_RADIUS, so all discs within reach are visited
 static func _clear(p: Vector2, radius: float, boundary: PackedVector2Array, cells: Dictionary[Vector2i, Array],
 		occupied: PackedVector3Array, occupied_cells: Dictionary[Vector2i, PackedVector3Array]) -> bool:
 	var reach := radius + MAX_RADIUS + 0.5
@@ -247,6 +269,7 @@ static func _clear(p: Vector2, radius: float, boundary: PackedVector2Array, cell
 	return true
 
 
+# @AI:INVARIANT true when any polygon edge is within radius of p
 static func _near_edges(p: Vector2, radius: float, poly: PackedVector2Array) -> bool:
 	for i in range(poly.size()):
 		if p.distance_to(Geometry2D.get_closest_point_to_segment(p, poly[i], poly[(i + 1) % poly.size()])) <= radius:
@@ -254,6 +277,8 @@ static func _near_edges(p: Vector2, radius: float, poly: PackedVector2Array) -> 
 	return false
 
 
+# @AI:WHY MultiMesh batches transforms per plant type -> one draw call each
+# @AI:HAZARD override null mutates shared mesh surface material ; skip empty arrays
 static func _batch(root: Node3D, label: String, mesh: Mesh, color: Color, transforms: Array[Transform3D], override: Material = null) -> void:
 	if transforms.is_empty():
 		return

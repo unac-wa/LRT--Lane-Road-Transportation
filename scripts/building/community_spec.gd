@@ -6,6 +6,7 @@ extends RefCounted
 
 # Presets for gameplay, with +Z as south. Density is expressed in percent.
 # @AI:CONSTRAINT preset values frozen: tests check generated scales and saved settings
+# @AI:INVARIANT preset settings path_width == DEFAULT_PATH_WIDTH (2.5)
 const Geometry = preload("res://scripts/core/util/geometry2d_util.gd")
 
 const PROFILE_AUTO := "auto"
@@ -21,6 +22,7 @@ const AUTO_MIN_SITE := Vector2(75.0, 55.0)
 const AUTO_MIN_AREA := 4500.0
 
 
+# @AI:VAR frozen gameplay preset: limits + row layout sizes
 class CommunityPreset extends RefCounted:
 	var key: String
 	var label: String
@@ -60,6 +62,7 @@ class CommunityPreset extends RefCounted:
 		axis_width = spine
 
 
+# @AI:VAR measured site: area, building base, floor area, count, FAR, density %, peak height
 class SiteMetrics extends RefCounted:
 	var site: float = 0.0
 	var base: float = 0.0
@@ -70,6 +73,7 @@ class SiteMetrics extends RefCounted:
 	var peak: float = 0.0
 
 
+# @AI:VAR HUD overrides: NAN -> use preset default
 class ProfileOptions extends RefCounted:
 	var profile: String = "auto"
 	var target_far: float = NAN
@@ -85,6 +89,7 @@ class ProfileOptions extends RefCounted:
 static var _presets: Dictionary[String, CommunityPreset] = {}
 
 
+# @AI:WHY lazy catalog -> preset literals built once on first access
 static func presets() -> Dictionary[String, CommunityPreset]:
 	if _presets.is_empty():
 		_presets[PROFILE_GARDEN] = CommunityPreset.new("garden", "洋房与小高层", 1.9, 28.0, 48.0,
@@ -116,6 +121,7 @@ static func label(key: String) -> String:
 	return key
 
 
+# @AI:WHY auto rule -> garden when site box >= AUTO_MIN_SITE and area >= AUTO_MIN_AREA else compact
 static func resolve(boundary: PackedVector2Array, requested: String) -> String:
 	if requested != PROFILE_AUTO:
 		return requested
@@ -125,6 +131,7 @@ static func resolve(boundary: PackedVector2Array, requested: String) -> String:
 	return PROFILE_COMPACT
 
 
+# @AI:WHY NAN override -> preset default ; finite override clamped to documented range
 static func settings(profile: String, target_far: float = NAN, sun_coeff: float = NAN) -> BlockSettings:
 	var result := BlockSettings.new()
 	var found := preset(profile)
@@ -143,6 +150,7 @@ static func settings(profile: String, target_far: float = NAN, sun_coeff: float 
 	return result
 
 
+# @AI:WHY fan from points[0] -> works for convex and simple non-convex polygons
 static func area(points: PackedVector2Array) -> float:
 	var twice := 0.0
 	for i in range(2, points.size()):
@@ -174,6 +182,8 @@ static func height(record: BuildingRecord) -> float:
 	return record.height()
 
 
+# @AI:WHY single accounting path -> HUD readout matches generation budget limits
+# @AI:FN <=community_layout.gd:Budget
 static func describe(block: BlockRecord, buildings: Dictionary[int, BuildingRecord]) -> String:
 	var metrics := measure(block.boundary, buildings)
 	var config := block.settings

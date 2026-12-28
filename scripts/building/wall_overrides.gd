@@ -24,6 +24,7 @@ var _modes: Dictionary[Vector2i, int] = {}
 var _raw_invalid: Array[RawEntry] = []
 
 
+# @AI:WHY WINDOW default -> overrides store deviations only
 func mode(edge: int, floor_index: int) -> Mode:
 	return _modes.get(Vector2i(edge, floor_index), Mode.WINDOW) as Mode
 
@@ -78,6 +79,7 @@ func equals(other: WallOverrides) -> bool:
 	return true
 
 
+# @AI:SCHEMA "edge:floor" -> "window"|"solid" ; invalid raw keys copied verbatim
 func to_save() -> Dictionary[String, Variant]:
 	var row := {}
 	for key: Vector2i in _modes:
@@ -87,6 +89,7 @@ func to_save() -> Dictionary[String, Variant]:
 	return row
 
 
+# @AI:HAZARD bad key/value -> preserved in _raw_invalid ; never dropped
 static func from_save(value: Variant) -> WallOverrides:
 	var record := WallOverrides.new()
 	if not value is Dictionary:

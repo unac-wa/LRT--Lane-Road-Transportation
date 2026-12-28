@@ -17,6 +17,7 @@ const DEFAULT_PATH_WIDTH := BlockSettings.DEFAULT_PATH_WIDTH
 const TEMPLATE_SIZE := Vector2(12, 9)
 
 
+# @AI:VAR command outcome: error or new state + preview geometry (sidewalks, old edges)
 class PlanResult extends RefCounted:
 	var error: String = ""
 	var state: PlanState
@@ -35,6 +36,9 @@ static func empty() -> PlanState:
 	return PlanState.new()
 
 
+# @AI:BLOCK tags=plan.parse,save,restore
+# @AI:FN =>building_tool.restore ; =>main_ui._restore_session
+# @AI:SCHEMA input {next_id:int ; blocks:{id:int -> BlockRecord.to_save()} ; buildings:{id:int -> BuildingRecord.to_save()}}
 # @AI:WHY parse order matches old save format: blocks first, then owned buildings
 static func from_save(data: Dictionary) -> PlanState:
 	if not data.get("blocks") is Dictionary or not data.get("buildings") is Dictionary:
@@ -93,6 +97,7 @@ static func from_save(data: Dictionary) -> PlanState:
 		record.sidewalk_edges = edges
 		result.blocks[key] = record
 		result.next_id = maxi(result.next_id, key + 1)
+	# @AI:WHY owner >= 0 must reference a loaded block -> orphans dropped
 	var raw_buildings: Dictionary = data.buildings
 	for key: Variant in raw_buildings:
 		var raw_row: Variant = raw_buildings[key]
@@ -123,6 +128,7 @@ static func from_save(data: Dictionary) -> PlanState:
 	return result
 
 
+# @AI:WHY fixed TEMPLATE_SIZE rectangle -> rotated corners in CCW order
 static func template_outline(center: Vector2, angle: float) -> PackedVector2Array:
 	var half := TEMPLATE_SIZE * 0.5
 	var points := PackedVector2Array()
@@ -131,6 +137,9 @@ static func template_outline(center: Vector2, angle: float) -> PackedVector2Arra
 	return points
 
 
+# @AI:BLOCK tags=plan.place,plan.generate,plan.edit
+# @AI:FN <=building_tool.command,_stage ; <=building_plan_state.clone ; <=building_layout.fits
+# @AI:WHY template buildings use block_id -1 and preserved true
 static func place(data: PlanState, center: Vector2, angle: float, roads: RoadSnapshot, links: Array[AccessLink]) -> PlanResult:
 	var footprint := template_outline(center, angle)
 	if not Layout.fits(footprint, _obstacles(data, roads, links), BlockSettings.DEFAULT_SETBACK):
@@ -152,6 +161,9 @@ static func place(data: PlanState, center: Vector2, angle: float, roads: RoadSna
 	return result
 
 
+# @AI:FN <=building_tool.command,_stage ; <=community_spec.resolve ; <=community_layout.gd:generate
+# @AI:WHY block_id >= 0 -> regenerate block, keep preserved rows and owned edges ; else create block
+# @AI:WHY options null + compact source -> preset defaults (NAN), not stale zeroed fields
 static func generate(data: PlanState, boundary: PackedVector2Array, seed_value: int, roads: RoadSnapshot,
 		links: Array[AccessLink], block_id := -1, options: ProfileOptions = null) -> PlanResult:
 	var error := Layout.validate_boundary(boundary)
@@ -261,7 +273,9 @@ static func generate(data: PlanState, boundary: PackedVector2Array, seed_value: 
 	return result
 
 
+# @AI:FN <=building_tool.command ; <=building_roads.reachable
 # The walk network is now a set of road edges; moving a door only changes data.
+# @AI:WHY wall < path_width or unreachable -> reject and keep old entrance
 static func move_entrance(data: PlanState, id: int, wall: int, roads: RoadSnapshot) -> PlanResult:
 	var next := data.clone()
 	var row: BuildingRecord = next.buildings[id]
@@ -289,6 +303,8 @@ static func move_entrance(data: PlanState, id: int, wall: int, roads: RoadSnapsh
 	return result
 
 
+# @AI:FN <=building_tool._remove ; <=building_plan_state.clone
+# @AI:WHY building_id >= 0 removes one row ; block_id >= 0 removes the whole block
 static func remove(data: PlanState, building_id: int, block_id: int) -> PlanState:
 	var next := data.clone()
 	if building_id >= 0:
@@ -306,6 +322,8 @@ static func remove(data: PlanState, building_id: int, block_id: int) -> PlanStat
 	return next
 
 
+# @AI:FN =>building_tool.near_path ; =>building_view._refresh_gardens
+# @AI:WHY bounds array parallels polygons -> obstacle broad phase indexes by index
 static func _bounds_for(polygons: Array[PackedVector2Array]) -> Array[Rect2]:
 	var result: Array[Rect2] = []
 	for polygon: PackedVector2Array in polygons:
@@ -313,6 +331,8 @@ static func _bounds_for(polygons: Array[PackedVector2Array]) -> Array[Rect2]:
 	return result
 
 
+# @AI:FN <=building_layout.generate ; <=community_layout.gd:generate
+# @AI:WHY obstacles = road shapes + building footprints + live access corridors
 static func _obstacles(data: PlanState, roads: RoadSnapshot, links: Array[AccessLink]) -> Array[PackedVector2Array]:
 	var polygons: Array[PackedVector2Array] = []
 	polygons.append_array(roads.obstacles)
@@ -331,6 +351,7 @@ static func _obstacles(data: PlanState, roads: RoadSnapshot, links: Array[Access
 	return polygons
 
 
+# @AI:WHY miter join + butt cap -> matches rendered corridor footprint
 static func corridor(line: PackedVector2Array, width: float) -> Array[PackedVector2Array]:
 	return Geometry2D.offset_polyline(line, width * 0.5, Geometry2D.JOIN_MITER, Geometry2D.END_BUTT)
 

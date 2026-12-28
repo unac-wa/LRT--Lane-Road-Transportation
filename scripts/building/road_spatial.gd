@@ -2,19 +2,28 @@ extends RefCounted
 
 # @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
 #@ai:role=building.road_spatial|deps=sidewalk_frontage.gd,geometry2d_util.gd|callers=building_roads.gd,road_snapshot.gd,building_access.gd,pedestrian_graph.gd|risk=4
-#@ai:tags=building,frontage,obstacle,index,broad.phase,spatial
+#@ai:tags=building,frontage,obstacle,index,broad.phase,spatial,cell.grid,query
+# @AI:INVARIANT results sorted ascending by original source index
+# @AI:CONSTRAINT indices match source order; ties resolve to lower index
 
 const Frontage = preload("res://scripts/mesh/road/sidewalk_frontage.gd")
 const Geometry = preload("res://scripts/core/util/geometry2d_util.gd")
+# @AI:VAR eps: tolerance shared with sidewalk_frontage segment math
 const EPS := Frontage.EPS
 
 
+# @AI:BLOCK tags=frontage.index,broad.phase,cell.grid,stamp,query
+# @AI:SCHEMA FrontageIndex: spans:Array ; cells:Dictionary[Vector2i,Array] ; boxes:Array[Rect2] ; outer_a/outer_ab/outer_len_sq ; edges/marks/last_param ; stamp:int
+# @AI:FN <=sidewalk_frontage.gd:SidewalkSpan
+# @AI:WHY stamp counter dedupes multi-cell hits without clearing marks per query
 # Per-solve broad phase. Keep original indices and iteration order for openings
 # spanning several quads and for equal-distance tie breaks.
 class FrontageIndex extends RefCounted:
+	# @AI:VAR grid: CELL cell size m ; LEN_SQ_EPS guard for zero-length span
 	const CELL := 24.0
 	const LEN_SQ_EPS := 0.000001
 
+	# @AI:VAR geometry: spans ; cells grid ; boxes ; packed outer endpoints A/AB/len_sq ; edges owner
 	var spans: Array
 	var cells: Dictionary[Vector2i, Array] = {}
 	var boxes: Array[Rect2] = []
@@ -22,12 +31,15 @@ class FrontageIndex extends RefCounted:
 	var outer_ab := PackedVector2Array()
 	var outer_len_sq := PackedFloat64Array()
 	var edges := PackedInt32Array()
+	# @AI:VAR scratch: marks stamp per span ; last_param projection t ; stamp query id
 	var marks := PackedInt32Array()
 	var last_param := PackedFloat32Array()
+	# @AI:VAR near: 8-neighborhood cell set ; near_ready lazy flag
 	var near_cells: Dictionary[Vector2i, bool] = {}
 	var near_ready := false
 	var stamp := 0
 
+	# @AI:WHY index built once per solve -> repeated block queries are grid lookups
 	func _init(source: Array) -> void:
 		spans = source
 		marks.resize(source.size())
@@ -80,6 +92,7 @@ class FrontageIndex extends RefCounted:
 				result.cells[key] = kept
 		return result
 
+	# @AI:WHY precompute cell plus 8 neighbors -> reject queries outside span coverage
 	func _ensure_near_cells() -> void:
 		if near_ready:
 			return
@@ -89,10 +102,12 @@ class FrontageIndex extends RefCounted:
 				for x in range(key.x - 1, key.x + 2):
 					near_cells[Vector2i(x, y)] = true
 
+	# @AI:INVARIANT true when point cell is in span coverage
 	func _cell_has_near(point: Vector2) -> bool:
 		_ensure_near_cells()
 		return near_cells.has(Vector2i((point / CELL).floor()))
 
+	# @AI:WHY box-level filter only -> callers check exact geometry
 	# @AI:WHY packed geometry + squared distance: this loop runs for every building
 	func nearby(point: Vector2, reach: float) -> Array[int]:
 		var result: Array[int] = []
@@ -113,6 +128,7 @@ class FrontageIndex extends RefCounted:
 		result.sort()
 		return result
 
+	# @AI:WHY segment-distance filter ; writes projection t into last_param for nearest outer point
 	func nearby_within(point: Vector2, reach: float) -> PackedInt32Array:
 		var result := PackedInt32Array()
 		if not _cell_has_near(point):
@@ -140,6 +156,7 @@ class FrontageIndex extends RefCounted:
 		result.sort()
 		return result
 
+	# @AI:INVARIANT distance in metres ; INF when no span within reach+EPS
 	func nearest_outer(point: Vector2, reach: float) -> float:
 		if not _cell_has_near(point):
 			return INF
@@ -167,18 +184,25 @@ class FrontageIndex extends RefCounted:
 		return sqrt(best_sq) if best_sq <= reach_sq else INF
 
 
+# @AI:BLOCK tags=obstacle.index,broad.phase,collect,cell.grid
+# @AI:SCHEMA ObstacleIndex: polygons:Array ; boxes:Array[Rect2] ; owners:PackedInt32Array ; cells:Dictionary[Vector2i,Array] ; marks:PackedInt32Array ; stamp:int
+# @AI:WHY bounds test identical to _collect_obstacles -> index never widens or narrows results
 # Per-solve obstacle broad phase. Query keeps the same bounds test as _collect_obstacles.
 class ObstacleIndex extends RefCounted:
+	# @AI:VAR grid: cell size m for polygon bucketing
 	const CELL := 24.0
 
+	# @AI:VAR geometry: polygons ; boxes ; owner edge id per polygon (-1 none) ; cells grid
 	var polygons: Array
 	var boxes: Array[Rect2] = []
 	var owners := PackedInt32Array()
 	var cells: Dictionary[Vector2i, Array] = {}
+	# @AI:VAR scratch: marks stamp per polygon ; stamp query id
 	var marks := PackedInt32Array()
 	var stamp := 0
 
 	# @AI:INVARIANT accepts Array[PackedVector2Array] , Array[Rect2] , PackedInt32Array
+	# @AI:WHY precomputed bounds optional -> shared across instances ; empty bounds computed here
 	func _init(source: Array, source_bounds: Array = [],
 			source_owners: PackedInt32Array = PackedInt32Array()) -> void:
 		polygons = source
@@ -224,6 +248,7 @@ class ObstacleIndex extends RefCounted:
 				result.cells[key] = kept
 		return result
 
+	# @AI:WHY append mode with parallel bounds arrays -> caller keeps polygon and box in sync
 	func collect(query: Rect2, nearby: Array[PackedVector2Array], nearby_bounds: Array[Rect2]) -> void:
 		stamp += 1
 		var lo := Vector2i((query.position / CELL).floor())

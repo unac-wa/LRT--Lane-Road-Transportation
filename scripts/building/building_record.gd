@@ -4,6 +4,8 @@ extends RefCounted
 # @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
 #@ai:role=building.record|deps=wall_overrides.gd|callers=building_plan.gd,community_spec.gd,building_mesh.gd,building_view.gd,building_tool.gd,building_access.gd,sidewalk_join.gd,building_panel.gd|risk=3
 #@ai:tags=building,record,save,roof,facade,floor,overrides,unit
+# @AI:INVARIANT floors in [MIN_FLOORS, MAX_FLOORS] ; units in [1, MAX_UNITS]
+# @AI:INVARIANT profile == "" or profile is a community preset key
 
 
 enum Roof { FLAT, PARAPET, HIP }
@@ -21,17 +23,20 @@ const ROOF_NAMES := {Roof.FLAT: "flat", Roof.PARAPET: "parapet", Roof.HIP: "hip"
 const FACADE_NAMES := {Facade.WARM: "warm", Facade.COOL: "cool"}
 const SOURCE_NAMES := {Source.TEMPLATE: "template", Source.GENERATED: "generated"}
 
+# @AI:VAR identity and footprint: id, home block (-1 template), source, outline, door, orientation
 var id: int = 0
 var block_id: int = -1
 var source: Source = Source.GENERATED
 var footprint: PackedVector2Array = PackedVector2Array()
 var entrance: Vector2 = Vector2.ZERO
 var angle: float = 0.0
+# @AI:VAR appearance: floor count, storey height (m), roof style, facade palette, wall overrides
 var floors: int = DEFAULT_FLOORS
 var floor_height: float = DEFAULT_FLOOR_HEIGHT
 var roof: Roof = Roof.FLAT
 var facade: Facade = Facade.WARM
 var overrides: WallOverrides = WallOverrides.new()
+# @AI:VAR preserved: hand-edited or template row survives regeneration
 var preserved: bool = false
 # @AI:VAR template: hand-placed template identity, size and angle; empty = none
 var template: String = ""
@@ -42,6 +47,7 @@ var profile: String = ""
 var units: int = 1
 
 
+# @AI:WHY block_id < 0 -> template row, preserved and source TEMPLATE ; angle follows first edge
 static func create(_id: int, _block_id: int, _footprint: PackedVector2Array, _entrance: Vector2) -> BuildingRecord:
 	var record := BuildingRecord.new()
 	record.id = _id
@@ -54,6 +60,7 @@ static func create(_id: int, _block_id: int, _footprint: PackedVector2Array, _en
 	return record
 
 
+# @AI:WHY roof geometry clearance stays data-driven -> mesh reads same table
 func roof_extra() -> float:
 	match roof:
 		Roof.HIP:
@@ -101,6 +108,7 @@ func equals(other: BuildingRecord) -> bool:
 		and profile == other.profile and units == other.units
 
 
+# @AI:SCHEMA id:int ; block_id:int ; source:String ; footprint:PackedVector2Array ; entrance:Vector2 ; angle:float ; floors:int ; floor_height:float ; roof:String ; facade:String ; overrides:Dictionary ; preserved:bool ; template?:String ; parameters?:{size:Vector2,angle:float} ; profile?:String ; units?:int
 func to_save() -> Dictionary[String, Variant]:
 	var row := {
 		"id": id, "block_id": block_id, "source": SOURCE_NAMES[source],
@@ -118,6 +126,7 @@ func to_save() -> Dictionary[String, Variant]:
 	return row
 
 
+# @AI:HAZARD bad or missing fields fall back to defaults ; unknown enum names keep default
 static func from_save(_id: int, _block_id: int, row: Dictionary) -> BuildingRecord:
 	var _footprint: PackedVector2Array = row.footprint
 	var _entrance: Vector2 = row.entrance

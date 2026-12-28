@@ -3,9 +3,13 @@ extends RefCounted
 # @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
 #@ai:role=building.layout|deps=geometry2d_util.gd,block_settings.gd|callers=building_plan.gd,community_layout.gd,community_spec.gd,community_garden.gd,building_view.gd|risk=4
 #@ai:tags=building,layout,compact,grid,path,footprint,shape,bounds
+# @AI:INVARIANT boundary passes validate_boundary before layout
+# @AI:INVARIANT layout runs in local frame: origin boundary[0], +X along axis
+# @AI:INVARIANT same seed + inputs -> identical buildings and networks
 
 const Geometry = preload("res://scripts/core/util/geometry2d_util.gd")
 
+# @AI:VAR layout constants: tolerance (m), grid cell (m), grid cap, corridor pitch (m)
 const TOLERANCE := 0.001
 const GRID_STEP := 2.5
 const MAX_GRID_AXIS := 200
@@ -13,6 +17,7 @@ const CORRIDOR_PITCH := 22.0
 const DIRECTIONS: Array[Vector2i] = [Vector2i.DOWN, Vector2i.RIGHT]
 
 
+# @AI:VAR layout output row: world footprint, door point, floors, units, walk network index
 class Building extends RefCounted:
 	var footprint: PackedVector2Array = PackedVector2Array()
 	var entrance: Vector2 = Vector2.ZERO
@@ -36,6 +41,7 @@ class Building extends RefCounted:
 			and floors == other.floors and units == other.units and network == other.network
 
 
+# @AI:VAR walk network: world polylines generated for one corridor run
 class Network extends RefCounted:
 	var lines: Array[PackedVector2Array] = []
 
@@ -54,6 +60,7 @@ class Network extends RefCounted:
 		return true
 
 
+# @AI:VAR generator outcome: non-empty error or buildings + walk networks
 class Result extends RefCounted:
 	var error: String = ""
 	var buildings: Array[Building] = []
@@ -85,11 +92,13 @@ class Result extends RefCounted:
 		return true
 
 
+# @AI:VAR door candidate: entrance point and fallback footprints in preference order
 class Proposal extends RefCounted:
 	var entrance: Vector2 = Vector2.ZERO
 	var footprints: Array[PackedVector2Array] = []
 
 
+# @AI:INVARIANT bounds == Geometry2dUtil.polygon_bounds(polygon) ; _edge_bounds parallel to edges
 class Shape extends RefCounted:
 	var polygon: PackedVector2Array
 	var bounds: Rect2
@@ -100,6 +109,9 @@ class Shape extends RefCounted:
 		bounds = Geometry.polygon_bounds(points)
 
 
+# @AI:BLOCK tags=layout.validate,layout.fits,layout.generate
+# @AI:FN <=building_plan.from_save,generate ; <=community_layout.generate ; <=building_plan.place
+# @AI:WHY empty string means valid -> error text is the UI message (Chinese)
 static func validate_boundary(boundary: PackedVector2Array) -> String:
 	var count := boundary.size()
 	if count < 3:
@@ -127,6 +139,8 @@ static func validate_boundary(boundary: PackedVector2Array) -> String:
 	return ""
 
 
+# @AI:FN <=building_plan.place ; <=community_layout._fits
+# @AI:WHY clearance >= 0 and no blocker within clearance -> true
 static func fits(footprint: PackedVector2Array, obstacles: Array[PackedVector2Array], clearance: float) -> bool:
 	if not validate_boundary(footprint).is_empty() or not is_finite(clearance) or clearance < 0.0:
 		return false
@@ -137,6 +151,8 @@ static func fits(footprint: PackedVector2Array, obstacles: Array[PackedVector2Ar
 	return _avoids(Shape.new(footprint), blockers, clearance)
 
 
+# @AI:FN <=building_plan.generate ; <=building_layout._walkable_graph ; <=building_layout._reserve_paths
+# @AI:WHY compact generator: sample grid -> walkable graph -> corridor runs -> door anchors -> first fitting footprint
 static func generate(boundary: PackedVector2Array, settings: BlockSettings, obstacles: Array[PackedVector2Array], axis: Vector2) -> Result:
 	var result := Result.new()
 	result.error = validate_boundary(boundary)
@@ -244,6 +260,8 @@ static func generate(boundary: PackedVector2Array, settings: BlockSettings, obst
 	return result
 
 
+# @AI:BLOCK tags=layout.frame,layout.geometry,layout.graph,layout.corridor,layout.footprint
+# @AI:WHY longest edge -> natural street frontage axis
 static func _longest_edge_direction(polygon: PackedVector2Array) -> Vector2:
 	var longest := Vector2.ZERO
 	for i in polygon.size():
@@ -253,6 +271,7 @@ static func _longest_edge_direction(polygon: PackedVector2Array) -> Vector2:
 	return longest
 
 
+# @AI:WHY one mapper for both directions -> local frame <-> world space
 static func _transform_polygon(polygon: PackedVector2Array, origin: Vector2, tangent: Vector2, to_local := false) -> PackedVector2Array:
 	var normal := Vector2(-tangent.y, tangent.x)
 	var result := PackedVector2Array()
@@ -276,6 +295,7 @@ static func _segment_bounds(a: Vector2, b: Vector2) -> Rect2:
 	return Rect2(a.min(b), (b - a).abs())
 
 
+# @AI:WHY bounding-box reject first -> avoids polygon work for obvious misses
 static func _within(footprint: Shape, site: Shape, clearance: float) -> bool:
 	return site.bounds.encloses(footprint.bounds) \
 		and Geometry2D.is_point_in_polygon(footprint.polygon[0], site.polygon) \
@@ -294,6 +314,7 @@ static func _avoids(footprint: Shape, blockers: Array[Shape], clearance: float) 
 	return true
 
 
+# @AI:WHY edge-to-edge distance check -> catches gaps smaller than clearance even when polygons do not overlap
 static func _edges_too_close(a: PackedVector2Array, other: Shape, clearance: float) -> bool:
 	var b := other.polygon
 	var b_count := b.size()
@@ -314,6 +335,8 @@ static func _edges_too_close(a: PackedVector2Array, other: Shape, clearance: flo
 	return false
 
 
+# @AI:WHY grid graph -> cells whose clearance disc clears blockers and stays inside setback
+# @AI:SCHEMA value = Array[Vector2i] neighbor cells (4-neighborhood)
 static func _walkable_graph(origin: Vector2, step: Vector2, counts: Vector2i, site: Shape, blockers: Array[Shape], radius: float, setback: float) -> Dictionary[Vector2i, Array]:
 	var graph: Dictionary[Vector2i, Array] = {}
 	for y in counts.y:
@@ -342,6 +365,7 @@ static func _connect(graph: Dictionary[Vector2i, Array], a: Vector2i, b: Vector2
 	from_b.append(a)
 
 
+# @AI:WHY flood fill -> one connected walkable region per group ; values Array[Vector2i]
 static func _components(graph: Dictionary[Vector2i, Array]) -> Array[Array]:
 	var groups: Array[Array] = []
 	var visited: Dictionary[Vector2i, bool] = {}
@@ -362,6 +386,7 @@ static func _components(graph: Dictionary[Vector2i, Array]) -> Array[Array]:
 	return groups
 
 
+# @AI:WHY prune branches then keep corridor cells -> remaining cells are path cells
 static func _reserve_paths(group: Array, graph: Dictionary[Vector2i, Array], step: Vector2) -> Dictionary[Vector2i, Array]:
 	var minimum: Vector2i = group[0]
 	var maximum := minimum
@@ -417,6 +442,7 @@ static func _reserve_paths(group: Array, graph: Dictionary[Vector2i, Array], ste
 	return reserved
 
 
+# @AI:WHY CORRIDOR_PITCH spacing -> one lane line every step metres, endpoints included
 static func _lane_indices(first: int, last: int, step: float) -> Array[int]:
 	var width := last - first + 1
 	var count := clampi(roundi(width * step / CORRIDOR_PITCH), 1, width)
@@ -426,6 +452,7 @@ static func _lane_indices(first: int, last: int, step: float) -> Array[int]:
 	return indices
 
 
+# @AI:WHY contiguous cells along one axis -> one straight polyline run ; values Array[Vector2i]
 static func _straight_runs(group: Array, graph: Dictionary[Vector2i, Array], direction: Vector2i, lanes: Array[int]) -> Array[Array]:
 	var runs: Array[Array] = []
 	for cell: Vector2i in group:
@@ -443,6 +470,7 @@ static func _straight_runs(group: Array, graph: Dictionary[Vector2i, Array], dir
 	return runs
 
 
+# @AI:WHY door snaps to anchor side -> candidate footprints tried toward sidewalk first
 static func _propose(anchor: Vector2, tangent: Vector2, outward: Vector2, rng: RandomNumberGenerator, radius: float, spacing: float) -> Proposal:
 	var proposal := Proposal.new()
 	var entrance := anchor + outward * (radius + clampf(spacing, 0.75, 2.0))
@@ -472,6 +500,7 @@ static func _footprint(entrance: Vector2, tangent: Vector2, outward: Vector2, wi
 	return footprint
 
 
+# @AI:WHY first candidate passing all clearance checks wins -> stable preference order
 static func _first_fitting(candidates: Array[PackedVector2Array], site: Shape, blockers: Array[Shape], corridors: Array[Shape], occupied: Array[Shape], spacing: float, setback: float) -> PackedVector2Array:
 	for polygon in candidates:
 		var footprint := Shape.new(polygon)
@@ -481,6 +510,7 @@ static func _first_fitting(candidates: Array[PackedVector2Array], site: Shape, b
 	return PackedVector2Array()
 
 
+# @AI:WHY reorder vertices along tangent -> footprint edges stay comparable and CCW
 static func _ordered_vertices(points: PackedVector2Array, tangent: Vector2) -> PackedVector2Array:
 	var sorted := Array(points)
 	sorted.sort_custom(func(a: Vector2, b: Vector2) -> bool: return a.dot(tangent) < b.dot(tangent))

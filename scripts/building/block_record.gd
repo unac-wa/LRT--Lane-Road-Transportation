@@ -6,6 +6,7 @@ extends RefCounted
 #@ai:tags=building,block,record,boundary,sidewalk,save
 
 
+# @AI:VAR block data: id, block outline, generation settings and owned road edges
 var id: int = 0
 var boundary: PackedVector2Array = PackedVector2Array()
 var settings: BlockSettings = BlockSettings.new()
@@ -28,5 +29,6 @@ func equals(other: BlockRecord) -> bool:
 		and sidewalk_edges == other.sidewalk_edges
 
 
+# @AI:SCHEMA id:int ; boundary:PackedVector2Array ; settings:Dictionary ; sidewalk_edges:Array[int]
 func to_save() -> Dictionary[String, Variant]:
 	return {"id": id, "boundary": boundary, "settings": settings.to_save(), "sidewalk_edges": Array(sidewalk_edges)}

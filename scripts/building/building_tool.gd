@@ -2,7 +2,9 @@ extends Node3D
 
 # @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
 #@ai:role=building.tool|deps=building_plan.gd,building_access.gd,building_roads.gd,building_sidewalks.gd,building_view.gd,building_panel.gd,building_plan_state.gd,block_settings.gd,building_record.gd,block_record.gd,road_snapshot.gd,access_link.gd,geometry2d_util.gd|callers=main.gd,main_base.gd,main_input.gd,main_ui.gd,input_build.gd,selection_presenter.gd|risk=4
-#@ai:tags=building,tool,preview,access,walk,command,select,edit
+#@ai:tags=building,tool,preview,access,walk,command,select,edit,staging,worker
+# @AI:INVARIANT preview state set and cleared as a triple: _preview, _preview_roads, _preview_matches
+# @AI:INVARIANT _published false means builder roads changed and snapshot is stale ; _virtual_roads skips geometry_settled
 
 signal committed(before: PlanState, after: PlanState, road_before: RoadState, road_after: RoadState)  # @AI:SIG emit=_commit ; connect=main.gd:_ready
 signal sidewalk_requested  # @AI:SIG emit=command ; connect=main.gd:_ready
@@ -53,6 +55,8 @@ var _graph: RoadGraph
 var _footprint_bounds: Dictionary[int, Rect2] = {}
 
 
+# @AI:SCHEMA AccessJob: roads:RoadSnapshot ; result:Access.Result ; paths:Dictionary[int,PackedVector3Array]
+# @AI:WHY job object runs on worker thread -> owns snapshot and inputs, no node access
 class AccessJob:
 	var roads: RoadSnapshot
 	var result: Access.Result
@@ -63,6 +67,7 @@ class AccessJob:
 		paths = Access.walking_paths(snapshot, roads, result)
 
 
+# @AI:WHY wire panel action and builder rebuild signals once before first use
 func setup(panel: PanelUI, builder: RoadMeshBuilder, graph: RoadGraph) -> void:
 	add_child(_view)
 	_panel = panel
@@ -72,10 +77,13 @@ func setup(panel: PanelUI, builder: RoadMeshBuilder, graph: RoadGraph) -> void:
 	_builder.mesh_rebuilt.connect(_on_published)
 
 
+# @AI:WHY new mesh published -> roads snapshot can be recaptured
 func _on_published() -> void:
 	_published = true
 
 
+# @AI:WHY background worker only for large idle sets ; interactive calls join task first
+# @AI:HAZARD snapshot capture reuses mutable spans -> one capture at a time
 # Called after input/drag handling. A final drag frame may already have been
 # published before mouse release, so retain the notification until it settles.
 func refresh_roads(background := false) -> void:
@@ -103,6 +111,8 @@ func refresh_roads(background := false) -> void:
 		_status()
 
 
+# @AI:WHY always join worker task ; discard skips adoption, _published means newer capture already queued
+# @AI:HAZARD WorkerThreadPool.wait_for_task_completion blocks main thread until job returns
 func _finish_access(discard := false) -> void:
 	if _task < 0:
 		return
@@ -118,18 +128,22 @@ func _finish_access(discard := false) -> void:
 	_view.sync(data, access, true, _roads, null, not active)
 
 
+# @AI:WHY release worker task before node leaves tree -> no dangling thread callback
 func _exit_tree() -> void:
 	_finish_access(true)
 
 
+# @AI:INVARIANT true when plan holds neither buildings nor blocks
 func is_empty() -> bool:
 	return data.buildings.is_empty() and data.blocks.is_empty()
 
 
+# @AI:WHY draft exists when staged preview or unfinished boundary polyline present
 func has_draft() -> bool:
 	return _preview != null or not _boundary.is_empty()
 
 
+# @AI:WHY activation resets mode, refreshes roads (geometry may have updated) and updates HUD status
 func activate(enabled: bool) -> void:
 	active = enabled
 	_reset("draw" if is_empty() else "select")
@@ -140,6 +154,8 @@ func activate(enabled: bool) -> void:
 		_view.hide_guides()
 
 
+# @AI:WHY loading restore drops stale roads snapshot and marks published -> next capture picks fresh geometry
+# @AI:HAZARD pending worker result discarded before replacing document
 func restore(state: PlanState, loading := false) -> void:
 	if _task >= 0:
 		_finish_access(true)
@@ -158,17 +174,20 @@ func restore(state: PlanState, loading := false) -> void:
 		_status()
 
 
+# @AI:WHY cache footprint AABB per building -> near_path queries skip full rebuild
 func _refresh_bounds() -> void:
 	_footprint_bounds.clear()
 	for row: BuildingRecord in data.buildings.values():
 		_footprint_bounds[row.id] = Geometry.polygon_bounds(row.footprint)
 
 
+# @AI:WHY store reachable walks and notify listeners
 func _publish_walks(paths: Dictionary[int, PackedVector3Array]) -> void:
 	_reachable = paths
 	walks_published.emit(paths)
 
 
+# @AI:WHY full refresh: bounds, access solve, walks, view
 func _sync() -> void:
 	_refresh_bounds()
 	access = Access.solve(data, _roads)
@@ -176,6 +195,7 @@ func _sync() -> void:
 	_view.sync(data, access, true, _roads)
 
 
+# @AI:WHY AABB overlap filter over cached footprints -> candidates near a path
 # Include only committed footprints. Appearance and floor edits keep these bounds.
 func near_path(path: PackedVector3Array, margin: float) -> Array[BuildingRecord]:
 	var rows: Array[BuildingRecord] = []
@@ -191,6 +211,7 @@ func near_path(path: PackedVector3Array, margin: float) -> Array[BuildingRecord]
 	return rows
 
 
+# @AI:WHY cancel preview, restore auto profile on draw, clear selection/boundary state
 func _reset(next_mode: String) -> void:
 	if _preview != null:
 		_preview = null
@@ -207,12 +228,14 @@ func _reset(next_mode: String) -> void:
 	_angle = 0.0
 
 
+# @AI:WHY switch mode, clear cursor and erase draft ghost
 func _mode_and_cursor(next_mode: String) -> void:
 	mode = next_mode
 	_cursor = Vector2.INF
 	_view.draft(PackedVector2Array(), _cursor, false)
 
 
+# @AI:WHY pointer move redraws draft only in draw/template modes
 func hover(point: Vector2) -> void:
 	if _cursor == point or mode not in ["draw", "template"]:
 		return
@@ -220,6 +243,7 @@ func hover(point: Vector2) -> void:
 	_draft()
 
 
+# @AI:WHY template mode previews full rotated outline at cursor ; draw mode shows open polyline
 func _draft() -> void:
 	if mode == "template" and _cursor.is_finite():
 		_view.draft(Plan.template_outline(_cursor, _template_angle(_cursor)), _cursor, true)
@@ -227,10 +251,13 @@ func _draft() -> void:
 		_view.draft(_boundary, _cursor, false)
 
 
+# @AI:WHY street axis plus manual quarter-turn _angle -> template door faces closest usable curb
 func _template_angle(point: Vector2) -> float:
 	return Roads.template_angle(point, _roads, BlockSettings.DEFAULT_PATH_WIDTH) + _angle
 
 
+# @AI:WHY click dispatch per mode: close polygon / place template / pick building or block
+# @AI:HAZARD click within 1.5 m of first vertex closes boundary -> must have >= 3 points
 func click(point: Vector2, camera: Camera3D, screen: Vector2) -> void:
 	match mode:
 		"draw":
@@ -260,6 +287,8 @@ func click(point: Vector2, camera: Camera3D, screen: Vector2) -> void:
 			_status()
 
 
+# @AI:WHY gate staging on settled road geometry ; refresh roads before planning
+# @AI:HAZARD not settled and not virtual -> user gets Chinese status message
 func _ready_to_plan() -> bool:
 	if not _builder.geometry_settled() and not _virtual_roads:
 		_status("道路正在更新，请稍后再预览")
@@ -269,6 +298,7 @@ func _ready_to_plan() -> bool:
 
 
 # @AI:BLOCK tags=command,preview,confirm,remove,entrance,wall
+# @AI:WHY string action dispatch from HUD panel -> command table
 func command(action: String) -> void:
 	if not active:
 		return
@@ -320,6 +350,8 @@ func command(action: String) -> void:
 	_status()
 
 
+# @AI:WHY confirm staged preview: write walks to road graph, swap road snapshot, commit state
+# @AI:HAZARD partial failure: graph erase/write already applied before commit -> road state captured both sides
 func _confirm() -> void:
 	if not _ready_to_plan() or _preview == null:
 		return
@@ -355,6 +387,8 @@ func _confirm() -> void:
 	_commit(next, true, road_before, road_after, matches)
 
 
+# @AI:WHY block removal also erases its sidewalk edges from graph and snapshot
+# @AI:HAZARD building removal keeps block walks ; block removal drops them
 func _remove() -> void:
 	if _selected < 0 and _block < 0:
 		return
@@ -379,6 +413,7 @@ func _remove() -> void:
 		_commit(next, true, road_before, road_after, Access.solve(next, filtered))
 
 
+# @AI:WHY back: cancel preview to return mode, else undo last boundary vertex, else reset selection
 func _back() -> void:
 	if _preview != null:
 		_preview = null
@@ -393,6 +428,8 @@ func _back() -> void:
 	_draft()
 
 
+# @AI:WHY stage preview: build preview roads from virtual edges, solve access, sync view and HUD summary
+# @AI:HAZARD preview state is cloned -> real plan still holds old sidewalk_edges until confirm
 func _stage(result: Plan.PlanResult) -> void:
 	if not result.is_ok():
 		_status(result.error)
@@ -433,6 +470,7 @@ func _stage(result: Plan.PlanResult) -> void:
 
 
 # @AI:BLOCK tags=edit,status,summary
+# @AI:WHY appearance/floor edits mark preserved and commit with spatial=false (no re-solve)
 func _edit(action: String) -> void:
 	var next := data.clone()
 	var row: BuildingRecord = next.buildings[_selected]
@@ -453,6 +491,7 @@ func _edit(action: String) -> void:
 	_commit(next, false)
 
 
+# @AI:WHY adoption path: reuse pre-solved matches when road snapshot swapped, else resolve spatially
 func _commit(next: PlanState, spatial := true, road_before: RoadState = null, road_after: RoadState = null, matches: Access.Result = null) -> void:
 	var before := data
 	data = next
@@ -468,6 +507,8 @@ func _commit(next: PlanState, spatial := true, road_before: RoadState = null, ro
 	committed.emit(before, data, road_before, road_after)
 
 
+# @AI:WHY HUD hint text per mode/selection and guide overlay refresh ; explicit message overrides defaults
+# @AI:HAZARD skipped while inactive or in preview mode -> preview message owned by _stage
 func _status(message := "") -> void:
 	if not active or mode == "preview":
 		return

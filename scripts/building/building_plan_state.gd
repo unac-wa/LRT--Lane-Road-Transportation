@@ -5,6 +5,7 @@ extends RefCounted
 #@ai:role=building.plan_state|deps=block_record.gd,building_record.gd|callers=building_plan.gd,building_tool.gd,building_view.gd,building_access.gd,undo_history.gd,session_snapshot.gd,main.gd|risk=3
 #@ai:tags=building,plan.state,snapshot,save,clone,undo
 
+# @AI:INVARIANT next_id > every id in blocks and buildings
 var next_id: int = 1
 var blocks: Dictionary[int, BlockRecord] = {}
 var buildings: Dictionary[int, BuildingRecord] = {}

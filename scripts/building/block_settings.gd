@@ -53,6 +53,7 @@ func equals(other: BlockSettings) -> bool:
 		and floor_height == other.floor_height and roof_extra == other.roof_extra
 
 
+# @AI:SCHEMA seed:int ; spacing:float ; setback:float ; path_width:float ; profile:String ; target_far:float ; max_density:float ; max_height:float ; sun_coeff:float ; floor_height:float ; roof_extra:float
 func to_save() -> Dictionary[String, Variant]:
 	var row := {
 		"seed": seed, "spacing": spacing, "setback": setback, "path_width": path_width,

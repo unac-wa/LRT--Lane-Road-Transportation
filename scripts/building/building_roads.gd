@@ -2,7 +2,9 @@ extends "res://scripts/mesh/road/sidewalk_frontage.gd"
 
 # @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
 #@ai:role=building.roads|deps=sidewalk_frontage.gd,road_snapshot.gd,road_spatial.gd,access_link.gd,geometry2d_util.gd|callers=building_plan.gd,building_access.gd,building_tool.gd,pedestrian_graph.gd,building_view.gd|risk=4
-#@ai:tags=building,roads,connection,entry,frontage,spatial,path,door
+#@ai:tags=building,roads,connection,entry,frontage,spatial,path,door,corridor,grade
+# @AI:INVARIANT link path/walk points use y as height in metres, xz as ground plane
+# @AI:INVARIANT access corridor never climbs above MAX_PATH_GRADE nor steps over curb allowance
 
 const AccessLink = preload("res://scripts/building/access_link.gd")
 const Geometry = preload("res://scripts/core/util/geometry2d_util.gd")
@@ -10,6 +12,7 @@ const RoadSpatial = preload("res://scripts/building/road_spatial.gd")
 const FrontageIndex = RoadSpatial.FrontageIndex
 const ObstacleIndex = RoadSpatial.ObstacleIndex
 
+# @AI:VAR limits: search reach m ; height diff m ; grade ratio ; curb step m ; frontage m ; door reach m
 const MAX_CONNECTION_DISTANCE := 24.0
 const MAX_HEIGHT_DIFFERENCE := 0.45
 const MAX_PATH_GRADE := 0.12
@@ -18,6 +21,8 @@ const MIN_FRONTAGE_WIDTH := 0.8
 const DOOR_REACH := 2.25
 
 
+# @AI:SCHEMA PathCandidate: target:Vector3 ; distance:float ; corridor:PackedVector2Array ; rim:PackedVector3Array ; bounds:Rect2 ; order:int
+# @AI:WHY order = candidate creation index -> deterministic tie break between equal distances
 class PathCandidate extends RefCounted:
 	var target: Vector3
 	var distance: float
@@ -37,10 +42,12 @@ class PathCandidate extends RefCounted:
 
 
 # @AI:FN <=sidewalk_join.placement_error ; published road snapshot of the current mesh parts
+# @AI:WHY facade entry point into RoadSnapshot.capture -> callers depend on building layer only
 static func capture(builder: RoadMeshBuilder) -> RoadSnapshot:
 	return RoadSnapshot.capture(builder)
 
 
+# @AI:WHY thin wrapper when only the corridor polyline is needed
 static func connect_path(origin: Vector2, roads: RoadSnapshot, blocked: Array[PackedVector2Array], width: float) -> PackedVector3Array:
 	return connection(origin, roads, blocked, width).path
 
@@ -54,6 +61,7 @@ static func connection(origin: Vector2, roads: RoadSnapshot, blocked: Array[Pack
 	var link := AccessLink.new()
 	if not origin.is_finite() or not is_finite(width) or width <= EPS:
 		return link
+	# @AI:VAR candidates: sorted valid corridors ; indices: nearby span ids or all when no index
 	var sidewalks: Array[SidewalkSpan] = roads.sidewalks
 	var candidates: Array[PathCandidate] = []
 	var indices: Variant = spatial.nearby_within(origin, MAX_CONNECTION_DISTANCE) \
@@ -81,6 +89,7 @@ static func connection(origin: Vector2, roads: RoadSnapshot, blocked: Array[Pack
 	candidates.sort_custom(func(a: PathCandidate, b: PathCandidate) -> bool:
 		return a.order < b.order if a.distance == b.distance else a.distance < b.distance
 	)
+	# @AI:VAR nearby: road + blocked obstacle polygons in query box ; indices injected per solve
 	var nearby: Array[PackedVector2Array] = []
 	var nearby_bounds: Array[Rect2] = []
 	var query := Rect2(origin, Vector2.ZERO).grow(MAX_CONNECTION_DISTANCE + width)
@@ -89,6 +98,7 @@ static func connection(origin: Vector2, roads: RoadSnapshot, blocked: Array[Pack
 	var blocked_index := blocked_obstacles if blocked_obstacles != null else ObstacleIndex.new(blocked)
 	blocked_index.collect(query, nearby, nearby_bounds)
 	road_index.collect(query, nearby, nearby_bounds)
+	# @AI:WHY sorted candidates -> first clear corridor wins (shortest, lowest order)
 	for candidate: PathCandidate in candidates:
 		if _corridor_is_clear(candidate.corridor, candidate.bounds, nearby, nearby_bounds):
 			link.path = PackedVector3Array([Vector3(origin.x, 0.0, origin.y), candidate.target])
@@ -98,6 +108,9 @@ static func connection(origin: Vector2, roads: RoadSnapshot, blocked: Array[Pack
 	return link
 
 
+# @AI:BLOCK tags=path.candidate,grade,width.fit,corridor,hull
+# @AI:WHY reject candidate when span too short, grade too steep, lateral misaligned or hull non-simple
+# @AI:INVARIANT preferred is clamped to [start, finish] inside span usable length
 static func _path_candidate(origin: Vector2, sidewalks: Array[SidewalkSpan], width: float, index: int,
 		preferred: float, order: int,
 		origin_footprint: PackedVector2Array = PackedVector2Array()) -> PathCandidate:
@@ -162,6 +175,8 @@ static func _path_candidate(origin: Vector2, sidewalks: Array[SidewalkSpan], wid
 	return PathCandidate.new(target, distance, corridor, rim, box, order)
 
 
+# @AI:WHY walk adjacent spans of the run to collect bends and grade breaks across opening width
+# @AI:HAZARD duplicate rim points moved onto chord -> keeps hull simple, avoids zero-area quads
 # Keep every bend and grade break across the opening, including those on
 # neighbouring quads. A single height at the centre leaves corners floating.
 static func _opening(sidewalks: Array[SidewalkSpan], index: int, station: float, half_opening: float,
@@ -211,6 +226,7 @@ static func _height_is_reachable(height: float, distance: float) -> bool:
 		and difference <= maxf(CURB_STEP_ALLOWANCE, distance * MAX_PATH_GRADE)
 
 
+# @AI:WHY area threshold AREA_EPS -> touching edges or vertex grazes do not block corridor
 static func _corridor_is_clear(corridor: PackedVector2Array, box: Rect2,
 		obstacles: Array[PackedVector2Array], bounds: Array[Rect2]) -> bool:
 	for index in obstacles.size():
@@ -222,6 +238,7 @@ static func _corridor_is_clear(corridor: PackedVector2Array, box: Rect2,
 	return true
 
 
+# @AI:WHY angle from nearest reachable curb with frontage >= width ; 0 fallback
 # Face the door toward the closest usable curb. Manual quarter turns are relative
 # to this direction, so a template can also face an oblique street.
 static func template_angle(center: Vector2, roads: RoadSnapshot, width: float) -> float:
@@ -251,22 +268,27 @@ static func without_edges(roads: RoadSnapshot, excluded: PackedInt32Array) -> Ro
 	return roads.without_edges(excluded)
 
 
+# @AI:WHY forwarders keep callers decoupled from RoadSnapshot API surface
 static func preview_edges(lines: Array[PackedVector2Array]) -> PackedInt32Array:
 	return RoadSnapshot.preview_edges(lines)
 
 
+# @AI:WHY forwarder -> RoadSnapshot.with_networks
 static func with_networks(roads: RoadSnapshot, lines: Array[PackedVector2Array], width: float, owners: PackedInt32Array) -> RoadSnapshot:
 	return roads.with_networks(lines, width, owners)
 
 
+# @AI:WHY forwarder -> RoadSnapshot.sidewalk_components
 static func sidewalk_components(roads: RoadSnapshot, edges: PackedInt32Array, width: float) -> Array[RoadSnapshot.SidewalkComponent]:
 	return roads.sidewalk_components(edges, width)
 
 
+# @AI:WHY forwarder -> RoadSnapshot.block_paths
 static func block_paths(roads: RoadSnapshot, edges: PackedInt32Array, width: float) -> Array[PackedVector2Array]:
 	return roads.block_paths(edges, width)
 
 
+# @AI:WHY door within DOOR_REACH of any sidewalk outer edge -> no explicit link needed
 static func near_sidewalk(point: Vector2, roads: RoadSnapshot, reach := DOOR_REACH, spatial: FrontageIndex = null) -> bool:
 	var spans: Array[SidewalkSpan] = roads.sidewalks
 	for i: int in (spatial.nearby(point, reach) if spatial != null and reach <= MAX_CONNECTION_DISTANCE else range(spans.size())):
@@ -279,12 +301,15 @@ static func near_sidewalk(point: Vector2, roads: RoadSnapshot, reach := DOOR_REA
 	return false
 
 
+# @AI:WHY fast proximity check first, full corridor search only when door is set back
 static func reachable(point: Vector2, roads: RoadSnapshot, blocked: Array[PackedVector2Array], width: float, reach := DOOR_REACH) -> bool:
 	if near_sidewalk(point, roads, reach):
 		return true
 	return not connection(point, roads, blocked, width).is_empty()
 
 
+# @AI:WHY boundary tangent of nearest reachable curb -> initial orientation for new buildings
+# @AI:INVARIANT returned axis normalized to canonical half plane (x>0 or x==0 and y>=0)
 static func street_axis(boundary: PackedVector2Array, roads: RoadSnapshot) -> Vector2:
 	if boundary.size() < 3:
 		return Vector2.ZERO
