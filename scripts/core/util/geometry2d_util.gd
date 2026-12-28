@@ -871,6 +871,17 @@ static func polygon_reversed(points: PackedVector2Array) -> PackedVector2Array:
 	return polyline_reversed(points)
 
 
+# @AI:WHY shared bounds: replaces local expand loops ; empty -> Rect2()
+# @AI:INVARIANT non-empty -> bounding box of all points
+static func polygon_bounds(points: PackedVector2Array) -> Rect2:
+	if points.is_empty():
+		return Rect2()
+	var bounds := Rect2(points[0], Vector2.ZERO)
+	for point in points:
+		bounds = bounds.expand(point)
+	return bounds
+
+
 # @AI:FN <=road_polygon.normalize ; adjacent duplicates at delta dropped, then the closing duplicate
 # @AI:INVARIANT first occurrence kept ; input order preserved
 static func dedupe_ring_2d(points: PackedVector2Array, delta: float) -> PackedVector2Array:

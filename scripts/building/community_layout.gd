@@ -1,96 +1,138 @@
 extends RefCounted
 
+# @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
+#@ai:role=building.community_layout|deps=building_layout.gd,community_spec.gd,block_settings.gd|callers=building_plan.gd|risk=4
+#@ai:tags=building,community,layout,rows,walk,network,candidate,budget
+
 const Layout = preload("res://scripts/building/building_layout.gd")
+const Community = preload("res://scripts/building/community_spec.gd")
+
 const EPSILON := Layout.TOLERANCE
 const SAMPLE_STEP := 2.5
 const MAX_SAMPLES := 200
 const DOOR_APPROACH := 1.5
-const PROFILES := {
-	"garden": {"unit_width": 14.0, "depth": 12.0, "min_floors": 6, "max_floors": 15, "gap": 6.0, "axis_width": 16.0},
-	"tower": {"unit_width": 18.0, "depth": 15.0, "min_floors": 18, "max_floors": 26, "gap": 13.0, "axis_width": 20.0},
-	"chinese": {"unit_width": 13.5, "depth": 11.2, "min_floors": 4, "max_floors": 9, "gap": 6.0, "axis_width": 18.0},
-}
 
 
-class Walk:
+class Walk extends RefCounted:
 	var junctions: PackedVector2Array
 	var neighbors: Array[Walk] = []
-	var doors: PackedVector2Array
+	var doors: PackedVector2Array = PackedVector2Array()
 	var visited := false
 
 	func _init(first: Vector2, last: Vector2) -> void:
 		junctions = PackedVector2Array([first, last])
 
 
-var _origin: Vector2
+class Candidate extends RefCounted:
+	var footprint: PackedVector2Array = PackedVector2Array()
+	var entrance: Vector2 = Vector2.ZERO
+	var anchor: Vector2 = Vector2.ZERO
+	var floors: int = 0
+	var units: int = 0
+	var walk: Walk
+
+	func is_empty() -> bool:
+		return footprint.is_empty()
+
+
+class Retained:
+	var footprint: PackedVector2Array
+	var height: float
+
+	func _init(polygon: PackedVector2Array, span: float) -> void:
+		footprint = polygon
+		height = span
+
+
+class Budget:
+	var settings: BlockSettings
+	var used_base: float = 0.0
+	var used_floor: float = 0.0
+	var retained: Array[Retained] = []
+
+	func _init(source: BlockSettings) -> void:
+		settings = source
+
+
+class LocalRetained:
+	var shape: Layout.Shape
+	var height: float
+
+	func _init(local_shape: Layout.Shape, span: float) -> void:
+		shape = local_shape
+		height = span
+
+
+var _origin: Vector2 = Vector2.ZERO
 var _site: Layout.Shape
 var _blockers: Array[Layout.Shape] = []
-var _retained: Array[Dictionary] = []
-var _profile: String
-var _unit_width: float
-var _depth: float
-var _setback: float
-var _radius: float
-var _gap: float
-var _floor_height: float
-var _max_floors: int
-var _roof_extra: float
-var _sun_coeff: float
-var _base_budget: float
-var _floor_budget: float
+var _retained: Array[LocalRetained] = []
+var _profile: String = ""
+var _spec: Community.CommunityPreset
+var _unit_width: float = 0.0
+var _depth: float = 0.0
+var _setback: float = 0.0
+var _radius: float = 0.0
+var _gap: float = 0.0
+var _floor_height: float = 0.0
+var _max_floors: int = 0
+var _roof_extra: float = 0.0
+var _sun_coeff: float = 0.0
+var _base_budget: float = 0.0
+var _floor_budget: float = 0.0
 var _walk_limits: Rect2
 var _build_limits: Rect2
-var _axis_x: float
-var _axis_width: float
-var _stagger_side: float
-var _height_variant: int
+var _axis_x: float = 0.0
+var _axis_width: float = 0.0
+var _stagger_side: float = 0.0
+var _height_variant: int = 0
 var _vertical_walks: Array[Walk] = []
 var _horizontal_walks: Array[Walk] = []
 
 
-static func generate(boundary: PackedVector2Array, settings: Dictionary, obstacles: Array) -> Dictionary:
-	var buildings: Array[Dictionary] = []
-	var networks: Array[Array] = []
-	var result := {"error": Layout.validate_boundary(boundary), "buildings": buildings, "networks": networks}
+static func generate(boundary: PackedVector2Array, budget: Budget, obstacles: Array[PackedVector2Array]) -> Layout.Result:
+	var result := Layout.Result.new()
+	result.error = Layout.validate_boundary(boundary)
 	if not result.error.is_empty():
 		return result
 	var planner: RefCounted = new()
-	result.error = planner._configure(boundary, settings, obstacles)
+	result.error = planner._configure(boundary, budget, obstacles)
 	if result.error.is_empty():
-		planner._plan(buildings, networks)
+		planner._plan(result.buildings, result.networks)
 	return result
 
 
-func _configure(boundary: PackedVector2Array, settings: Dictionary, obstacles: Array) -> String:
-	_profile = str(settings.get("profile", "garden"))
-	if not PROFILES.has(_profile):
+func _configure(boundary: PackedVector2Array, budget: Budget, obstacles: Array[PackedVector2Array]) -> String:
+	var settings := budget.settings
+	_profile = settings.profile
+	_spec = Community.preset(_profile)
+	if _spec == null:
 		return "小区布局类型无效。"
-	var spec: Dictionary = PROFILES[_profile]
-	_unit_width = spec.unit_width
-	_depth = spec.depth
-	_setback = float(settings.get("setback", 5.0))
-	_radius = float(settings.get("path_width", 2.0)) * 0.5
-	var spacing := float(settings.get("spacing", spec.gap))
-	_floor_height = float(settings.get("floor_height", 3.0))
-	_roof_extra = float(settings.get("roof_extra", 0.0))
-	_sun_coeff = float(settings.get("sun_coeff", 1.2))
-	var max_height := float(settings.get("max_height", 80.0))
-	var density := float(settings.get("max_density", 28.0))
-	var far := float(settings.get("target_far", 1.9))
-	var used_base := float(settings.get("used_base", 0.0))
-	var used_floor := float(settings.get("used_floor", 0.0))
+	_unit_width = _spec.unit_width
+	_depth = _spec.depth
+	_setback = settings.setback
+	_radius = settings.path_width * 0.5
+	var spacing := settings.spacing
+	_floor_height = settings.floor_height
+	_roof_extra = settings.roof_extra
+	_sun_coeff = settings.sun_coeff
+	var max_height := settings.max_height
+	var density := settings.max_density
+	var far := settings.target_far
+	var used_base := budget.used_base
+	var used_floor := budget.used_floor
 	for value: float in [_setback, _radius, spacing, _floor_height, _roof_extra, _sun_coeff, max_height, density, far, used_base, used_floor]:
 		if not is_finite(value) or value < 0.0:
 			return "小区规划参数须为有限的非负值。"
 	if _radius <= EPSILON or _floor_height < 1.0:
 		return "步道须有有效宽度，层高须至少为 1 米。"
-	_gap = maxf(spacing, spec.gap)
-	_max_floors = floori(clampf((max_height - _roof_extra) / _floor_height, 0.0, spec.max_floors))
+	_gap = maxf(spacing, _spec.gap)
+	_max_floors = floori(clampf((max_height - _roof_extra) / _floor_height, 0.0, float(_spec.max_floors)))
 	_origin = boundary[0]
 	_site = Layout.Shape.new(Layout._transform_polygon(boundary, _origin, Vector2.RIGHT, true))
-	for row: Dictionary in settings.get("retained", []):
+	for row: Retained in budget.retained:
 		var local := Layout.Shape.new(Layout._transform_polygon(row.footprint, _origin, Vector2.RIGHT, true))
-		_retained.append({"shape": local, "height": row.height})
+		_retained.append(LocalRetained.new(local, row.height))
 	var area := absf(Layout.Geometry.polygon_signed_area(_site.polygon))
 	_base_budget = area * minf(density, 100.0) / 100.0 - used_base
 	_floor_budget = area * far - used_floor
@@ -101,15 +143,14 @@ func _configure(boundary: PackedVector2Array, settings: Dictionary, obstacles: A
 		if _site.bounds.grow(_setback).intersects(blocker.bounds, true):
 			_blockers.append(blocker)
 	var rng := RandomNumberGenerator.new()
-	rng.seed = int(settings.get("seed", 0))
+	rng.seed = settings.seed
 	_stagger_side = -1.0 if rng.randi_range(0, 1) == 0 else 1.0
 	_height_variant = posmod(rng.seed, 3)
 	return ""
 
 
-func _plan(buildings: Array[Dictionary], networks: Array[Array]) -> void:
-	var spec: Dictionary = PROFILES[_profile]
-	if _max_floors < int(spec.min_floors) or _base_budget < _unit_width * _depth or _floor_budget < _unit_width * _depth * int(spec.min_floors):
+func _plan(buildings: Array[Layout.Building], networks: Array[Layout.Network]) -> void:
+	if _max_floors < _spec.min_floors or _base_budget < _unit_width * _depth or _floor_budget < _unit_width * _depth * _spec.min_floors:
 		return
 	var margin := _setback + _radius + 0.05
 	_walk_limits = _site.bounds.grow(-margin)
@@ -119,7 +160,7 @@ func _plan(buildings: Array[Dictionary], networks: Array[Array]) -> void:
 	if _build_limits.size.x < _unit_width:
 		return
 	_axis_x = _walk_limits.get_center().x
-	var axis_width := maxf(float(spec.axis_width), _radius * 2.0 + 2.0)
+	var axis_width := maxf(_spec.axis_width, _radius * 2.0 + 2.0)
 	if _build_limits.size.x >= 2.0 * _unit_width + axis_width:
 		_axis_width = axis_width
 
@@ -133,7 +174,7 @@ func _plan(buildings: Array[Dictionary], networks: Array[Array]) -> void:
 	var front := _walk_limits.end.y - _radius - DOOR_APPROACH
 	var attempts := 0
 	var retry_step := maxf(SAMPLE_STEP, _walk_limits.size.y / MAX_SAMPLES)
-	var previous_floors: int = spec.min_floors
+	var previous_floors := _spec.min_floors
 	while front - _depth >= _build_limits.position.y and attempts < MAX_SAMPLES:
 		attempts += 1
 		var floors := _fit_row_height(rows.size(), front, previous_floors)
@@ -155,15 +196,15 @@ func _plan(buildings: Array[Dictionary], networks: Array[Array]) -> void:
 	var candidates := _select(rows)
 	_join_walks()
 	_build_networks(candidates, buildings, networks)
-	for walk in _horizontal_walks:
+	for walk: Walk in _horizontal_walks:
 		walk.neighbors.clear()
-	for walk in _vertical_walks:
+	for walk: Walk in _vertical_walks:
 		walk.neighbors.clear()
 
 
 func _row_floors(row: int) -> int:
 	match _profile:
-		"tower":
+		Community.PROFILE_TOWER:
 			match row:
 				0:
 					return 18
@@ -171,7 +212,7 @@ func _row_floors(row: int) -> int:
 					return mini(_max_floors, 20)
 				_:
 					return mini(_max_floors, 24 + _height_variant + row - 2)
-		"chinese":
+		Community.PROFILE_CHINESE:
 			var adjustment := _height_variant % 2 - 1 if row >= 3 else 0
 			return mini(_max_floors, 5 + row + adjustment)
 		_:
@@ -196,7 +237,7 @@ func _row_gap(floors: int) -> float:
 func _row_candidates(walks: Array[Walk], front: float, floors: int, row: int) -> Array[Array]:
 	var groups: Array[Array] = []
 	var unit_budget := minf(_base_budget, _floor_budget / floors) / (_unit_width * _depth)
-	var max_units := floori(minf(unit_budget, 2.0 if _profile == "tower" else 3.0))
+	var max_units := floori(minf(unit_budget, 2.0 if _profile == Community.PROFILE_TOWER else 3.0))
 	var attempts := 0
 	var retry_step := maxf(SAMPLE_STEP, _build_limits.size.x / MAX_SAMPLES)
 	if _axis_width == 0.0:
@@ -220,16 +261,16 @@ func _row_candidates(walks: Array[Walk], front: float, floors: int, row: int) ->
 	var stagger := minf(_unit_width * 0.45, maxf(0.0, wing_width - offset - _unit_width))
 	while offset + _unit_width <= wing_width and max_units > 0 and attempts < MAX_SAMPLES:
 		attempts += 1
-		var preferred: Array[Dictionary] = []
-		var selected: Array[Dictionary] = []
+		var preferred: Array[Candidate] = []
+		var selected: Array[Candidate] = []
 		for units in range(max_units, 0, -1):
 			var span := _unit_width * units
 			if offset + span > wing_width:
 				continue
-			var pair: Array[Dictionary] = []
+			var pair: Array[Candidate] = []
 			for side: float in [-1.0, 1.0]:
 				var shift := 0.0
-				if _profile == "garden" and row % 2 != 0 and side == _stagger_side:
+				if _profile == Community.PROFILE_GARDEN and row % 2 != 0 and side == _stagger_side:
 					shift = stagger
 				var near := _axis_x + side * (offset + shift)
 				var far_end := near + side * span
@@ -238,7 +279,7 @@ func _row_candidates(walks: Array[Walk], front: float, floors: int, row: int) ->
 					pair.append(candidate)
 			if not pair.is_empty() and preferred.is_empty():
 				preferred = pair
-			if pair.size() == 2 or (_profile != "chinese" and not pair.is_empty()):
+			if pair.size() == 2 or (_profile != Community.PROFILE_CHINESE and not pair.is_empty()):
 				selected = pair
 				break
 		if selected.is_empty():
@@ -246,21 +287,22 @@ func _row_candidates(walks: Array[Walk], front: float, floors: int, row: int) ->
 		if selected.is_empty():
 			offset += retry_step
 			continue
-		if _profile == "chinese":
+		if _profile == Community.PROFILE_CHINESE:
 			groups.append(selected)
 		else:
-			for candidate in selected:
+			for candidate: Candidate in selected:
 				groups.append([candidate])
-		offset += int(selected[0].units) * _unit_width + _gap
+		offset += selected[0].units * _unit_width + _gap
 	return groups
 
 
-func _candidate(walks: Array[Walk], left: float, right: float, front: float, floors: int, units: int) -> Dictionary:
+func _candidate(walks: Array[Walk], left: float, right: float, front: float, floors: int, units: int) -> Candidate:
+	var result := Candidate.new()
 	if left < _build_limits.position.x or right > _build_limits.end.x:
-		return {}
+		return result
 	var entrance := Vector2((left + right) * 0.5, front)
 	var anchor := entrance + Vector2(0.0, _radius + DOOR_APPROACH)
-	for walk in walks:
+	for walk: Walk in walks:
 		if anchor.x < walk.junctions[0].x or anchor.x > walk.junctions[1].x:
 			continue
 		# Snap the attachment to the actual centerline before sharing it with the branch.
@@ -271,17 +313,23 @@ func _candidate(walks: Array[Walk], left: float, right: float, front: float, flo
 		])
 		var shape := Layout.Shape.new(footprint)
 		if not _clear(shape) or not _spaced_from_retained(shape, floors):
-			return {}
+			return result
 		var branch := Rect2(Vector2(entrance.x - _radius, front), Vector2(2.0 * _radius, anchor.y - front))
 		if not _clear(Layout.Shape.new(Layout._rectangle(branch))):
-			return {}
-		return {"footprint": footprint, "entrance": entrance, "anchor": anchor, "floors": floors, "units": units, "walk": walk}
-	return {}
+			return result
+		result.footprint = footprint
+		result.entrance = entrance
+		result.anchor = anchor
+		result.floors = floors
+		result.units = units
+		result.walk = walk
+		return result
+	return result
 
 
 func _spaced_from_retained(shape: Layout.Shape, floors: int) -> bool:
-	for existing in _retained:
-		var other: Layout.Shape = existing.shape
+	for existing: LocalRetained in _retained:
+		var other := existing.shape
 		if not Layout._avoids(shape, [other], _gap):
 			return false
 		var a := shape.bounds
@@ -296,33 +344,36 @@ func _spaced_from_retained(shape: Layout.Shape, floors: int) -> bool:
 	return true
 
 
-func _select(rows: Array[Array]) -> Array[Dictionary]:
-	var selected: Array[Dictionary] = []
+func _select(rows: Array[Array]) -> Array[Candidate]:
+	var selected: Array[Candidate] = []
 	var longest := 0
-	for row in rows:
+	for row: Array in rows:
 		longest = maxi(longest, row.size())
 	# Give each row its first group before filling the rows out toward their edges.
 	for slot in longest:
-		for row in rows:
+		for row: Array in rows:
 			if slot >= row.size():
 				continue
 			var group: Array = row[slot]
 			var base := 0.0
-			for candidate: Dictionary in group:
-				base += _unit_width * _depth * int(candidate.units)
-			var floor_area := base * int(group[0].floors)
+			for candidate: Candidate in group:
+				base += _unit_width * _depth * candidate.units
+			var first: Candidate = group[0]
+			var floor_area := base * first.floors
 			if base > _base_budget or floor_area > _floor_budget:
 				continue
 			_base_budget -= base
 			_floor_budget -= floor_area
-			selected.append_array(group)
+			for candidate: Candidate in group:
+				selected.append(candidate)
 	if selected.is_empty():
-		for row in rows:
+		for row: Array in rows:
 			for group: Array in row:
-				var candidate: Dictionary = group[0]
-				var base := _unit_width * _depth * int(candidate.units)
-				if base <= _base_budget and base * int(candidate.floors) <= _floor_budget:
-					return [candidate]
+				var candidate: Candidate = group[0]
+				var base := _unit_width * _depth * candidate.units
+				if base <= _base_budget and base * candidate.floors <= _floor_budget:
+					var single: Array[Candidate] = [candidate]
+					return single
 	return selected
 
 
@@ -331,7 +382,7 @@ func _clear(shape: Layout.Shape) -> bool:
 
 
 func _add_crosswalk(y: float) -> void:
-	for walk in _horizontal_walks:
+	for walk: Walk in _horizontal_walks:
 		if absf(walk.junctions[0].y - y) < 2.0 * _radius:
 			return
 	_add_walk_runs(Vector2(_walk_limits.position.x, y), Vector2(_walk_limits.end.x, y), _horizontal_walks)
@@ -354,10 +405,10 @@ func _add_walk_runs(start: Vector2, end: Vector2, walks: Array[Walk]) -> void:
 
 
 func _join_walks() -> void:
-	for horizontal in _horizontal_walks:
+	for horizontal: Walk in _horizontal_walks:
 		var h0 := horizontal.junctions[0]
 		var h1 := horizontal.junctions[1]
-		for vertical in _vertical_walks:
+		for vertical: Walk in _vertical_walks:
 			var v0 := vertical.junctions[0]
 			var v1 := vertical.junctions[1]
 			if v0.x < h0.x or v0.x > h1.x or h0.y < v0.y or h0.y > v1.y:
@@ -369,18 +420,18 @@ func _join_walks() -> void:
 			vertical.neighbors.append(horizontal)
 
 
-func _build_networks(candidates: Array[Dictionary], buildings: Array[Dictionary], networks: Array[Array]) -> void:
-	var occupants := {}
-	for candidate in candidates:
-		var walk: Walk = candidate.walk
+func _build_networks(candidates: Array[Candidate], buildings: Array[Layout.Building], networks: Array[Layout.Network]) -> void:
+	var occupants: Dictionary[Vector2, Candidate] = {}
+	for candidate: Candidate in candidates:
+		var walk := candidate.walk
 		walk.junctions.append(candidate.anchor)
 		walk.doors.append(candidate.entrance)
 		occupants[candidate.entrance] = candidate
-	for candidate in candidates:
-		var start: Walk = candidate.walk
+	for candidate: Candidate in candidates:
+		var start := candidate.walk
 		if start.visited:
 			continue
-		var network: Array[PackedVector2Array] = []
+		var network := Layout.Network.new()
 		var pending: Array[Walk] = [start]
 		start.visited = true
 		var cursor := 0
@@ -389,18 +440,18 @@ func _build_networks(candidates: Array[Dictionary], buildings: Array[Dictionary]
 			cursor += 1
 			var tangent := walk.junctions[0].direction_to(walk.junctions[1])
 			var line := Layout._ordered_vertices(walk.junctions, tangent)
-			network.append(Layout._transform_polygon(line, _origin, Vector2.RIGHT))
-			for door in walk.doors:
-				var building: Dictionary = occupants[door]
-				network.append(Layout._transform_polygon(PackedVector2Array([door, building.anchor]), _origin, Vector2.RIGHT))
-				buildings.append({
-					"footprint": Layout._transform_polygon(building.footprint, _origin, Vector2.RIGHT),
-					"entrance": door + _origin,
-					"floors": building.floors,
-					"units": building.units,
-					"network": networks.size(),
-				})
-			for neighbor in walk.neighbors:
+			network.lines.append(Layout._transform_polygon(line, _origin, Vector2.RIGHT))
+			for door: Vector2 in walk.doors:
+				var source: Candidate = occupants[door]
+				network.lines.append(Layout._transform_polygon(PackedVector2Array([door, source.anchor]), _origin, Vector2.RIGHT))
+				var building := Layout.Building.new()
+				building.footprint = Layout._transform_polygon(source.footprint, _origin, Vector2.RIGHT)
+				building.entrance = door + _origin
+				building.floors = source.floors
+				building.units = source.units
+				building.network = networks.size()
+				buildings.append(building)
+			for neighbor: Walk in walk.neighbors:
 				if not neighbor.visited:
 					neighbor.visited = true
 					pending.append(neighbor)

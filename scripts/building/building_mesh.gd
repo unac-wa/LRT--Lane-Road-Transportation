@@ -1,47 +1,35 @@
 extends RefCounted
+# @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
+#@ai:role=building_mesh|deps=building_record.gd,community_spec.gd|callers=building_view.gd:Components,community_frontage.gd:Wall|risk=4
+#@ai:tags=building,mesh,roof,facade,wall,procedural
 
-const PARAPET_HEIGHT := 0.45
-const HIP_HEIGHT := 2.4
-const RESIDENTIAL_PROFILES := ["garden", "tower", "chinese"]
+const Community = preload("res://scripts/building/community_spec.gd")
 const GLASS := Color("#4a6170")
 const RAIL_GLASS := Color("#758e9c")
 
 static var _material: StandardMaterial3D
 
-# Overrides use "edge:floor" keys, both zero-based, with "solid" or "window" values.
-# Edge indices refer to the original footprint order. Invalid entries remain in the record.
-static func invalid_overrides(record: Dictionary) -> PackedStringArray:
-	var invalid := PackedStringArray()
-	var points: PackedVector2Array = record.get("footprint", PackedVector2Array())
-	var floors: int = maxi(1, int(record.get("floors", 1)))
-	var overrides: Dictionary = record.get("overrides", {})
-	for key in overrides:
-		var parts := str(key).split(":")
-		if parts.size() != 2 or not parts[0].is_valid_int() or not parts[1].is_valid_int():
-			invalid.append(str(key))
-			continue
-		var edge := int(parts[0])
-		var floor_index := int(parts[1])
-		if edge < 0 or edge >= points.size() or floor_index < 0 or floor_index >= floors or overrides[key] not in ["solid", "window"]:
-			invalid.append(str(key))
-	return invalid
+
+# Overrides use "edge:floor" keys, both zero-based; invalid entries stay reported.
+static func invalid_overrides(record: BuildingRecord) -> PackedStringArray:
+	return record.overrides.invalid_keys(record.footprint.size(), maxi(1, record.floors))
 
 
-static func build(record: Dictionary) -> ArrayMesh:
+static func build(record: BuildingRecord) -> ArrayMesh:
 	var mesh := ArrayMesh.new()
-	var points: PackedVector2Array = record.get("footprint", PackedVector2Array())
+	var points := record.footprint
 	if points.size() < 3:
 		return mesh
 	var triangles := Geometry2D.triangulate_polygon(points)
 	if triangles.is_empty():
 		return mesh
-	var floors: int = maxi(1, int(record.get("floors", 1)))
-	var floor_height: float = maxf(1.0, float(record.get("floor_height", 3.0)))
+	var floors := maxi(1, record.floors)
+	var floor_height := maxf(1.0, record.floor_height)
 	var height := floors * floor_height
 	var area := 0.0
 	for i in points.size():
 		area += points[i].cross(points[(i + 1) % points.size()])
-	var entrance: Vector2 = record.get("entrance", points[0])
+	var entrance := record.entrance
 	var entrance_edge := -1
 	var best_distance := INF
 	for i in points.size():
@@ -51,31 +39,31 @@ static func build(record: Dictionary) -> ArrayMesh:
 			best_distance = distance
 			entrance_edge = i
 	var bounds := _rectangular_bounds(points)
-	var profile := str(record.get("profile", ""))
+	var profile := record.profile
 	var roof := _roof_style(record, bounds)
-	var warm := str(record.get("facade", "warm")) != "cool"
+	var warm := record.facade != BuildingRecord.Facade.COOL
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	if profile in RESIDENTIAL_PROFILES and bounds.has_area():
+	if Community.has_preset(profile) and bounds.has_area():
 		var palette := ResidentialPalette.new(profile, warm)
-		var units := clampi(int(record.get("units", 1)), 1, maxi(1, int(bounds.size.x / 5.0)))
+		var units := clampi(record.units, 1, maxi(1, int(bounds.size.x / 5.0)))
 		for edge in points.size():
 			var face := WallFace.new(st, points[edge], points[(edge + 1) % points.size()], area > 0.0)
 			var door_center := -1.0
 			if edge == entrance_edge:
 				door_center = (entrance - points[edge]).dot(face.direction)
 			_residential_wall(face, edge, door_center, record, floors, floor_height, units, palette)
-		if roof == "hip":
+		if roof == BuildingRecord.Roof.HIP:
 			_hip_roof(st, bounds, height, palette.roof, palette.trim)
 		else:
 			_roof_deck(st, points, triangles, height, palette.roof)
-			if roof == "parapet":
+			if roof == BuildingRecord.Roof.PARAPET:
 				_parapet(st, bounds, height, palette)
 		st.index()
 	else:
 		_legacy_walls(st, record, points, area, entrance, entrance_edge, floors, floor_height, roof, warm)
 		var roof_color := Color("#666566") if warm else Color("#536470")
-		if roof == "hip":
+		if roof == BuildingRecord.Roof.HIP:
 			_hip_roof(st, bounds, height, roof_color, roof_color.lightened(0.15))
 		else:
 			_roof_deck(st, points, triangles, height, roof_color)
@@ -89,19 +77,19 @@ static func build(record: Dictionary) -> ArrayMesh:
 	return mesh
 
 
-static func roof_extension(record: Dictionary) -> float:
-	var points: PackedVector2Array = record.get("footprint", PackedVector2Array())
-	match _roof_style(record, _rectangular_bounds(points)):
-		"hip": return HIP_HEIGHT
-		"parapet": return PARAPET_HEIGHT
+static func roof_extension(record: BuildingRecord) -> float:
+	match _roof_style(record, _rectangular_bounds(record.footprint)):
+		BuildingRecord.Roof.HIP:
+			return BuildingRecord.HIP_EXTRA
+		BuildingRecord.Roof.PARAPET:
+			return BuildingRecord.PARAPET_EXTRA
 	return 0.0
 
 
-static func _roof_style(record: Dictionary, bounds: Rect2) -> String:
-	var roof := str(record.get("roof", "hip" if record.get("profile") == "chinese" else "flat"))
-	if roof == "hip" and not bounds.has_area():
-		return "flat"
-	return roof
+static func _roof_style(record: BuildingRecord, bounds: Rect2) -> BuildingRecord.Roof:
+	if record.roof == BuildingRecord.Roof.HIP and not bounds.has_area():
+		return BuildingRecord.Roof.FLAT
+	return record.roof
 
 
 static func _rectangular_bounds(points: PackedVector2Array) -> Rect2:
@@ -116,14 +104,14 @@ static func _rectangular_bounds(points: PackedVector2Array) -> Rect2:
 	return bounds if minf(bounds.size.x, bounds.size.y) >= 1.0 else Rect2()
 
 
-static func _legacy_walls(st: SurfaceTool, record: Dictionary, points: PackedVector2Array, area: float,
-		entrance: Vector2, entrance_edge: int, floors: int, floor_height: float, roof: String, warm: bool) -> void:
+static func _legacy_walls(st: SurfaceTool, record: BuildingRecord, points: PackedVector2Array, area: float,
+		entrance: Vector2, entrance_edge: int, floors: int, floor_height: float, roof: BuildingRecord.Roof,
+		warm: bool) -> void:
 	var height := floors * floor_height
 	var wall := Color("#c6ab90") if warm else Color("#94a8b6")
 	var trim := wall.darkened(0.26)
 	var glass := Color("#344e60")
 	var door := Color("#624b39")
-	var overrides: Dictionary = record.get("overrides", {})
 	for edge in points.size():
 		var a := points[edge]
 		var b := points[(edge + 1) % points.size()]
@@ -133,6 +121,9 @@ static func _legacy_walls(st: SurfaceTool, record: Dictionary, points: PackedVec
 		var direction := (b - a) / length
 		var outward := Vector2(direction.y, -direction.x) if area > 0.0 else Vector2(-direction.y, direction.x)
 		var normal := Vector3(outward.x, 0, outward.y)
+		var count := maxi(1, int(floor(length / 2.5)))
+		var entrance_pos := clampf((entrance - a).dot(direction), 0.0, length)
+		var half_width := minf(0.55, length / count * 0.3)
 		for floor_index in floors:
 			var low := floor_index * floor_height
 			WallFace.quad(st, _point(a, low), _point(b, low), _point(b, low + floor_height), _point(a, low + floor_height), normal, wall)
@@ -140,26 +131,24 @@ static func _legacy_walls(st: SurfaceTool, record: Dictionary, points: PackedVec
 			_panel(st, a, direction, outward, 0.0, length, low + floor_height - 0.12, low + floor_height, trim)
 			if floor_index == 0:
 				_panel(st, a, direction, outward, 0.0, length, 0.0, 0.22, trim)
-			var mode: String = str(overrides.get("%d:%d" % [edge, floor_index], "window"))
-			if mode != "solid" and length >= 2.0:
-				var count := maxi(1, int(floor(length / 2.5)))
+			if not record.overrides.is_solid(edge, floor_index) and length >= 2.0:
+				var sill := low + floor_height * 0.32
+				var lintel := low + floor_height * 0.78
 				for n in count:
 					var center := length * (n + 0.5) / count
-					var entrance_pos := clampf((entrance - a).dot(direction), 0.0, length)
 					if floor_index == 0 and edge == entrance_edge and absf(center - entrance_pos) < 1.1:
 						continue
-					var half_width := minf(0.55, length / count * 0.3)
-					var sill := low + floor_height * 0.32
-					var lintel := low + floor_height * 0.78
 					_panel(st, a, direction, outward, center - half_width, center + half_width, sill, lintel, glass)
 					_panel(st, a, direction, outward, center - half_width - 0.08, center + half_width + 0.08, sill - 0.09, sill, trim)
 					_panel(st, a, direction, outward, center - 0.03, center + 0.03, sill, lintel, trim, 0.032)
 			if floor_index == 0 and edge == entrance_edge and length >= 1.0:
 				var center := clampf((entrance - a).dot(direction), 0.45, length - 0.45)
 				_panel(st, a, direction, outward, center - 0.4, center + 0.4, 0.0, minf(2.2, floor_height * 0.85), door, 0.04)
-		if roof == "parapet":
-			WallFace.quad(st, _point(a, height), _point(b, height), _point(b, height + PARAPET_HEIGHT), _point(a, height + PARAPET_HEIGHT), normal, trim)
-			WallFace.quad(st, _point(a, height), _point(b, height), _point(b, height + PARAPET_HEIGHT), _point(a, height + PARAPET_HEIGHT), -normal, trim)
+		if roof == BuildingRecord.Roof.PARAPET:
+			WallFace.quad(st, _point(a, height), _point(b, height), _point(b, height + BuildingRecord.PARAPET_EXTRA),
+				_point(a, height + BuildingRecord.PARAPET_EXTRA), normal, trim)
+			WallFace.quad(st, _point(a, height), _point(b, height), _point(b, height + BuildingRecord.PARAPET_EXTRA),
+				_point(a, height + BuildingRecord.PARAPET_EXTRA), -normal, trim)
 
 
 static func _roof_deck(st: SurfaceTool, points: PackedVector2Array, triangles: PackedInt32Array, height: float, color: Color) -> void:
@@ -167,7 +156,7 @@ static func _roof_deck(st: SurfaceTool, points: PackedVector2Array, triangles: P
 		WallFace.triangle(st, _point(points[triangles[i]], height), _point(points[triangles[i + 1]], height), _point(points[triangles[i + 2]], height), Vector3.UP, color)
 
 
-static func _residential_wall(face: WallFace, edge: int, door_center: float, record: Dictionary,
+static func _residential_wall(face: WallFace, edge: int, door_center: float, record: BuildingRecord,
 		floors: int, story: float, units: int, palette: ResidentialPalette) -> void:
 	# World +Z is south. Reversing the saved footprint does not change facade orientation.
 	var long_side := absf(face.outward.y) > 0.5
@@ -178,7 +167,6 @@ static func _residential_wall(face: WallFace, edge: int, door_center: float, rec
 	var portal_width := minf(3.35, face.length * 0.8)
 	if door_center >= 0.0:
 		door_center = clampf(door_center, portal_width * 0.5, face.length - portal_width * 0.5)
-	var overrides: Dictionary = record.get("overrides", {})
 	for floor_index in floors:
 		var low := floor_index * story
 		var wall_color := palette.wall
@@ -188,8 +176,7 @@ static func _residential_wall(face: WallFace, edge: int, door_center: float, rec
 			wall_color = palette.crown
 		face.panel(Rect2(0, low, face.length, story), 0.0, wall_color)
 		var ground_entry := door_center if floor_index == 0 else -1.0
-		var solid: bool = overrides.get("%d:%d" % [edge, floor_index], "window") == "solid"
-		if solid:
+		if record.overrides.is_solid(edge, floor_index):
 			continue
 		if long_side:
 			for unit in units:
@@ -297,7 +284,7 @@ static func _rectangle(bounds: Rect2) -> PackedVector2Array:
 static func _parapet(st: SurfaceTool, bounds: Rect2, height: float, palette: ResidentialPalette) -> void:
 	var outer := _rectangle(bounds)
 	var inner := _rectangle(bounds.grow(-0.16))
-	var top := height + PARAPET_HEIGHT
+	var top := height + BuildingRecord.PARAPET_EXTRA
 	for i in 4:
 		var next := (i + 1) % 4
 		var direction := outer[i].direction_to(outer[next])
@@ -308,6 +295,7 @@ static func _parapet(st: SurfaceTool, bounds: Rect2, height: float, palette: Res
 
 
 static func _hip_roof(st: SurfaceTool, bounds: Rect2, height: float, roof_color: Color, fascia: Color) -> void:
+	var extra := BuildingRecord.HIP_EXTRA
 	var cornice := _rectangle(bounds)
 	var eaves := _rectangle(bounds.grow(0.42))
 	var ridge_inset := minf(bounds.size.y * 0.40, bounds.size.x * 0.27)
@@ -318,12 +306,12 @@ static func _hip_roof(st: SurfaceTool, bounds: Rect2, height: float, roof_color:
 		var next := (i + 1) % 4
 		var a := _point(eaves[i], height)
 		var b := _point(eaves[next], height)
-		var c := _point(ridge[next], height + HIP_HEIGHT)
-		var d := _point(ridge[i], height + HIP_HEIGHT)
+		var c := _point(ridge[next], height + extra)
+		var d := _point(ridge[i], height + extra)
 		var shoulder_a := a.lerp(d, 0.24)
 		var shoulder_b := b.lerp(c, 0.24)
 		# A shallower lower course gives the roof a pronounced eave without increasing the ridge height.
-		shoulder_a.y = height + HIP_HEIGHT * 0.16
+		shoulder_a.y = height + extra * 0.16
 		shoulder_b.y = shoulder_a.y
 		_roof_face(st, a, b, shoulder_b, shoulder_a, roof_color.darkened(0.14))
 		_roof_face(st, shoulder_a, shoulder_b, c, d, roof_color if i % 2 == 0 else roof_color.darkened(0.08))
@@ -343,7 +331,7 @@ static func _roof_face(st: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, d: V
 		WallFace.triangle(st, a, c, d, normal, color)
 
 
-class ResidentialPalette:
+class ResidentialPalette extends RefCounted:
 	var wall: Color
 	var base: Color
 	var crown: Color
@@ -378,7 +366,7 @@ class ResidentialPalette:
 		roof = Color("#424349") if warm else Color("#47555e")
 
 
-class WallFace:
+class WallFace extends RefCounted:
 	var surface: SurfaceTool
 	var start: Vector2
 	var direction: Vector2
@@ -400,7 +388,7 @@ class WallFace:
 		var base := start + direction * along + outward * depth
 		return Vector3(base.x, y, base.y)
 
-	func panel(rect: Rect2, depth: float, color: Color, facing := Vector3.ZERO) -> void:
+	func panel(rect: Rect2, depth: float, color: Color, facing: Vector3 = Vector3.ZERO) -> void:
 		WallFace.quad(surface, point(rect.position.x, rect.position.y, depth), point(rect.end.x, rect.position.y, depth),
 			point(rect.end.x, rect.end.y, depth), point(rect.position.x, rect.end.y, depth),
 			normal if facing == Vector3.ZERO else facing, color)
@@ -457,7 +445,7 @@ static func _point(p: Vector2, y: float) -> Vector3:
 	return Vector3(p.x, y, p.y)
 
 
-static func _panel(st: SurfaceTool, start: Vector2, direction: Vector2, outward: Vector2, left: float, right: float, bottom: float, top: float, color: Color, offset := 0.012) -> void:
+static func _panel(st: SurfaceTool, start: Vector2, direction: Vector2, outward: Vector2, left: float, right: float, bottom: float, top: float, color: Color, offset: float = 0.012) -> void:
 	var a := start + direction * left + outward * offset
 	var b := start + direction * right + outward * offset
 	WallFace.quad(st, _point(a, bottom), _point(b, bottom), _point(b, top), _point(a, top), Vector3(outward.x, 0, outward.y), color)

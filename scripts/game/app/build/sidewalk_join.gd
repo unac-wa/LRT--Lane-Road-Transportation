@@ -1,7 +1,11 @@
 extends RefCounted
 
+# @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
+#@ai:role=build.sidewalk_join|deps=sidewalk_frontage.gd,building_record.gd,road_mesh_builder.gd,road_graph.gd|callers=input_build.gd|risk=3
+#@ai:tags=build,sidewalk,join,curb,snap,placement,building
+
 const Frontage = preload("res://scripts/mesh/road/sidewalk_frontage.gd")
-const CommunitySpec = preload("res://scripts/building/community_spec.gd")
+const BuildingRecord = preload("res://scripts/building/building_record.gd")
 const SNAP_DISTANCE := 2.0
 const SNAP_HEIGHT := 0.45
 const FIT_TOLERANCE := 0.002
@@ -128,7 +132,7 @@ static func _fits_end_face(spans: Array[Frontage.SidewalkSpan], index: int, cent
 
 
 # Adjacent spans share the same cross section, as in the road mesh sweep.
-static func placement_error(graph: RoadGraph, builder: RoadMeshBuilder, path: PackedVector3Array, kind: RoadEdge.Kind, left: float, right: float, ha: float, hb: float, buildings: Array[Dictionary]) -> String:
+static func placement_error(graph: RoadGraph, builder: RoadMeshBuilder, path: PackedVector3Array, kind: RoadEdge.Kind, left: float, right: float, ha: float, hb: float, buildings: Array[BuildingRecord]) -> String:
 	if path.size() < 2:
 		return ""
 	var points := PackedVector3Array()
@@ -174,8 +178,8 @@ static func placement_error(graph: RoadGraph, builder: RoadMeshBuilder, path: Pa
 	return ""
 
 
-static func _hits_building(face: FootprintTriangle, row: Dictionary) -> bool:
-	var roof := CommunitySpec.height(row)
+static func _hits_building(face: FootprintTriangle, row: BuildingRecord) -> bool:
+	var roof := row.height()
 	for overlap in Geometry2D.intersect_polygons(face.polygon, row.footprint):
 		if Frontage._area(overlap) <= Frontage.AREA_EPS:
 			continue

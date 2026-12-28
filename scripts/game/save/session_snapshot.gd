@@ -2,11 +2,13 @@ class_name SessionSnapshot
 extends RefCounted
 
 # @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
-#@ai:role=session_snapshot|deps=road_state.gd,road_defaults.gd,camera_pose.gd,view_flags.gd|callers=save_slot.gd,main_ui.gd|risk=2
-#@ai:tags=save,session,snapshot,record
+#@ai:role=session_snapshot|deps=road_state.gd,road_defaults.gd,camera_pose.gd,view_flags.gd,building_plan_state.gd|callers=save_slot.gd,main_ui.gd|risk=2
+#@ai:tags=save,session,snapshot,record,building.plan
 # @AI:INVARIANT one snapshot owns every record a save needs: nothing else is written to disk
 # @AI:INVARIANT capture deep-copies, apply writes in place: no live object is shared with a slot
 # @AI:INVARIANT migrate only reshapes dictionaries: no disk io, input never mutated
+
+const PlanState = preload("res://scripts/building/building_plan_state.gd")
 
 # @AI:VAR on-disk schema version; bump when a key renames or a block changes shape
 const CURRENT_VERSION := 2
@@ -19,6 +21,7 @@ var road := RoadState.new()
 var defaults := RoadDefaults.new()
 var camera := CameraPose.new()
 var flags := ViewFlags.new()
+# @AI:SCHEMA buildings: next_id:int ; blocks:Dictionary ; buildings:Dictionary (PlanState.to_save)
 var buildings: Dictionary = {}
 
 
@@ -35,9 +38,9 @@ func has_buildings() -> bool:
 
 
 # @AI:FN <=main_ui.gd:_on_save_requested ; freezes the live session into detached records
-static func capture(graph: RoadGraph, defaults_source: RoadDefaults, rig: CameraRig, auto_junction_on: bool, building_data: Dictionary = {}) -> SessionSnapshot:
+static func capture(graph: RoadGraph, defaults_source: RoadDefaults, rig: CameraRig, auto_junction_on: bool, building_data: PlanState = null) -> SessionSnapshot:
 	var record := SessionSnapshot.new()
-	record.buildings = building_data.duplicate(true)
+	record.buildings = building_data.to_save() if building_data != null else {}
 	record.road = RoadState.capture(graph)
 	record.defaults = defaults_source.copy() if defaults_source != null else RoadDefaults.new()
 	record.camera = CameraPose.capture(rig)

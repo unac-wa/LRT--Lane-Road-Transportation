@@ -2,11 +2,13 @@ class_name RoadBuilderUI
 extends MarkingPopup
 
 # @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
-#@ai:role=scene_part5_ui_handlers|extends=marking_popup.gd|deps=marking_popup.gd,selection_presenter.gd,save_slot.gd,session_snapshot.gd,lane_preset.gd,paint_mark.gd,road_preset.gd,build_mode.gd,build_constraint.gd,road_graph.gd,lane.gd,road_geometry.gd|callers=input/input_select.gd,main_input.gd,main.gd|risk=3
+#@ai:role=scene_part5_ui_handlers|extends=marking_popup.gd|deps=marking_popup.gd,selection_presenter.gd,save_slot.gd,session_snapshot.gd,lane_preset.gd,paint_mark.gd,road_preset.gd,build_mode.gd,build_constraint.gd,road_graph.gd,lane.gd,road_geometry.gd,building_plan.gd|callers=input/input_select.gd,main_input.gd,main.gd|risk=3
 #@ai:split=part5/7|prev=view/marking_popup.gd|next=main_input.gd
 #@ai:tags=handlers,build.mode,preset,replace,lane.ops,autosave,junction.design,graph.changed,guide.click,guide.line,lane.arrow,arrow.mask,transition,arrow.aggregate
 # @AI:INVARIANT presentation and paint popup live in parts 3-4; this part wires HUD edits and guide clicks to graph writes
 # @AI:HAZARD every handler here assumes the selection ids were validated by _on_graph_changed
+
+const Plan = preload("res://scripts/building/building_plan.gd")
 
 # The application owns persisted presets. Controls receive detached copies.
 var _road_presets: Array[RoadPreset] = []
@@ -678,7 +680,7 @@ func _on_load_requested(slot_index: int) -> void:
 		return
 	_reset_before_load()
 	snapshot.apply_to(graph, _road_defaults, camera_rig)
-	_buildings.restore(snapshot.buildings, true)
+	_buildings.restore(Plan.from_save(snapshot.buildings), true)
 	# @AI:WHY drop history on load: undoing across two different documents makes no sense
 	_history.reset()
 	_sync_history_buttons()

@@ -2,13 +2,16 @@ class_name UndoHistory
 extends RefCounted
 
 # @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
-#@ai:role=undo.history|deps=road_state.gd,road_graph.gd|callers=main.gd,main_ui.gd,main_base.gd|risk=3
-#@ai:tags=undo,redo,history,transaction,merge.window,merge.whitelist,slider.drag,snapshot,undo.stack,redo.stack,junction.design,diff,incremental
+#@ai:role=undo.history|deps=road_state.gd,road_graph.gd,building_plan_state.gd|callers=main.gd,main_ui.gd,main_base.gd|risk=3
+#@ai:tags=undo,redo,history,transaction,merge.window,merge.whitelist,slider.drag,snapshot,undo.stack,redo.stack,junction.design,diff,incremental,building.plan
 # History stores detached road snapshots or building edits in chronological order.
 # @AI:INVARIANT begin is idempotent: a nested begin must not overwrite the transaction start
 # @AI:INVARIANT undo/redo always leaves _before null: no half-open transaction survives a jump
 # @AI:INVARIANT only MERGE_TAGS may collapse inside the window, every other commit pushes its own step
+# @AI:INVARIANT building edits store cloned PlanState snapshots; emitted states are clones
 # @AI:HAZARD apply_diff_to marks only the changed scope: callers must still refresh markers/selection afterwards
+
+const PlanState = preload("res://scripts/building/building_plan_state.gd")
 
 # @AI:VAR depth cap: an unbounded stack would keep every past road network alive
 const MAX_DEPTH := 60
@@ -31,11 +34,11 @@ const MERGE_TAGS: PackedStringArray = [
 	"popup.length",
 ]
 
-signal buildings_restored(data: Dictionary)
+signal buildings_restored(state: PlanState)  # @AI:SIG emit=_jump ; connect=main.gd:_ready
 
 class BuildingEdit:
-	var before: Dictionary
-	var after: Dictionary
+	var before: PlanState
+	var after: PlanState
 	var road_before: RoadState = null
 	var road_after: RoadState = null
 
@@ -101,12 +104,12 @@ func cancel() -> void:
 	_before = null
 
 
-func record_buildings(before: Dictionary, after: Dictionary, road_before: RoadState = null, road_after: RoadState = null) -> void:
-	if before == after:
+func record_buildings(before: PlanState, after: PlanState, road_before: RoadState = null, road_after: RoadState = null) -> void:
+	if before.equals(after):
 		return
 	var edit := BuildingEdit.new()
-	edit.before = before.duplicate(true)
-	edit.after = after.duplicate(true)
+	edit.before = before.clone()
+	edit.after = after.clone()
 	edit.road_before = road_before
 	edit.road_after = road_after
 	_undo.append(edit)
@@ -135,13 +138,14 @@ func _jump(from_stack: Array[RefCounted], to_stack: Array[RefCounted], graph: Ro
 		return false
 	var state: RefCounted = from_stack.pop_back()
 	if state is BuildingEdit:
-		to_stack.append(state)
+		var edit := state as BuildingEdit
+		to_stack.append(edit)
 		_reset_merge()
 		var undoing := is_same(from_stack, _undo)
-		var roads: RoadState = state.road_before if undoing else state.road_after
+		var roads: RoadState = edit.road_before if undoing else edit.road_after
 		if roads != null:
 			roads.apply_diff_to(graph, false)
-		buildings_restored.emit((state.before if undoing else state.after).duplicate(true))
+		buildings_restored.emit((edit.before if undoing else edit.after).clone())
 		return true
 	to_stack.append(RoadState.capture(graph))
 	_after_jump(state as RoadState, graph)

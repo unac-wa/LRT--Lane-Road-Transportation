@@ -1,8 +1,15 @@
 extends PanelContainer
 
-signal action(command: String)
+# @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
+#@ai:role=hud.building_panel|deps=community_spec.gd,block_settings.gd,building_record.gd,hud_chrome_style.gd,hud_session_bus.gd,road_hud.gd,building_tool.gd|callers=building_tool.gd|risk=3
+#@ai:tags=hud,building.panel,profile,options,state,button,roof,facade
+
+signal action(command: String)  # @AI:SIG emit=_emit_action ; connect=building_tool.gd:setup
 
 const Community = preload("res://scripts/building/community_spec.gd")
+const BlockSettings = preload("res://scripts/building/block_settings.gd")
+const BuildingRecord = preload("res://scripts/building/building_record.gd")
+const ProfileOptions = Community.ProfileOptions
 
 var seed_value: int:
 	get:
@@ -16,7 +23,7 @@ var _pending_seed := 1
 var _seed: SpinBox
 var _message: Label
 var _selection: Label
-var _buttons: Dictionary = {}
+var _buttons: Dictionary[String, Button] = {}
 var _seed_row: HBoxContainer
 var _body: VBoxContainer
 var _profile_row: HBoxContainer
@@ -57,15 +64,15 @@ func _ready() -> void:
 	_profile = OptionButton.new()
 	_profile.custom_minimum_size.x = 206.0
 	_profile_row.add_child(_profile)
-	for key: String in Community.LABELS:
-		_profile.add_item(Community.LABELS[key])
+	for key: String in Community.PROFILE_KEYS:
+		_profile.add_item(Community.label(key))
 		_profile.set_item_metadata(_profile.item_count - 1, key)
 	_profile.item_selected.connect(_choose_profile)
 	_limits = HBoxContainer.new()
 	_body.add_child(_limits)
 	_far = _parameter("容积率", Community.FAR_RANGE, "新建楼栋的容积率上限，实际值受间距和退线影响。")
 	_sun = _parameter("间距系数", Community.SUN_RANGE, "按南侧楼高的倍数预留南北间距。")
-	set_options({"profile": "auto"})
+	set_profile("auto")
 	_seed_row = HBoxContainer.new()
 	var seed_label := Label.new()
 	seed_label.text = "布局种子"
@@ -86,7 +93,7 @@ func _ready() -> void:
 	_add_row([["regenerate", "重新生成"], ["redraw", "重绘区块"], ["remove", "删除"]])
 	HudSessionBus.tool_state_changed.connect(_on_tool_state_changed)
 	visible = false
-	show_state("draw", "", {}, -1, 0)
+	show_state("draw", "", null, -1, 0)
 
 
 func _caption(parent: HBoxContainer, title: String) -> void:
@@ -109,45 +116,56 @@ func _parameter(title: String, limits: Vector2, hint: String) -> SpinBox:
 
 
 func _choose_profile(index: int) -> void:
-	set_options({"profile": _profile.get_item_metadata(index)})
+	set_profile(str(_profile.get_item_metadata(index)))
 
 
-func set_options(settings: Dictionary) -> void:
-	var key: String = settings.get("profile", "compact")
-	_profile.select(Community.LABELS.keys().find(key))
-	_limits.visible = _profile_row.visible and Community.PRESETS.has(key)
-	if Community.PRESETS.has(key):
-		var defaults: Dictionary = Community.PRESETS[key]
-		_far.value = settings.get("target_far", defaults.target_far)
-		_sun.value = settings.get("sun_coeff", defaults.sun_coeff)
+func set_options(settings: BlockSettings) -> void:
+	var key := settings.profile
+	_profile.select(Community.PROFILE_KEYS.find(key))
+	var preset := Community.preset(key)
+	if preset != null:
+		_far.value = settings.target_far
+		_sun.value = settings.sun_coeff
+	_limits.visible = _profile_row.visible and Community.has_preset(key)
 
 
-func options() -> Dictionary:
-	var key: String = _profile.get_selected_metadata()
-	if Community.PRESETS.has(key):
-		return {"profile": key, "target_far": _far.value, "sun_coeff": _sun.value}
-	return {"profile": key}
+func set_profile(key: String) -> void:
+	_profile.select(Community.PROFILE_KEYS.find(key))
+	var preset := Community.preset(key)
+	if preset != null:
+		_far.value = preset.target_far
+		_sun.value = preset.sun_coeff
+	_limits.visible = _profile_row.visible and Community.has_preset(key)
+
+
+func options() -> ProfileOptions:
+	var key := str(_profile.get_selected_metadata())
+	if Community.has_preset(key):
+		return ProfileOptions.new(key, _far.value, _sun.value)
+	return ProfileOptions.new(key)
 
 
 func _add_row(definitions: Array) -> void:
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override(&"separation", 6)
 	_body.add_child(row)
-	for item in definitions:
+	for item_variant: Variant in definitions:
+		var item: Array = item_variant
+		var command := str(item[0])
 		var button := Button.new()
-		button.text = item[1]
+		button.text = str(item[1])
 		button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		button.toggle_mode = item[0] in ["draw", "template", "select"]
+		button.toggle_mode = command in ["draw", "template", "select"]
 		HudChromeStyle.style_tile(button, HudChromeStyle.RADIUS_SMALL, 6.0, 8.0)
 		button.add_theme_color_override(&"font_pressed_color", HudChromeStyle.COLOR_ACCENT_HOVER)
 		button.add_theme_color_override(&"font_hover_pressed_color", HudChromeStyle.COLOR_TEXT)
-		if item[0] == "remove":
+		if command == "remove":
 			button.add_theme_color_override(&"font_color", HudChromeStyle.COLOR_DANGER)
-		if item[0] in ["confirm", "preview"]:
+		if command in ["confirm", "preview"]:
 			button.add_theme_color_override(&"font_color", HudChromeStyle.COLOR_ACCENT_HOVER)
-		button.pressed.connect(_emit_action.bind(str(item[0])))
+		button.pressed.connect(_emit_action.bind(command))
 		row.add_child(button)
-		_buttons[item[0]] = button
+		_buttons[command] = button
 
 
 func _emit_action(command: String) -> void:
@@ -163,29 +181,34 @@ func _on_tool_state_changed(tool: int) -> void:
 	visible = on
 
 
-func show_state(mode: String, message: String, record: Dictionary, block_id: int, wall_index: int,
+func show_state(mode: String, message: String, record: BuildingRecord, block_id: int, wall_index: int,
 		summary := "") -> void:
 	if not is_node_ready():
 		return
 	_message.text = message
 	_summary.text = summary
 	_summary.visible = not summary.is_empty()
-	var has_building := not record.is_empty()
+	var has_building := record != null
 	var has_block := block_id >= 0
 	_selection.text = ""
 	if has_building:
-		var roof: String = {"parapet": "女儿墙", "hip": "四坡顶"}.get(record.roof, "平屋顶")
-		var facade := "暖色" if record.facade == "warm" else "冷色"
+		var roof := "平屋顶"
+		match record.roof:
+			BuildingRecord.Roof.PARAPET:
+				roof = "女儿墙"
+			BuildingRecord.Roof.HIP:
+				roof = "四坡顶"
+		var facade := "暖色" if record.facade == BuildingRecord.Facade.WARM else "冷色"
 		_selection.text = "建筑 %d · %d 层 · %s · %s · 第 %d 面墙" % [record.id, record.floors, roof, facade, wall_index + 1]
 	elif has_block:
 		_selection.text = "区块 %d" % block_id
 	_selection.visible = not _selection.text.is_empty()
-	_buttons.remove.text = "删除单栋" if has_building else "删除区块"
-	_buttons.back.text = "退一点" if mode == "draw" else "返回"
+	_buttons["remove"].text = "删除单栋" if has_building else "删除区块"
+	_buttons["back"].text = "退一点" if mode == "draw" else "返回"
 	_seed_row.visible = mode == "draw" or (mode == "select" and has_block)
 	_profile_row.visible = _seed_row.visible and not has_building
-	_limits.visible = _profile_row.visible and Community.PRESETS.has(_profile.get_selected_metadata())
-	for command in _buttons:
+	_limits.visible = _profile_row.visible and Community.has_preset(str(_profile.get_selected_metadata()))
+	for command: String in _buttons:
 		var show := false
 		match mode:
 			"preview":
@@ -203,6 +226,7 @@ func show_state(mode: String, message: String, record: Dictionary, block_id: int
 		_buttons[command].visible = show
 		if _buttons[command].toggle_mode:
 			_buttons[command].set_pressed_no_signal(command == mode)
-	for child in _body.get_children():
-		if child is HBoxContainer and child not in [_seed_row, _profile_row, _limits]:
-			child.visible = child.get_children().any(func(button: Button) -> bool: return button.visible)
+	for child: Node in _body.get_children():
+		if child is HBoxContainer and child != _seed_row and child != _profile_row and child != _limits:
+			var row := child as HBoxContainer
+			row.visible = row.get_children().any(func(button: Button) -> bool: return button.visible)

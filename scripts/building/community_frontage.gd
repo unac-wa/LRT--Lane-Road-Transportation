@@ -1,31 +1,36 @@
 extends RefCounted
+# @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
+#@ai:role=community_frontage|deps=building_layout.gd,building_mesh.gd,building_record.gd,access_link.gd|callers=building_view.gd:Frontage|risk=4
+#@ai:tags=community,frontage,wall,gate,panel,mesh
 
+const AccessLink = preload("res://scripts/building/access_link.gd")
 const Layout = preload("res://scripts/building/building_layout.gd")
 const Wall = preload("res://scripts/building/building_mesh.gd").WallFace
+
 const CAP := Color("#474747")
 const BRONZE := Color("#856949")
 const PANEL_MESH_LIMIT := 512
 static var _material: StandardMaterial3D
-static var _panel_meshes := {}
+static var _panel_meshes: Dictionary[Vector2i, ArrayMesh] = {}
 
 
 # Walls follow the inside of the parcel. Leave breaks at roads, walks and gates.
-static func build(block: Dictionary, obstacles: Array, entries: Array) -> Node3D:
+static func build(block: BlockRecord, obstacles: Array[PackedVector2Array], entries: Array[AccessLink]) -> Node3D:
 	var site := Layout.Shape.new(block.boundary)
 	var blockers: Array[Layout.Shape] = []
 	for polygon: PackedVector2Array in obstacles:
 		blockers.append(Layout.Shape.new(polygon))
 	var court: bool = block.settings.profile == "chinese"
-	var stone := Color("#e1dacc") if court else Color("#afaba3")
+	var stone := _stone(court)
 	var gate_surface := SurfaceTool.new()
 	gate_surface.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var node := Node3D.new()
 	node.name = "Frontage"
 	var count := 0
-	var posts: Array[Dictionary] = []
+	var posts: Array[Post] = []
 	var fixed_obstacles := blockers.duplicate()
-	for link: Dictionary in entries:
-		var path: PackedVector3Array = link.path
+	for link: AccessLink in entries:
+		var path := link.path
 		var from := Vector2(path[0].x, path[0].z)
 		var to := Vector2(path[1].x, path[1].z)
 		if from.distance_to(to) < 5.0:
@@ -37,23 +42,22 @@ static func build(block: Dictionary, obstacles: Array, entries: Array) -> Node3D
 		if not Layout._within(envelope, site, 0.1):
 			continue
 		var other: Array[Layout.Shape] = []
-		for blocker in blockers:
+		for blocker: Layout.Shape in blockers:
 			if blocker.polygon != link.corridor:
 				other.append(blocker)
 		if not Layout._avoids(envelope, other, 0.05):
 			continue
 		_gate(Wall.new(gate_surface, center - along * 6.0, center + along * 6.0, true), stone, court)
 		for side: float in [-1.0, 1.0]:
-			posts.append({"point": center + along * side * 3.5, "out": along * side})
+			posts.append(Post.new(center + along * side * 3.5, along * side))
 		obstacles.append(envelope.polygon)
 		blockers.append(envelope)
 		count += 1
 	node.set_meta("gates", count)
-	var points: PackedVector2Array = block.boundary
+	var points := block.boundary
 	var winding := Layout.Geometry.polygon_signed_area(points) > 0.0
-	var panels := 0
-	var ends := {}
-	var batches := {}
+	var ends: Dictionary[Vector2, Vector2] = {}
+	var batches: Dictionary[float, PanelBatch] = {}
 	for edge in points.size():
 		var start := points[edge]
 		var end := points[(edge + 1) % points.size()]
@@ -65,7 +69,6 @@ static func build(block: Dictionary, obstacles: Array, entries: Array) -> Node3D
 		var spans := clampi(roundi(run / 4.5), 1, 160)
 		var length := run / spans
 		var basis := Basis(Vector3.UP, -along.angle())
-		var batch_key := "%s|%s|%s" % [str(length), str(winding), str(court)]
 		for i in spans:
 			var a := start + along * (1.0 + i * length) + inward
 			var b := a + along * length
@@ -78,14 +81,12 @@ static func build(block: Dictionary, obstacles: Array, entries: Array) -> Node3D
 					ends.erase(key)
 				else:
 					ends[key] = point
-			if not batches.has(batch_key):
-				batches[batch_key] = {"length": length, "winding": winding, "court": court, "stone": stone,
-					"transforms": []}
-			batches[batch_key].transforms.append(Transform3D(basis, Vector3(a.x, 0.0, a.y)))
-			panels += 1
+			if not batches.has(length):
+				batches[length] = PanelBatch.new(length)
+			batches[length].transforms.append(Transform3D(basis, Vector3(a.x, 0.0, a.y)))
 	var gate_drawn := count > 0
-	for post in posts:
-		var start: Vector2 = post.point
+	for post: Post in posts:
+		var start := post.point
 		var finish := Vector2.INF
 		var distance := 8.0
 		for point: Vector2 in ends.values():
@@ -108,9 +109,9 @@ static func build(block: Dictionary, obstacles: Array, entries: Array) -> Node3D
 		gates_node.name = "Gates"
 		gates_node.mesh = gate_surface.commit()
 		node.add_child(gates_node)
-	for batch: Dictionary in batches.values():
-		var transforms: Array = batch.transforms
-		var mesh := _panel_mesh(batch.length, batch.stone, batch.winding, batch.court)
+	for batch: PanelBatch in batches.values():
+		var transforms := batch.transforms
+		var mesh := _panel_mesh(batch.length, stone, winding, court)
 		var multimesh := MultiMesh.new()
 		multimesh.transform_format = MultiMesh.TRANSFORM_3D
 		multimesh.mesh = mesh
@@ -125,8 +126,13 @@ static func build(block: Dictionary, obstacles: Array, entries: Array) -> Node3D
 	return node
 
 
+static func _stone(court: bool) -> Color:
+	return Color("#e1dacc") if court else Color("#afaba3")
+
+
 static func _panel_mesh(length: float, stone: Color, winding: bool, court: bool) -> ArrayMesh:
-	var key := "%s|%s|%s" % [str(length), str(winding), str(court)]
+	var flags := (1 if winding else 0) | (2 if court else 0)
+	var key := Vector2i(roundi(length * 1000.0), flags)
 	if _panel_meshes.has(key):
 		return _panel_meshes[key]
 	var surface := SurfaceTool.new()
@@ -179,3 +185,20 @@ static func _gate(wall: Wall, stone: Color, court: bool) -> void:
 static func _box(face: Wall, rect: Rect2, depth: float, color: Color) -> void:
 	face.project(rect, -depth, depth, color)
 	face.panel(rect, -depth, color, -face.normal)
+
+
+class Post extends RefCounted:
+	var point: Vector2
+	var out: Vector2
+
+	func _init(post_point: Vector2, post_out: Vector2) -> void:
+		point = post_point
+		out = post_out
+
+
+class PanelBatch extends RefCounted:
+	var length: float
+	var transforms: Array[Transform3D] = []
+
+	func _init(batch_length: float) -> void:
+		length = batch_length

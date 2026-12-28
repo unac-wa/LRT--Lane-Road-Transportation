@@ -1,8 +1,12 @@
 extends Node3D
 
-signal committed(before: Dictionary, after: Dictionary, road_before: Variant, road_after: Variant)
-signal sidewalk_requested
-signal walks_published(paths: Dictionary)
+# @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
+#@ai:role=building.tool|deps=building_plan.gd,building_access.gd,building_roads.gd,building_sidewalks.gd,building_view.gd,building_panel.gd,building_plan_state.gd,block_settings.gd,building_record.gd,block_record.gd,road_snapshot.gd,access_link.gd,geometry2d_util.gd|callers=main.gd,main_base.gd,main_input.gd,main_ui.gd,input_build.gd,selection_presenter.gd|risk=4
+#@ai:tags=building,tool,preview,access,walk,command,select,edit
+
+signal committed(before: PlanState, after: PlanState, road_before: RoadState, road_after: RoadState)  # @AI:SIG emit=_commit ; connect=main.gd:_ready
+signal sidewalk_requested  # @AI:SIG emit=command ; connect=main.gd:_ready
+signal walks_published(paths: Dictionary)  # @AI:SIG emit=_publish_walks ; connect=main.gd:_ready
 
 const Plan = preload("res://scripts/building/building_plan.gd")
 const Access = preload("res://scripts/building/building_access.gd")
@@ -10,40 +14,51 @@ const Roads = preload("res://scripts/building/building_roads.gd")
 const Sidewalks = preload("res://scripts/building/building_sidewalks.gd")
 const View = preload("res://scripts/building/building_view.gd")
 const PanelUI = preload("res://scripts/hud/panel/building_panel.gd")
+const PlanState = preload("res://scripts/building/building_plan_state.gd")
+const AccessLink = preload("res://scripts/building/access_link.gd")
+const Geometry = preload("res://scripts/core/util/geometry2d_util.gd")
 
-var data := Plan.empty()
-var access := Access.solve(data, Roads.capture(null))
-var _reachable := {}
+
+# @AI:VAR plan and access state: current document, solved links and reachable walks
+var data: PlanState = Plan.empty()
+var access: Access.Result = Access.solve(data, Roads.capture(null))
+var _reachable: Dictionary[int, PackedVector3Array] = {}
+
+# @AI:VAR tool state: mode, selection and placement draft
 var mode := "draw"
 var active := false
-var _view := View.new()
-var _panel: PanelUI
-var _builder: RoadMeshBuilder
-var _graph: RoadGraph
-var _roads := Roads.capture(null)
-var _published := true
-var _task := -1
-var _job: AccessJob
-var _virtual_roads := false
 var _boundary := PackedVector2Array()
-var _preview := {}
-var _preview_roads := {}
-var _preview_matches := {}
 var _return_mode := "draw"
 var _selected := -1
 var _block := -1
 var _wall := 0
 var _angle := 0.0
 var _cursor := Vector2.INF
-var _footprint_bounds := {}
+
+# @AI:VAR preview and async state: staged plan, preview roads, preview links and worker task
+var _preview: Plan.PlanResult = null
+var _preview_roads: RoadSnapshot = null
+var _preview_matches: Access.Result = null
+var _roads: RoadSnapshot = Roads.capture(null)
+var _published := true
+var _virtual_roads := false
+var _task := -1
+var _job: AccessJob
+
+# @AI:VAR nodes and caches: view, panel, road builder, graph, footprint bounds
+var _view := View.new()
+var _panel: PanelUI
+var _builder: RoadMeshBuilder
+var _graph: RoadGraph
+var _footprint_bounds: Dictionary[int, Rect2] = {}
 
 
 class AccessJob:
-	var roads: Dictionary
-	var result: Dictionary
-	var paths: Dictionary
+	var roads: RoadSnapshot
+	var result: Access.Result
+	var paths: Dictionary[int, PackedVector3Array] = {}
 
-	func solve(snapshot: Dictionary) -> void:
+	func solve(snapshot: PlanState) -> void:
 		result = Access.solve(snapshot, roads)
 		paths = Access.walking_paths(snapshot, roads, result)
 
@@ -75,13 +90,13 @@ func refresh_roads(background := false) -> void:
 	# Capture reuses mutable sidewalk spans. Only one snapshot may be solving
 	# at a time, and interactive planning always joins it before using roads.
 	var roads := Roads.capture(_builder)
-	if background and not active and _preview.is_empty() and (data.buildings.size() >= 64 or not data.blocks.is_empty()):
+	if background and not active and _preview == null and (data.buildings.size() >= 64 or not data.blocks.is_empty()):
 		_job = AccessJob.new()
 		_job.roads = roads
-		_task = WorkerThreadPool.add_task(_job.solve.bind(data.duplicate(true)))
+		_task = WorkerThreadPool.add_task(_job.solve.bind(data.clone()))
 		return
 	_roads = roads
-	if not _preview.is_empty():
+	if _preview != null:
 		_back()
 	_sync()
 	if active:
@@ -100,7 +115,7 @@ func _finish_access(discard := false) -> void:
 	_roads = completed.roads
 	access = completed.result
 	_publish_walks(completed.paths)
-	_view.sync(data, access, true, _roads, {}, not active)
+	_view.sync(data, access, true, _roads, null, not active)
 
 
 func _exit_tree() -> void:
@@ -112,7 +127,7 @@ func is_empty() -> bool:
 
 
 func has_draft() -> bool:
-	return not _preview.is_empty() or not _boundary.is_empty()
+	return _preview != null or not _boundary.is_empty()
 
 
 func activate(enabled: bool) -> void:
@@ -125,14 +140,14 @@ func activate(enabled: bool) -> void:
 		_view.hide_guides()
 
 
-func restore(snapshot: Dictionary, loading := false) -> void:
+func restore(state: PlanState, loading := false) -> void:
 	if _task >= 0:
 		_finish_access(true)
 		_published = true
-	_preview.clear()
-	_preview_roads.clear()
-	_preview_matches.clear()
-	data = Plan.from_save(snapshot)
+	_preview = null
+	_preview_roads = null
+	_preview_matches = null
+	data = state.clone()
 	_virtual_roads = false
 	if loading:
 		_roads = Roads.capture(null)
@@ -145,11 +160,11 @@ func restore(snapshot: Dictionary, loading := false) -> void:
 
 func _refresh_bounds() -> void:
 	_footprint_bounds.clear()
-	for row: Dictionary in data.buildings.values():
-		_footprint_bounds[row.id] = Roads._bounds(row.footprint)
+	for row: BuildingRecord in data.buildings.values():
+		_footprint_bounds[row.id] = Geometry.polygon_bounds(row.footprint)
 
 
-func _publish_walks(paths: Dictionary) -> void:
+func _publish_walks(paths: Dictionary[int, PackedVector3Array]) -> void:
 	_reachable = paths
 	walks_published.emit(paths)
 
@@ -162,14 +177,14 @@ func _sync() -> void:
 
 
 # Include only committed footprints. Appearance and floor edits keep these bounds.
-func near_path(path: PackedVector3Array, margin: float) -> Array[Dictionary]:
-	var rows: Array[Dictionary] = []
+func near_path(path: PackedVector3Array, margin: float) -> Array[BuildingRecord]:
+	var rows: Array[BuildingRecord] = []
 	if path.is_empty() or _footprint_bounds.is_empty():
 		return rows
-	var box := Rect2(PointUtil.point_to_xz(path[0]), Vector2.ZERO)
-	for point in path:
-		box = box.expand(PointUtil.point_to_xz(point))
-	box = box.grow(margin)
+	var points := PackedVector2Array()
+	for point: Vector3 in path:
+		points.append(PointUtil.point_to_xz(point))
+	var box := Geometry.polygon_bounds(points).grow(margin)
 	for id: int in _footprint_bounds:
 		if box.intersects(_footprint_bounds[id]):
 			rows.append(data.buildings[id])
@@ -177,13 +192,13 @@ func near_path(path: PackedVector3Array, margin: float) -> Array[Dictionary]:
 
 
 func _reset(next_mode: String) -> void:
-	if not _preview.is_empty():
-		_preview.clear()
-		_preview_roads.clear()
-		_preview_matches.clear()
+	if _preview != null:
+		_preview = null
+		_preview_roads = null
+		_preview_matches = null
 		_view.sync(data, access, true, _roads)
 	if next_mode == "draw":
-		_panel.set_options({"profile": "auto"})
+		_panel.set_profile("auto")
 	_mode_and_cursor(next_mode)
 	_boundary.clear()
 	_selected = -1
@@ -213,7 +228,7 @@ func _draft() -> void:
 
 
 func _template_angle(point: Vector2) -> float:
-	return Roads.template_angle(point, _roads, Plan.DEFAULT_SETTINGS.path_width) + _angle
+	return Roads.template_angle(point, _roads, BlockSettings.DEFAULT_PATH_WIDTH) + _angle
 
 
 func click(point: Vector2, camera: Camera3D, screen: Vector2) -> void:
@@ -236,7 +251,7 @@ func click(point: Vector2, camera: Camera3D, screen: Vector2) -> void:
 			if _selected >= 0:
 				_block = data.buildings[_selected].block_id
 			else:
-				for block: Dictionary in data.blocks.values():
+				for block: BlockRecord in data.blocks.values():
 					if Geometry2D.is_point_in_polygon(point, block.boundary):
 						_block = block.id
 			if _block >= 0:
@@ -253,6 +268,7 @@ func _ready_to_plan() -> bool:
 	return true
 
 
+# @AI:BLOCK tags=command,preview,confirm,remove,entrance,wall
 func command(action: String) -> void:
 	if not active:
 		return
@@ -264,7 +280,7 @@ func command(action: String) -> void:
 			if _selected < 0 or not _ready_to_plan():
 				return
 			var result := Plan.move_entrance(data, _selected, _wall, _roads)
-			if result.has("error"):
+			if not result.is_ok():
 				_status(result.error)
 				return
 			_commit(result.state)
@@ -305,12 +321,12 @@ func command(action: String) -> void:
 
 
 func _confirm() -> void:
-	if not _ready_to_plan() or _preview.is_empty():
+	if not _ready_to_plan() or _preview == null:
 		return
-	var next: Dictionary = _preview.state
+	var next: PlanState = _preview.state
 	var block_id: int = _preview.block_id
-	var lines: Array = _preview.get("sidewalks", [])
-	var old_edges: Array = _preview.get("old_edges", [])
+	var lines: Array[PackedVector2Array] = _preview.sidewalks
+	var old_edges: PackedInt32Array = _preview.old_edges
 	var road_before: RoadState = null
 	var road_after: RoadState = null
 	if _graph != null and (not lines.is_empty() or not old_edges.is_empty()):
@@ -329,10 +345,11 @@ func _confirm() -> void:
 	if _block >= 0:
 		_panel.set_options(next.blocks[_block].settings)
 	_wall = 0
-	var matches: Dictionary = _preview_matches.duplicate(true)
-	_preview.clear()
-	_preview_roads.clear()
-	_preview_matches.clear()
+	# @AI:WHY no deep copy: Access.Result is immutable after solve and the slot is nulled below
+	var matches: Access.Result = _preview_matches
+	_preview = null
+	_preview_roads = null
+	_preview_matches = null
 	_boundary.clear()
 	_mode_and_cursor("select")
 	_commit(next, true, road_before, road_after, matches)
@@ -341,11 +358,11 @@ func _confirm() -> void:
 func _remove() -> void:
 	if _selected < 0 and _block < 0:
 		return
-	var removed_edges: Array = []
+	var removed_edges := PackedInt32Array()
 	var road_before: RoadState = null
 	var road_after: RoadState = null
 	if _selected < 0 and _block >= 0 and data.blocks.has(_block):
-		removed_edges = data.blocks[_block].get("sidewalk_edges", [])
+		removed_edges = data.blocks[_block].sidewalk_edges
 		if _graph != null and not removed_edges.is_empty():
 			road_before = RoadState.capture(_graph)
 			Sidewalks.erase(_graph, removed_edges)
@@ -363,10 +380,10 @@ func _remove() -> void:
 
 
 func _back() -> void:
-	if not _preview.is_empty():
-		_preview.clear()
-		_preview_roads.clear()
-		_preview_matches.clear()
+	if _preview != null:
+		_preview = null
+		_preview_roads = null
+		_preview_matches = null
 		_view.sync(data, access, true, _roads)
 		_mode_and_cursor(_return_mode)
 	elif not _boundary.is_empty():
@@ -376,31 +393,33 @@ func _back() -> void:
 	_draft()
 
 
-func _stage(result: Dictionary) -> void:
-	if result.has("error"):
+func _stage(result: Plan.PlanResult) -> void:
+	if not result.is_ok():
 		_status(result.error)
 		return
 	_return_mode = mode
 	_mode_and_cursor("preview")
 	_preview = result
-	var lines: Array = result.get("sidewalks", [])
-	var old_edges: Array = result.get("old_edges", [])
+	var lines: Array[PackedVector2Array] = result.sidewalks
+	var old_edges: PackedInt32Array = result.old_edges
 	var base := Roads.without_edges(_roads, old_edges)
 	var preview_roads := base
 	var block_id: int = result.block_id
-	var width: float = Plan.DEFAULT_SETTINGS.path_width
+	var width: float = BlockSettings.DEFAULT_PATH_WIDTH
 	if block_id >= 0 and result.state.blocks.has(block_id):
 		width = result.state.blocks[block_id].settings.path_width
 	var preview_edges := Roads.preview_edges(lines)
 	if block_id >= 0 and not lines.is_empty():
 		preview_roads = Roads.with_networks(base, lines, width, preview_edges)
 	_preview_roads = preview_roads
-	var preview_state: Dictionary = result.state.duplicate(true)
+	var preview_state: PlanState = result.state.clone()
 	if block_id >= 0 and preview_state.blocks.has(block_id):
 		preview_state.blocks[block_id].sidewalk_edges = preview_edges
 	var matches := Access.solve(preview_state, preview_roads)
 	_preview_matches = matches
-	var preview := {"lines": lines, "width": width}
+	var preview := View.Preview.new()
+	preview.lines = lines
+	preview.width = width
 	_view.sync(result.state, matches, true, _roads, preview)
 	_view.guides(result.state, matches, -1, result.block_id, 0, data.next_id)
 	var offline: int = result.state.buildings.size() - matches.connected.size()
@@ -410,30 +429,31 @@ func _stage(result: Dictionary) -> void:
 	var summary := ""
 	if result.block_id >= 0:
 		summary = Plan.Community.describe(result.state.blocks[result.block_id], result.state.buildings)
-	_panel.show_state(mode, message, {}, result.block_id, 0, summary)
+	_panel.show_state(mode, message, null, result.block_id, 0, summary)
 
 
+# @AI:BLOCK tags=edit,status,summary
 func _edit(action: String) -> void:
-	var next := data.duplicate(true)
-	var row: Dictionary = next.buildings[_selected]
+	var next := data.clone()
+	var row: BuildingRecord = next.buildings[_selected]
 	match action:
 		"floors_up", "floors_down":
-			row.floors = clampi(row.floors + (1 if action == "floors_up" else -1), 1, 30)
+			row.floors = clampi(row.floors + (1 if action == "floors_up" else -1), BuildingRecord.MIN_FLOORS, BuildingRecord.MAX_FLOORS)
 		"roof":
-			if row.has("profile"):
-				row.roof = {"flat": "parapet", "parapet": "hip", "hip": "flat"}.get(row.roof, "flat")
+			# @AI:WHY cycle 0..2: preset buildings walk roof style order, decor builds keep flat/parapet
+			if row.profile != "":
+				row.roof = ((row.roof + 1) % 3) as BuildingRecord.Roof
 			else:
-				row.roof = "parapet" if row.roof == "flat" else "flat"
+				row.roof = BuildingRecord.Roof.PARAPET if row.roof == BuildingRecord.Roof.FLAT else BuildingRecord.Roof.FLAT
 		"facade":
-			row.facade = "cool" if row.facade == "warm" else "warm"
+			row.facade = BuildingRecord.Facade.COOL if row.facade == BuildingRecord.Facade.WARM else BuildingRecord.Facade.WARM
 		"wall":
-			var key := "%d:0" % _wall
-			row.overrides[key] = "window" if row.overrides.get(key) == "solid" else "solid"
+			row.overrides.toggle(_wall, 0)
 	row.preserved = true
 	_commit(next, false)
 
 
-func _commit(next: Dictionary, spatial := true, road_before: Variant = null, road_after: Variant = null, matches: Variant = null) -> void:
+func _commit(next: PlanState, spatial := true, road_before: RoadState = null, road_after: RoadState = null, matches: Access.Result = null) -> void:
 	var before := data
 	data = next
 	if matches != null:
@@ -451,7 +471,7 @@ func _commit(next: Dictionary, spatial := true, road_before: Variant = null, roa
 func _status(message := "") -> void:
 	if not active or mode == "preview":
 		return
-	var row: Dictionary = data.buildings.get(_selected, {})
+	var row: BuildingRecord = data.buildings.get(_selected, null)
 	if message.is_empty():
 		match mode:
 			"draw":
@@ -459,7 +479,7 @@ func _status(message := "") -> void:
 			"template":
 				message = "单击预览 12 × 9 m 住宅。入口朝向附近人行道，按 R 旋转 90°。"
 			"select":
-				if not row.is_empty():
+				if row != null:
 					if _reachable.has(_selected):
 						message = "可步行至街道"
 					elif access.connected.has(_selected):
@@ -476,11 +496,11 @@ func _status(message := "") -> void:
 				else:
 					message = "点击建筑或区块内空白处编辑，点击空地选择区块。"
 	var summary := ""
-	if mode == "select" and _block >= 0 and row.is_empty():
+	if mode == "select" and _block >= 0 and row == null:
 		summary = Plan.Community.describe(data.blocks[_block], data.buildings)
 		var homes := 0
 		var linked := 0
-		for home: Dictionary in data.buildings.values():
+		for home: BuildingRecord in data.buildings.values():
 			if home.block_id == _block:
 				homes += 1
 				if _reachable.has(home.id):

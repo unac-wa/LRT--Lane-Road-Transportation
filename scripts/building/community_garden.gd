@@ -1,4 +1,7 @@
 extends RefCounted
+# @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
+#@ai:role=community_garden|deps=building_layout.gd,building_record.gd,prop_mesh_factory.gd|callers=building_view.gd:Garden|risk=3
+#@ai:tags=community,garden,tree,shrub,lawn,prop
 
 const Layout = preload("res://scripts/building/building_layout.gd")
 const Factory = preload("res://scripts/mesh/props/prop_mesh_factory.gd")
@@ -10,16 +13,16 @@ const CELL := 8.0
 static var _grass: ShaderMaterial
 
 
-static func build(block: Dictionary, obstacles: Array, paths: Array = []) -> Node3D:
+static func build(block: BlockRecord, obstacles: Array[PackedVector2Array], paths: Array[PackedVector2Array] = []) -> Node3D:
 	var root := Node3D.new()
 	root.name = "CommunityGarden"
-	var boundary: PackedVector2Array = block.get("boundary", PackedVector2Array())
+	var boundary := block.boundary
 	if boundary.size() < 3:
 		return root
-	var settings: Dictionary = block.get("settings", {})
+	var settings := block.settings
 	var rng := RandomNumberGenerator.new()
-	rng.seed = int(settings.get("seed", 1)) + 17123
-	var profile: String = settings.get("profile", "garden")
+	rng.seed = settings.seed + 17123
+	var profile := settings.profile
 	var lo := boundary[0]
 	var hi := boundary[0]
 	for p in boundary:
@@ -30,16 +33,16 @@ static func build(block: Dictionary, obstacles: Array, paths: Array = []) -> Nod
 	var shrubs: Array[Transform3D] = []
 	var lawns: Array[Transform3D] = []
 	var flowers: Array[Transform3D] = []
-	var occupied: Array[Vector3] = []
-	var occupied_cells := {}
-	var cells := {}
+	var occupied: PackedVector3Array = PackedVector3Array()
+	var occupied_cells: Dictionary[Vector2i, PackedVector3Array] = {}
+	var cells: Dictionary[Vector2i, Array] = {}
 	var bounds: Array[Rect2] = []
 	for polygon: PackedVector2Array in obstacles:
 		if polygon.size() < 3:
 			continue
-		var box := Layout.Shape.new(polygon).bounds
+		var shape := Layout.Shape.new(polygon)
+		var box := shape.bounds
 		bounds.append(box)
-		var entry := [polygon, box]
 		var area := box.grow(MAX_RADIUS + 0.001)
 		var first := Vector2i((area.position / CELL).floor())
 		var last := Vector2i((area.end / CELL).floor())
@@ -48,7 +51,7 @@ static func build(block: Dictionary, obstacles: Array, paths: Array = []) -> Nod
 				var key := Vector2i(cx, cy)
 				if not cells.has(key):
 					cells[key] = []
-				cells[key].append(entry)
+				cells[key].append(shape)
 	_courts(root, block, bounds, paths)
 	# Formal paired rows along the north-south central axis.
 	var z := lo.y + 7.0
@@ -60,13 +63,13 @@ static func build(block: Dictionary, obstacles: Array, paths: Array = []) -> Nod
 		z += 11.0
 		axis_rows += 1
 	# Tree rows follow the block's published sidewalk paths.
-	var offset := maxf(float(settings.get("path_width", 2.0)) * 0.5 + 3.0, 4.0)
+	var offset := maxf(settings.path_width * 0.5 + 3.0, 4.0)
 	for line: PackedVector2Array in paths:
 		if trees.size() >= MAX_PLANTS:
 			break
 		if line.size() < 2:
 			continue
-		var last_tree := [Vector2.INF, Vector2.INF]
+		var last_tree := PackedVector2Array([Vector2.INF, Vector2.INF])
 		for i in range(line.size() - 1):
 			if trees.size() >= MAX_PLANTS:
 				break
@@ -151,10 +154,10 @@ static func build(block: Dictionary, obstacles: Array, paths: Array = []) -> Nod
 
 # Grow a planted court south from each horizontal promenade, stopping before
 # the next row or path. Leave a border of bare ground along the paving.
-static func _courts(root: Node3D, block: Dictionary, bounds: Array[Rect2], paths: Array) -> void:
+static func _courts(root: Node3D, block: BlockRecord, bounds: Array[Rect2], paths: Array[PackedVector2Array]) -> void:
 	var site := Layout.Shape.new(block.boundary)
 	var surface := SurfaceBuilder.new(8.0)
-	var margin := float(block.settings.get("path_width", 2.5)) * 0.5 + 0.65
+	var margin := block.settings.path_width * 0.5 + 0.65
 	for line: PackedVector2Array in paths:
 		if line.size() < 2:
 			continue
@@ -201,7 +204,9 @@ static func _courts(root: Node3D, block: Dictionary, bounds: Array[Rect2], paths
 	root.add_child(node)
 
 
-static func _place_tree(p: Vector2, boundary: PackedVector2Array, cells: Dictionary, occupied: Array[Vector3], occupied_cells: Dictionary, trees: Array[Transform3D], rng: RandomNumberGenerator) -> void:
+static func _place_tree(p: Vector2, boundary: PackedVector2Array, cells: Dictionary[Vector2i, Array],
+		occupied: PackedVector3Array, occupied_cells: Dictionary[Vector2i, PackedVector3Array],
+		trees: Array[Transform3D], rng: RandomNumberGenerator) -> void:
 	if trees.size() >= MAX_PLANTS or not _clear(p, 2.8, boundary, cells, occupied, occupied_cells):
 		return
 	_occupy(occupied, occupied_cells, p, 2.8)
@@ -209,33 +214,34 @@ static func _place_tree(p: Vector2, boundary: PackedVector2Array, cells: Diction
 	trees.append(Transform3D(Basis.from_scale(Vector3.ONE * scale), Vector3(p.x, 0.0, p.y)))
 
 
-static func _occupy(occupied: Array[Vector3], occupied_cells: Dictionary, p: Vector2, radius: float) -> void:
+static func _occupy(occupied: PackedVector3Array, occupied_cells: Dictionary[Vector2i, PackedVector3Array], p: Vector2, radius: float) -> void:
 	var item := Vector3(p.x, radius, p.y)
 	occupied.append(item)
 	var key := Vector2i((p / CELL).floor())
 	if not occupied_cells.has(key):
-		occupied_cells[key] = []
+		occupied_cells[key] = PackedVector3Array()
 	occupied_cells[key].append(item)
 
 
-static func _clear(p: Vector2, radius: float, boundary: PackedVector2Array, cells: Dictionary, occupied: Array[Vector3], occupied_cells: Dictionary) -> bool:
+static func _clear(p: Vector2, radius: float, boundary: PackedVector2Array, cells: Dictionary[Vector2i, Array],
+		occupied: PackedVector3Array, occupied_cells: Dictionary[Vector2i, PackedVector3Array]) -> bool:
 	var reach := radius + MAX_RADIUS + 0.5
 	var lo := Vector2i(((p - Vector2(reach, reach)) / CELL).floor())
 	var hi := Vector2i(((p + Vector2(reach, reach)) / CELL).floor())
 	for cy in range(lo.y, hi.y + 1):
 		for cx in range(lo.x, hi.x + 1):
-			for item: Vector3 in occupied_cells.get(Vector2i(cx, cy), []):
+			for item: Vector3 in occupied_cells.get(Vector2i(cx, cy), PackedVector3Array()):
 				if p.distance_to(Vector2(item.x, item.z)) < radius + item.y + 0.5:
 					return false
 	if not Geometry2D.is_point_in_polygon(p, boundary) or _near_edges(p, radius, boundary):
 		return false
-	for entry in cells.get(Vector2i((p / CELL).floor()), []):
-		var box: Rect2 = entry[1]
+	for entry: Layout.Shape in cells.get(Vector2i((p / CELL).floor()), []):
+		var box := entry.bounds
 		if p.x < box.position.x - radius or p.x > box.end.x + radius:
 			continue
 		if p.y < box.position.y - radius or p.y > box.end.y + radius:
 			continue
-		var poly: PackedVector2Array = entry[0]
+		var poly := entry.polygon
 		if Geometry2D.is_point_in_polygon(p, poly) or _near_edges(p, radius, poly):
 			return false
 	return true

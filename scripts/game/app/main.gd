@@ -1,12 +1,14 @@
 extends RoadBuilderInput
 
 # @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
-#@ai:role=scene_part7_bootstrap|extends=main_input.gd|deps=main_input.gd,sim_world.gd,sim_view.gd,signal_router.gd,point_util.gd,build_hint.gd,build_bus.gd|callers=none_root_node3d|risk=4
+#@ai:role=scene_part7_bootstrap|extends=main_input.gd|deps=main_input.gd,sim_world.gd,sim_view.gd,signal_router.gd,point_util.gd,build_hint.gd,build_bus.gd,building_plan_state.gd|callers=none_root_node3d|risk=4
 #@ai:split=part7/7|prev=main_input.gd|parts=gizmo/marker_factory.gd,main_base.gd,view/selection_presenter.gd,view/marking_popup.gd,main_ui.gd,main_input.gd
 #@ai:tags=ready,scene.node,bootstrap,process,preview,preview.camera,measure,hover,signal,phase,timing,monitor,junction.design,probe
 # @AI:INVARIANT interaction handlers live in parts 5-6; this part boots, ticks, and owns the sim panel
 # @AI:INVARIANT _process order: autosave -> sim -> signal UI -> shadow range -> hover pick
 # @AI:INVARIANT _ready renders one frame of ground and sky before any graph is built
+
+const PlanState = preload("res://scripts/building/building_plan_state.gd")
 
 # @AI:VAR exported scene tuning; the main.tscn root is the only instance
 @export_group("Debug")
@@ -120,15 +122,15 @@ func _start_sidewalk() -> void:
 	_on_road_preset_selected(RoadPreset.SIDEWALK_ID)
 
 
-func _on_buildings_committed(before: Dictionary, after: Dictionary, road_before: Variant, road_after: Variant) -> void:
-	_history.record_buildings(before, after, road_before as RoadState, road_after as RoadState)
+func _on_buildings_committed(before: PlanState, after: PlanState, road_before: RoadState, road_after: RoadState) -> void:
+	_history.record_buildings(before, after, road_before, road_after)
 	_mark_unsaved()
 	_sync_history_buttons()
 	_refresh_network_stats()
 
 
-func _on_buildings_restored(snapshot: Dictionary) -> void:
-	_buildings.restore(snapshot)
+func _on_buildings_restored(state: PlanState) -> void:
+	_buildings.restore(state)
 	_mark_unsaved()
 
 

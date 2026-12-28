@@ -1,23 +1,31 @@
 extends RefCounted
 
+# @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
+#@ai:role=building.sidewalks|deps=road_graph.gd,road_defaults.gd,road_edge.gd|callers=building_tool.gd|risk=3
+#@ai:tags=building,sidewalk,write,erase,edge,weld
+
 const WELD_STEP := 0.01
 const MIN_SEGMENT := 0.05
 
 
+class WriteResult extends RefCounted:
+	var edges: PackedInt32Array = PackedInt32Array()
+	var line_edges: PackedInt32Array = PackedInt32Array()
+
+
 # Writes generated walk polylines as main-program SIDEWALK edges, welded at shared points.
-static func write(graph: RoadGraph, lines: Array, width: float) -> Dictionary:
-	var created: Array[int] = []
-	var line_edges: Array[int] = []
+static func write(graph: RoadGraph, lines: Array[PackedVector2Array], width: float) -> WriteResult:
+	var result := WriteResult.new()
 	if graph == null or not is_finite(width) or width <= 0.0:
-		return {"edges": created, "line_edges": line_edges}
+		return result
 	var defaults := RoadDefaults.new()
 	defaults.width = width
-	var node_of := {}
+	var node_of: Dictionary[Vector2i, int] = {}
 	for line: PackedVector2Array in lines:
 		var first_edge := -1
 		if line.size() >= 2:
 			var previous := -1
-			for point in line:
+			for point: Vector2 in line:
 				if not point.is_finite():
 					previous = -1
 					continue
@@ -28,20 +36,19 @@ static func write(graph: RoadGraph, lines: Array, width: float) -> Dictionary:
 				if previous != -1 and previous != nid and _length(graph, previous, nid) >= MIN_SEGMENT:
 					var eid := graph.add_edge(previous, nid, defaults, null, RoadEdge.Kind.SIDEWALK)
 					if eid >= 0:
-						created.append(eid)
+						result.edges.append(eid)
 						if first_edge < 0:
 							first_edge = eid
 				previous = nid
-		line_edges.append(first_edge)
+		result.line_edges.append(first_edge)
 	graph.explode_pending_junctions()
-	return {"edges": created, "line_edges": line_edges}
+	return result
 
 
-static func erase(graph: RoadGraph, edges: Array) -> void:
+static func erase(graph: RoadGraph, edges: PackedInt32Array) -> void:
 	if graph == null:
 		return
-	for eid in edges:
-		var id := int(eid)
+	for id: int in edges:
 		if graph.edges.has(id):
 			graph.remove_edge_cascade(id)
 

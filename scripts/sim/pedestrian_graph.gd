@@ -2,11 +2,14 @@ class_name PedestrianGraph
 extends RefCounted
 
 # @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
-#@ai:role=sim.pedestrian_graph|deps=building_roads.gd,road_graph.gd|callers=building_access.gd|risk=2
-#@ai:tags=sim,pedestrian,graph,sidewalk,compile
+#@ai:role=sim.pedestrian_graph|deps=building_roads.gd,road_snapshot.gd,walk_query.gd,access_link.gd,road_graph.gd|callers=building_access.gd,test_pedestrian_graph.gd|risk=2
+#@ai:tags=sim,pedestrian,graph,sidewalk,compile,path
 # @AI:CONSTRAINT compiled routes are pure world-space data, no Node references
 
 const Roads := preload("res://scripts/building/building_roads.gd")
+const AccessLink = preload("res://scripts/building/access_link.gd")
+const RoadSnapshot = preload("res://scripts/building/road_snapshot.gd")
+const WalkQuery = preload("res://scripts/building/walk_query.gd")
 const EPS := 0.002
 const SEAM_HEIGHT := 0.015
 const STREET_DISTANCE := 3.0
@@ -39,6 +42,13 @@ class Attachment:
 	func _init(vertex: int, connector: PackedVector3Array) -> void:
 		node = vertex
 		path = connector
+
+
+# A door whose own walk edge belongs to the visited block: the endpoint starts
+# the local network instead of following the street outward.
+class LocalDoor:
+	var block: int = -1
+	var path: PackedVector3Array = PackedVector3Array()
 
 
 class WalkNetwork:
@@ -101,7 +111,7 @@ class WalkNetwork:
 		neighbors[b].append(a)
 
 	func connect_segments() -> void:
-		for segment in segments:
+		for segment: WalkSegment in segments:
 			var start := points[segment.a]
 			var cuts := segment.cuts
 			cuts.sort_custom(func(a: int, b: int) -> bool:
@@ -142,7 +152,7 @@ class WalkNetwork:
 	func route(attachments: Array[Attachment]) -> PackedVector3Array:
 		var best: Attachment
 		var distance := INF
-		for attachment in attachments:
+		for attachment: Attachment in attachments:
 			var cost := costs[attachment.node] + PedestrianGraph._length(attachment.path)
 			if cost < distance:
 				best = attachment
@@ -204,25 +214,27 @@ static func build(_graph: RoadGraph) -> PedestrianGraph:
 
 # Access links carry the published curb endpoint. Walk meshes supply their heights
 # and the only connections across trimmed sidewalk junctions.
-static func compile_paths(access: Dictionary, roads: Dictionary) -> PedestrianGraph:
+# @AI:FN <=building_access.walking_paths ; query snapshot to compiled door paths
+static func compile_paths(query: WalkQuery, roads: RoadSnapshot) -> PedestrianGraph:
 	var graph := PedestrianGraph.new()
-	var doors: Dictionary = access.get("doors", {})
-	var links: Array = access.get("links", [])
+	var doors := query.doors
+	var links: Array[AccessLink] = query.links
 	if doors.is_empty() or links.is_empty():
 		return graph
 
-	var sidewalks: Array = roads.get("sidewalks", [])
+	var sidewalks: Array[Roads.SidewalkSpan] = roads.sidewalks
 	var frontage := Roads.FrontageIndex.new(sidewalks)
-	var buildings := Roads.ObstacleIndex.new(access.get("footprints", {}).values())
-	var road_obstacles := Roads.ObstacleIndex.new(roads.get("obstacles", []),
-		roads.get("obstacle_bounds", []), roads.get("obstacle_edges", PackedInt32Array()))
+	var footprints: Array[PackedVector2Array] = []
+	footprints.assign(query.footprints.values())
+	var buildings := Roads.ObstacleIndex.new(footprints)
+	var road_obstacles := Roads.ObstacleIndex.new(roads.obstacles, roads.obstacle_bounds, roads.obstacle_edges)
 
-	var block_edges: Dictionary = access.get("block_edges", {})
-	var door_blocks: Dictionary = access.get("door_blocks", {})
-	var walks: Dictionary = access.get("walks", {})
-	var widths: Dictionary = access.get("widths", {})
-	var all_owned := {}
-	var spans_by_block := {}
+	var block_edges := query.block_edges
+	var door_blocks := query.door_blocks
+	var walks := query.walks
+	var widths := query.widths
+	var all_owned: Dictionary[int, int] = {}
+	var spans_by_block: Dictionary[int, Array] = {}
 	for block: int in block_edges:
 		for eid: int in block_edges[block]:
 			all_owned[eid] = block
@@ -234,25 +246,28 @@ static func compile_paths(access: Dictionary, roads: Dictionary) -> PedestrianGr
 			spans_by_block[block] = []
 		spans_by_block[block].append(span)
 
-	var entries := {}
-	var local_doors := {}
-	for link: Dictionary in links:
-		var raw: PackedVector3Array = link.get("path", PackedVector3Array())
-		var users: Array = link.get("users", [])
+	var entries: Dictionary[int, Array] = {}
+	var local_doors: Dictionary[int, LocalDoor] = {}
+	for link: AccessLink in links:
+		var raw: PackedVector3Array = link.path
+		var users: PackedInt32Array = link.users
 		if raw.size() < 2 or users.is_empty() or not _clear_link(raw, buildings, road_obstacles):
 			continue
 		var matches := _frontages(raw, frontage)
 		var outward := _street_path(raw, frontage, matches, all_owned, buildings)
-		if link.get("kind", "door") == "door":
+		if link.kind == AccessLink.Kind.DOOR:
 			for id: int in users:
 				if doors.has(id) and _xz(raw[0]).distance_to(doors[id]) <= EPS:
 					if not outward.is_empty():
 						graph.paths[id] = outward
 					else:
-						for index in matches:
+						for index: int in matches:
 							var span: Roads.SidewalkSpan = sidewalks[index]
 							if all_owned.has(span.edge):
-								local_doors[id] = {"block": all_owned[span.edge], "path": raw}
+								var local := LocalDoor.new()
+								local.block = all_owned[span.edge]
+								local.path = raw
+								local_doors[id] = local
 								break
 			continue
 		var block: int = door_blocks.get(users[0], -1)
@@ -261,7 +276,7 @@ static func compile_paths(access: Dictionary, roads: Dictionary) -> PedestrianGr
 				entries[block] = []
 			entries[block].append(outward)
 
-	var doors_by_block := {}
+	var doors_by_block: Dictionary[int, Array] = {}
 	for id: int in doors:
 		var block: int = door_blocks.get(id, -1)
 		if local_doors.has(id):
@@ -272,7 +287,7 @@ static func compile_paths(access: Dictionary, roads: Dictionary) -> PedestrianGr
 			doors_by_block[block].append(id)
 	var panels_by_block := _block_panels(roads, all_owned)
 	for block: int in doors_by_block:
-		var owned: Array = block_edges.get(block, [])
+		var owned: PackedInt32Array = block_edges.get(block, PackedInt32Array())
 		var width: float = widths.get(block, 2.0)
 		var network := _walk_network(spans_by_block.get(block, []),
 			walks.get(block, []) if owned.is_empty() else [], panels_by_block.get(block, []),
@@ -282,11 +297,11 @@ static func compile_paths(access: Dictionary, roads: Dictionary) -> PedestrianGr
 	return graph
 
 
-static func _compile_block(graph: PedestrianGraph, network: WalkNetwork, doors: Dictionary,
-		local_doors: Dictionary, ids: Array, exits: Array, width: float, buildings: Roads.ObstacleIndex,
+static func _compile_block(graph: PedestrianGraph, network: WalkNetwork, doors: Dictionary[int, Vector2],
+		local_doors: Dictionary[int, LocalDoor], ids: Array, exits: Array, width: float, buildings: Roads.ObstacleIndex,
 		roads: Roads.ObstacleIndex) -> void:
 	for exit: PackedVector3Array in exits:
-		for attachment in _attachments(network, _xz(exit[0]), width, buildings, roads, true):
+		for attachment: Attachment in _attachments(network, _xz(exit[0]), width, buildings, roads, true):
 			var tail := attachment.path.duplicate()
 			tail.reverse()
 			for i in range(1, exit.size()):
@@ -300,7 +315,7 @@ static func _compile_block(graph: PedestrianGraph, network: WalkNetwork, doors: 
 		if local_doors.has(id):
 			var link: PackedVector3Array = local_doors[id].path
 			choices = _attachments(network, _xz(link[-1]), width, buildings, roads, true)
-			for attachment in choices:
+			for attachment: Attachment in choices:
 				var path := link.duplicate()
 				for i in range(1, attachment.path.size()):
 					_append_point(path, attachment.path[i])
@@ -335,23 +350,26 @@ static func _walk_network(spans: Array, walks: Array, panels: Array,
 				network.add_segment(_xyz(line[i - 1], MeshContext.ROAD_Y),
 					_xyz(line[i], MeshContext.ROAD_Y), -1, null)
 	for panel: Dictionary in panels:
-		_connect_panel(network, panel.triangles, panel.edges, buildings)
+		var triangles: PackedVector3Array = panel["triangles"]
+		var edges: Dictionary = panel["edges"]
+		_connect_panel(network, triangles, edges, buildings)
 	return network
 
 
-static func _block_panels(roads: Dictionary, owners: Dictionary) -> Dictionary:
-	var result := {}
-	var faces: Dictionary = roads.get("sidewalk_panels", {})
-	var adjacent: Dictionary = roads.get("sidewalk_node_edges", {})
+static func _block_panels(roads: RoadSnapshot, owners: Dictionary[int, int]) -> Dictionary[int, Array]:
+	var result: Dictionary[int, Array] = {}
+	var faces := roads.sidewalk_panels
+	var adjacent := roads.sidewalk_node_edges
 	for nid: int in faces:
-		var by_block := {}
+		var by_block: Dictionary[int, Dictionary] = {}
 		for eid: int in adjacent.get(nid, PackedInt32Array()):
 			if not owners.has(eid):
 				continue
 			var block: int = owners[eid]
 			if not by_block.has(block):
 				by_block[block] = {}
-			by_block[block][eid] = true
+			var edges: Dictionary = by_block[block]
+			edges[eid] = true
 		for block: int in by_block:
 			var edges: Dictionary = by_block[block]
 			if edges.size() < 2:
@@ -465,7 +483,7 @@ static func _frontages(raw: PackedVector3Array, index: Roads.FrontageIndex) -> P
 
 
 static func _street_path(raw: PackedVector3Array, frontage: Roads.FrontageIndex,
-		matches: PackedInt32Array, owned: Dictionary, buildings: Roads.ObstacleIndex) -> PackedVector3Array:
+		matches: PackedInt32Array, owned: Dictionary[int, int], buildings: Roads.ObstacleIndex) -> PackedVector3Array:
 	var endpoint := raw[-1]
 	var best := PackedVector3Array()
 	var best_distance := 0.0

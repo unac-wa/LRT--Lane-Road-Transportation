@@ -1,27 +1,44 @@
 extends RefCounted
 
+# @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
+#@ai:role=building.access|deps=building_roads.gd,road_snapshot.gd,walk_query.gd,access_link.gd,building_plan.gd,building_plan_state.gd,building_record.gd,block_record.gd,geometry2d_util.gd|callers=building_tool.gd,building_view.gd|risk=4
+#@ai:tags=building,access,solve,entry,door,walk,path,cache
+
 const Roads = preload("res://scripts/building/building_roads.gd")
 const Plan = preload("res://scripts/building/building_plan.gd")
+const AccessLink = preload("res://scripts/building/access_link.gd")
+const WalkQuery = preload("res://scripts/building/walk_query.gd")
+const PlanState = preload("res://scripts/building/building_plan_state.gd")
+const Geometry = preload("res://scripts/core/util/geometry2d_util.gd")
+
+
+# Pure snapshot data for path finding. Preview and undo documents never own
+# compiled paths. The main thread and the existing access worker both use this.
+class Result:
+	var links: Array[AccessLink] = []
+	var connected: Dictionary[int, bool] = {}
+	var walks: Dictionary[int, Array] = {}
 
 
 # Nearest-component broad phase over all spans of one block. Distances match
 # _distance_to_outer, and equal distances keep the lower component index.
 class SpanGrid:
 	const CELL := 16.0
+
 	var starts := PackedVector2Array()
 	var ends := PackedVector2Array()
 	var owners := PackedInt32Array()
 	var boxes: Array[Rect2] = []
-	var cells := {}
+	var cells: Dictionary[Vector2i, PackedInt32Array] = {}
 	var marks := PackedInt32Array()
 	var stamp := 0
 	var min_cell := Vector2i.ZERO
 	var max_cell := Vector2i.ZERO
 
-	func _init(components: Array) -> void:
+	func _init(components: Array[RoadSnapshot.SidewalkComponent]) -> void:
 		var first := true
 		for index in components.size():
-			for span in components[index].spans:
+			for span: Roads.SidewalkSpan in components[index].spans:
 				var a: Vector2 = span.outer_a_xz
 				var b: Vector2 = span.outer_b_xz
 				var id := starts.size()
@@ -35,9 +52,9 @@ class SpanGrid:
 				for cy in range(lo.y, hi.y + 1):
 					for cx in range(lo.x, hi.x + 1):
 						var key := Vector2i(cx, cy)
-						if not cells.has(key):
-							cells[key] = []
-						cells[key].append(id)
+						var bucket: PackedInt32Array = cells.get(key, PackedInt32Array())
+						bucket.append(id)
+						cells[key] = bucket
 				if first:
 					min_cell = lo
 					max_cell = hi
@@ -74,7 +91,7 @@ class SpanGrid:
 				for cx in range(x_first, x_last + 1):
 					if radius > 0 and cx != x_first and cx != x_last and cy != y_first and cy != y_last:
 						continue
-					var cell_spans: Array = cells.get(Vector2i(cx, cy), [])
+					var cell_spans: PackedInt32Array = cells.get(Vector2i(cx, cy), PackedInt32Array())
 					if cell_spans.is_empty():
 						continue
 					if best < INF:
@@ -90,7 +107,7 @@ class SpanGrid:
 						marks[id] = stamp
 						var a := starts[id]
 						var b := ends[id]
-						var t := Geometry2DUtil.closest_param_on_segment(point, a, b)
+						var t := Geometry.closest_param_on_segment(point, a, b)
 						var distance := point.distance_to(a.lerp(b, t))
 						var owner := owners[id]
 						if distance < best or (distance == best and (best_owner < 0 or owner < best_owner)):
@@ -103,111 +120,26 @@ class SpanGrid:
 # Generated walkways are road edges now: doors connect by proximity, and each
 # connected sidewalk component gets one street entry link.
 # @AI:WHY excluded set: block entry queries skip own walk edges without copying the road network
-#static func solve(data: Dictionary, roads: Dictionary) -> Dictionary:
-	#var result := {"links": [], "connected": {}}
-	#var cache: Dictionary = roads.get("_access_cache", {})
-	#if not cache.has("spatial"):
-		#cache["spatial"] = Roads.FrontageIndex.new(roads.get("sidewalks", []))
-		#cache["road_index"] = Roads.ObstacleIndex.new(roads.get("obstacles", []),
-			#roads.get("obstacle_bounds", []), roads.get("obstacle_edges", PackedInt32Array()))
-		#cache["blocks"] = {}
-		#roads["_access_cache"] = cache
-	#var spatial: Roads.FrontageIndex = cache["spatial"]
-	#var road_index: Roads.ObstacleIndex = cache["road_index"]
-	#var block_cache: Dictionary = cache["blocks"]
-	#var blocked: Array[PackedVector2Array] = []
-	#var blocked_bounds: Array[Rect2] = []
-	#for row: Dictionary in data.buildings.values():
-		#var footprint: PackedVector2Array = row.footprint
-		#blocked.append(footprint)
-		#blocked_bounds.append(_bounds(footprint) if footprint.size() >= 3 else Rect2())
-	#var blocked_index := Roads.ObstacleIndex.new(blocked, blocked_bounds)
-	#for row: Dictionary in data.buildings.values():
-		#if row.block_id >= 0 and Roads.near_sidewalk(row.entrance, roads, Roads.DOOR_REACH, spatial):
-			#result.connected[row.id] = true
-	#for row: Dictionary in data.buildings.values():
-		#if result.connected.has(row.id):
-			#continue
-		#var width := _width(data, row)
-		#var link := Roads.connection(row.entrance, roads, blocked, width, spatial, road_index,
-			#blocked_index, row.footprint)
-		#if link.is_empty():
-			#continue
-		#result.connected[row.id] = true
-		#if row.block_id < 0:
-			#link.users = [row.id]
-			#link.width = width
-			#link.kind = "door"
-			#result.links.append(link)
-	#var block_rows := {}
-	#for row: Dictionary in data.buildings.values():
-		#if row.block_id >= 0 and result.connected.has(row.id):
-			#if not block_rows.has(row.block_id):
-				#block_rows[row.block_id] = []
-			#block_rows[row.block_id].append(row)
-	#for block: Dictionary in data.blocks.values():
-		#var edges: Array = block.get("sidewalk_edges", [])
-		#if edges.is_empty():
-			#continue
-		#var width: float = block.settings.path_width
-		#var key := hash(edges) ^ hash(width)
-		#var entry_cache: Dictionary = block_cache.get(block.id, {})
-		#if entry_cache.get("key", 0) != key:
-			#var excluded := {}
-			#for eid in edges:
-				#excluded[int(eid)] = true
-			#entry_cache = {
-				#"key": key,
-				#"spatial": spatial.with_excluded(excluded),
-				#"road_index": road_index.with_excluded(excluded),
-				#"components": Roads.sidewalk_components(roads, edges, width),
-			#}
-			#block_cache[block.id] = entry_cache
-		#var components: Array = entry_cache["components"]
-		#if components.is_empty():
-			#continue
-		#var users_by_component := _users_by_component(block_rows.get(block.id, []), components)
-		#var block_spatial: Roads.FrontageIndex = entry_cache["spatial"]
-		#var block_road: Roads.ObstacleIndex = entry_cache["road_index"]
-		#for index in components.size():
-			#var users: Array = users_by_component.get(index, [])
-			#if users.is_empty():
-				#continue
-			#var entry := _entry_link(block, components[index], roads, blocked, width,
-				#block_spatial, block_road, blocked_index)
-			#if entry.is_empty():
-				#continue
-			#entry.users = users
-			#entry.width = width
-			#entry.kind = "entry"
-			#result.links.append(entry)
-	#return result
-static func solve(data: Dictionary, roads: Dictionary) -> Dictionary:
-	var result := {"links": [], "connected": {}}
-	# 缓存引用，避免重复字典查找
-	var links: Array = result.links
-	var connected: Dictionary = result.connected
+# @AI:FN <=building_tool.refresh_roads,_stage,_commit ; doors and street entries for every building
+static func solve(data: PlanState, roads: RoadSnapshot) -> Result:
+	var result := Result.new()
+	var links := result.links
+	var connected := result.connected
 
-	# 惰性初始化空间索引缓存（跨调用复用）
-	var cache: Dictionary = roads.get("_access_cache", {})
-	if not cache.has("spatial"):
-		cache["spatial"] = Roads.FrontageIndex.new(roads.get("sidewalks", []))
-		cache["road_index"] = Roads.ObstacleIndex.new(
-			roads.get("obstacles", []),
-			roads.get("obstacle_bounds", []),
-			roads.get("obstacle_edges", PackedInt32Array())
-		)
-		cache["blocks"] = {}
-		roads["_access_cache"] = cache
+	# Lazy spatial index cache, reused across calls.
+	var cache := roads.access_cache
+	if cache == null:
+		cache = RoadSnapshot.AccessCache.new()
+		cache.spatial = Roads.FrontageIndex.new(roads.sidewalks)
+		cache.road_index = Roads.ObstacleIndex.new(roads.obstacles, roads.obstacle_bounds, roads.obstacle_edges)
+		roads.access_cache = cache
+	var spatial: Roads.FrontageIndex = cache.spatial
+	var road_index: Roads.ObstacleIndex = cache.road_index
+	var block_cache: Dictionary[int, RoadSnapshot.BlockAccessCache] = cache.blocks
 
-	var spatial: Roads.FrontageIndex = cache["spatial"]
-	var road_index: Roads.ObstacleIndex = cache["road_index"]
-	var block_cache: Dictionary = cache["blocks"]
+	var rows: Array[BuildingRecord] = []
+	rows.assign(data.buildings.values())
 
-	# 一次性取出所有建筑行，避免多次 values() 拷贝
-	var rows: Array = data.buildings.values()
-
-	# 构建建筑遮挡索引（预分配数组大小，避免动态增长）
 	var blocked: Array[PackedVector2Array] = []
 	var blocked_bounds: Array[Rect2] = []
 	blocked.resize(rows.size())
@@ -215,66 +147,61 @@ static func solve(data: Dictionary, roads: Dictionary) -> Dictionary:
 	for i in rows.size():
 		var footprint: PackedVector2Array = rows[i].footprint
 		blocked[i] = footprint
-		blocked_bounds[i] = _bounds(footprint) if footprint.size() >= 3 else Rect2()
+		blocked_bounds[i] = Geometry.polygon_bounds(footprint) if footprint.size() >= 3 else Rect2()
 	var blocked_index := Roads.ObstacleIndex.new(blocked, blocked_bounds)
 
-	# 单次遍历：标记已连接的门 / 尝试连接未连接建筑 / 按 block 分组
-	var block_rows := {}
-	for row: Dictionary in rows:
-		var has_block := row.block_id >= 0 as bool
+	# One pass: mark doors near a sidewalk, connect the rest and group rows by block.
+	var block_rows: Dictionary[int, Array] = {}
+	for row: BuildingRecord in rows:
+		var has_block := row.block_id >= 0
 		if has_block and Roads.near_sidewalk(row.entrance, roads, Roads.DOOR_REACH, spatial):
 			connected[row.id] = true
 		else:
 			var width := _width(data, row)
-			var link := Roads.connection(
-				row.entrance, roads, blocked, width, spatial, road_index,
-				blocked_index, row.footprint
-			)
+			var link := Roads.connection(row.entrance, roads, blocked, width, spatial, road_index,
+				blocked_index, row.footprint)
 			if link.is_empty():
 				continue
 			connected[row.id] = true
 			# After regeneration a preserved doorway may be farther from the
 			# new walk than the automatic doorstep reach. Keep its actual link.
-			link.users = [row.id]
+			link.users = PackedInt32Array([row.id])
 			link.width = width
-			link.kind = "door"
+			link.kind = AccessLink.Kind.DOOR
 			links.append(link)
-
 		if has_block:
 			if block_rows.has(row.block_id):
 				block_rows[row.block_id].append(row)
 			else:
 				block_rows[row.block_id] = [row]
 
-	# 为每个 block 的每个连通分量生成入口链接
-	for block: Dictionary in data.blocks.values():
-		var edges: Array = block.get("sidewalk_edges", [])
+	# One entry link per connected sidewalk component of each block.
+	for block: BlockRecord in data.blocks.values():
+		var edges: PackedInt32Array = block.sidewalk_edges
 		if edges.is_empty():
 			continue
 		var width: float = block.settings.path_width
-		# hash 只计算一次（原始版本计算了两次）
 		var key := hash(edges) ^ hash(width)
-		var entry_cache: Dictionary = block_cache.get(block.id, {})
-		if entry_cache.is_empty() or entry_cache.get("key", 0) != key:
-			var excluded := {}
-			for eid in edges:
-				excluded[int(eid)] = true
-			entry_cache = {
-				"key": key,
-				"spatial": spatial.with_excluded(excluded),
-				"road_index": road_index.with_excluded(excluded),
-				"components": Roads.sidewalk_components(roads, edges, width),
-			}
+		var entry_cache: RoadSnapshot.BlockAccessCache = block_cache.get(block.id)
+		if entry_cache == null or entry_cache.key != key:
+			var excluded: Dictionary[int, bool] = {}
+			for eid: int in edges:
+				excluded[eid] = true
+			entry_cache = RoadSnapshot.BlockAccessCache.new()
+			entry_cache.key = key
+			entry_cache.spatial = spatial.with_excluded(excluded)
+			entry_cache.road_index = road_index.with_excluded(excluded)
+			entry_cache.components = roads.sidewalk_components(edges, width)
 			block_cache[block.id] = entry_cache
-		var components: Array = entry_cache["components"]
+		var components: Array[RoadSnapshot.SidewalkComponent] = entry_cache.components
 		if components.is_empty():
 			continue
 
 		var users_by_component := _users_by_component(block_rows.get(block.id, []), components)
-		var block_spatial: Roads.FrontageIndex = entry_cache["spatial"]
-		var block_road: Roads.ObstacleIndex = entry_cache["road_index"]
+		var block_spatial: Roads.FrontageIndex = entry_cache.spatial
+		var block_road: Roads.ObstacleIndex = entry_cache.road_index
 		for i in components.size():
-			var users: Array = users_by_component.get(i, [])
+			var users: PackedInt32Array = users_by_component.get(i, PackedInt32Array())
 			if users.is_empty():
 				continue
 			var entry_link := _entry_link(
@@ -285,72 +212,65 @@ static func solve(data: Dictionary, roads: Dictionary) -> Dictionary:
 				continue
 			entry_link.users = users
 			entry_link.width = width
-			entry_link.kind = "entry"
+			entry_link.kind = AccessLink.Kind.ENTRY
 			links.append(entry_link)
 
 	return result
 
 
-# Pure snapshot data for path finding. Preview and undo documents never own
-# compiled paths. The main thread and the existing access worker both use this.
-static func walking_paths(data: Dictionary, roads: Dictionary, result: Dictionary) -> Dictionary:
+# @AI:FN <=building_tool.refresh_roads ; compiled walks for the current access links
+static func walking_paths(data: PlanState, roads: RoadSnapshot, result: Result) -> Dictionary[int, PackedVector3Array]:
 	if result.links.is_empty():
 		return {}
-	var doors: Dictionary[int, Vector2] = {}
-	var door_blocks: Dictionary[int, int] = {}
-	var footprints: Dictionary[int, PackedVector2Array] = {}
-	for row: Dictionary in data.buildings.values():
-		footprints[row.id] = row.footprint
+	var query := WalkQuery.new()
+	for row: BuildingRecord in data.buildings.values():
+		query.footprints[row.id] = row.footprint
 		if result.connected.has(row.id):
-			doors[row.id] = row.entrance
-			door_blocks[row.id] = row.block_id
-	var walks: Dictionary[int, Array] = {}
-	var block_edges: Dictionary[int, Array] = {}
-	var widths: Dictionary[int, float] = {}
-	for block: Dictionary in data.blocks.values():
-		var edges: Array = block.get("sidewalk_edges", [])
-		block_edges[block.id] = edges
-		widths[block.id] = block.settings.path_width
-		walks[block.id] = Roads.block_paths(roads, edges, block.settings.path_width)
-	result.walks = walks
-	return PedestrianGraph.compile_paths({
-		"doors": doors, "door_blocks": door_blocks, "footprints": footprints,
-		"walks": walks, "block_edges": block_edges, "widths": widths,
-		"links": result.links, "connected": result.connected,
-	}, roads).paths
+			query.doors[row.id] = row.entrance
+			query.door_blocks[row.id] = row.block_id
+	for block: BlockRecord in data.blocks.values():
+		var edges: PackedInt32Array = block.sidewalk_edges
+		var width: float = block.settings.path_width
+		query.block_edges[block.id] = edges
+		query.widths[block.id] = width
+		query.walks[block.id] = roads.block_paths(edges, width)
+	query.links = result.links
+	query.connected = result.connected
+	result.walks = query.walks
+	return PedestrianGraph.compile_paths(query, roads).paths
 
 
-static func _width(data: Dictionary, row: Dictionary) -> float:
+static func _width(data: PlanState, row: BuildingRecord) -> float:
 	if row.block_id >= 0 and data.blocks.has(row.block_id):
 		return data.blocks[row.block_id].settings.path_width
-	return Plan.DEFAULT_SETTINGS.path_width
+	return Plan.DEFAULT_PATH_WIDTH
 
 
-static func _users_by_component(rows: Array, components: Array) -> Dictionary:
-	var assigned := {}
+static func _users_by_component(rows: Array, components: Array[RoadSnapshot.SidewalkComponent]) -> Dictionary[int, PackedInt32Array]:
+	var assigned: Dictionary[int, PackedInt32Array] = {}
 	var grid := SpanGrid.new(components)
-	for row: Dictionary in rows:
+	for row: BuildingRecord in rows:
 		var best_index := grid.nearest_component(row.entrance)
 		if best_index >= 0:
-			if not assigned.has(best_index):
-				assigned[best_index] = []
-			assigned[best_index].append(row.id)
+			var users: PackedInt32Array = assigned.get(best_index, PackedInt32Array())
+			users.append(row.id)
+			assigned[best_index] = users
 	return assigned
 
 
-static func _entry_link(block: Dictionary, component: Dictionary, street: Dictionary,
-		blocked: Array, width: float, spatial: Roads.FrontageIndex,
-		street_obstacles: Roads.ObstacleIndex, blocked_obstacles: Roads.ObstacleIndex) -> Dictionary:
-	if street.get("sidewalks", []).is_empty():
-		return {}
-	var center := _bounds(block.boundary).get_center()
-	var distances := {}
+static func _entry_link(block: BlockRecord, component: RoadSnapshot.SidewalkComponent, street: RoadSnapshot,
+		blocked: Array[PackedVector2Array], width: float, spatial: Roads.FrontageIndex,
+		street_obstacles: Roads.ObstacleIndex, blocked_obstacles: Roads.ObstacleIndex) -> AccessLink:
+	if street.sidewalks.is_empty():
+		return AccessLink.new()
+	var center := Geometry.polygon_bounds(block.boundary).get_center()
+	var distances: Dictionary[Vector2, float] = {}
 	for point: Vector2 in component.candidates:
 		var best := spatial.nearest_outer(point, Roads.MAX_CONNECTION_DISTANCE)
 		if best <= Roads.MAX_CONNECTION_DISTANCE + Roads.EPS:
 			# Prefer the central walk over a slightly closer curved perimeter corner.
 			var offset := (point - center).abs()
-			var penalty := minf(4.0, minf(offset.x, offset.y) * 0.09) if block.settings.has("profile") else 0.0
+			var penalty := minf(4.0, minf(offset.x, offset.y) * 0.09) if block.settings.profile != "compact" else 0.0
 			distances[point] = best + penalty
 	var ordered := distances.keys()
 	ordered.sort_custom(func(a: Vector2, b: Vector2) -> bool:
@@ -363,11 +283,4 @@ static func _entry_link(block: Dictionary, component: Dictionary, street: Dictio
 			street_obstacles, blocked_obstacles)
 		if not link.is_empty():
 			return link
-	return {}
-
-
-static func _bounds(polygon: PackedVector2Array) -> Rect2:
-	var bounds := Rect2(polygon[0], Vector2.ZERO)
-	for point in polygon:
-		bounds = bounds.expand(point)
-	return bounds
+	return AccessLink.new()
