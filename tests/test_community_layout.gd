@@ -3,6 +3,7 @@ extends Node
 const Community = preload("res://scripts/building/community_layout.gd")
 const Spec = preload("res://scripts/building/community_spec.gd")
 const Layout = preload("res://scripts/building/building_layout.gd")
+const BlockSettings = preload("res://scripts/building/block_settings.gd")
 const EPSILON := 0.01
 const FLOOR_RANGES := {"garden": Vector2i(6, 15), "tower": Vector2i(18, 26), "chinese": Vector2i(4, 9)}
 
@@ -22,23 +23,23 @@ func _ready() -> void:
 
 
 func _test_rectangular_site(profile: String) -> void:
-	var settings := _settings(profile)
+	var budget := _budget(profile)
 	var site := _rectangle(-100, -90, 200, 180)
-	var result := Community.generate(site, settings, [])
-	_check(result == Community.generate(site, settings, []), "%s：同输入可重复生成" % profile)
+	var result := Community.generate(site, budget, [])
+	_check(result.equals(Community.generate(site, budget, [])), "%s：同输入可重复生成" % profile)
 	_check(result.buildings.size() >= 6 and result.networks.size() == 1, "%s：常规模块形成多排和连通步道" % profile)
-	_check_layout(result, site, settings, [])
+	_check_layout(result, site, budget, [])
 	var southern := 0
 	var northern := 0
 	var floor_area := 0.0
 	var row_fronts := {}
-	for building: Dictionary in result.buildings:
+	for building: Layout.Building in result.buildings:
 		var bounds := Layout.Shape.new(building.footprint).bounds
 		floor_area += bounds.get_area() * int(building.floors)
 		_check(bounds.position.x >= 5.0 or bounds.end.x <= -5.0, "%s：中央留出景观轴" % profile)
 		if profile == "chinese":
 			var has_mirror := false
-			for other: Dictionary in result.buildings:
+			for other: Layout.Building in result.buildings:
 				var reflected := Vector2(-building.entrance.x, building.entrance.y)
 				if reflected.is_equal_approx(other.entrance) and building.units == other.units and building.floors == other.floors:
 					has_mirror = true
@@ -64,7 +65,7 @@ func _test_rectangular_site(profile: String) -> void:
 			var entrances: Array[float] = []
 			for row in [fronts[-1], fronts[-2]]:
 				var inner := INF
-				for building: Dictionary in result.buildings:
+				for building: Layout.Building in result.buildings:
 					if building.entrance.y == row and building.entrance.x * side > 0.0:
 						inner = minf(inner, absf(building.entrance.x))
 				entrances.append(inner)
@@ -75,15 +76,15 @@ func _test_rectangular_site(profile: String) -> void:
 
 func _test_seed_variation(profile: String) -> void:
 	var site := _rectangle(-100, -90, 200, 180)
-	var settings := _settings(profile)
-	var initial := Community.generate(site, settings, [])
+	var budget := _budget(profile)
+	var initial := Community.generate(site, budget, [])
 	var varied := false
 	for seed_value in range(5):
-		settings.seed = seed_value
-		var changed := Community.generate(site, settings, [])
-		if changed != initial:
+		budget.settings.seed = seed_value
+		var changed := Community.generate(site, budget, [])
+		if not changed.equals(initial):
 			varied = true
-			_check_layout(changed, site, settings, [])
+			_check_layout(changed, site, budget, [])
 			break
 	_check(varied, "%s：换种子可改变错列方向或北排层高" % profile)
 
@@ -91,80 +92,83 @@ func _test_seed_variation(profile: String) -> void:
 func _test_small_site() -> void:
 	var site := _rectangle(110, -80, 50, 45)
 	for profile: String in FLOOR_RANGES:
-		var settings := _settings(profile)
-		var result := Community.generate(site, settings, [])
+		var budget := _budget(profile)
+		var result := Community.generate(site, budget, [])
 		_check(not result.buildings.is_empty(), "%s：50 米 × 45 米地块可生成" % profile)
-		_check_layout(result, site, settings, [])
+		_check_layout(result, site, budget, [])
 		if profile == "tower":
 			_check(result.buildings.size() == 1 and result.buildings[0].units == 1, "高层板楼：紧凑地块可使用单单元")
 
 
 func _test_concave_and_preserved() -> void:
-	var settings := _settings("chinese")
+	var budget := _budget("chinese")
 	var site := PackedVector2Array([
 		Vector2(0, 0), Vector2(150, 0), Vector2(150, 54),
 		Vector2(61, 54), Vector2(61, 138), Vector2(0, 138),
 	])
-	var obstacles := [_rectangle(19, 85, 15, 12), _rectangle(24, 97, 3, 29)]
-	settings.used_base = 180.0
-	settings.used_floor = 1080.0
-	var result := Community.generate(site, settings, obstacles)
+	var obstacles: Array[PackedVector2Array] = [_rectangle(19, 85, 15, 12), _rectangle(24, 97, 3, 29)]
+	budget.used_base = 180.0
+	budget.used_floor = 1080.0
+	var result := Community.generate(site, budget, obstacles)
 	var east_wing := false
 	var south_wing := false
-	for building: Dictionary in result.buildings:
+	for building: Layout.Building in result.buildings:
 		east_wing = east_wing or building.entrance.x > 70.0
 		south_wing = south_wing or building.entrance.y > 62.0
 	_check(east_wing and south_wing, "L 形边界两翼都可利用保留楼栋及步道之外的空间")
-	_check_layout(result, site, settings, obstacles)
+	_check_layout(result, site, budget, obstacles)
 
 
 func _test_road_split() -> void:
 	var site := _rectangle(-46, -52, 92, 104)
 	var road := _rectangle(-7, -58, 14, 116)
-	var settings := _settings("garden")
-	var result := Community.generate(site, settings, [road])
+	var budget := _budget("garden")
+	var result := Community.generate(site, budget, [road])
 	_check(result.networks.size() == 2, "道路截断区块时保持两侧各自的步道网络")
 	var sides := {}
-	for building: Dictionary in result.buildings:
+	for building: Layout.Building in result.buildings:
 		sides[signf(building.entrance.x)] = building.network
 	_check(sides.size() == 2 and sides.get(-1.0) != sides.get(1.0), "道路两侧均可排布")
-	for network: Array in result.networks:
+	for network: Layout.Network in result.networks:
 		var closest := INF
-		for line: PackedVector2Array in network:
+		for line: PackedVector2Array in network.lines:
 			for vertex in line:
 				closest = minf(closest, absf(vertex.x) - 7.0)
 		_check(closest < 12.0, "每侧步道都延伸至道路附近")
-	_check_layout(result, site, settings, [road])
+	_check_layout(result, site, budget, [road])
 
 
 func _test_budget() -> void:
 	var site := _rectangle(0, 0, 200, 180)
-	var settings := _settings("garden")
-	settings.used_base = 9200.0
-	settings.used_floor = 61000.0
-	var result := Community.generate(site, settings, [])
+	var budget := _budget("garden")
+	budget.used_base = 9200.0
+	budget.used_floor = 61000.0
+	var result := Community.generate(site, budget, [])
 	_check(not result.buildings.is_empty(), "保留建筑占用指标后的剩余容量可继续布局")
-	_check_layout(result, site, settings, [])
-	settings.used_floor = 69000.0
-	result = Community.generate(site, settings, [])
+	_check_layout(result, site, budget, [])
+	budget.used_floor = 69000.0
+	result = Community.generate(site, budget, [])
 	_check(result.error.is_empty() and result.buildings.is_empty() and result.networks.is_empty(), "用尽指标后保持空布局")
 
 
-func _check_layout(result: Dictionary, site: PackedVector2Array, settings: Dictionary, obstacles: Array) -> void:
+func _check_layout(result: Layout.Result, site: PackedVector2Array, budget: Community.Budget,
+		obstacles: Array[PackedVector2Array]) -> void:
+	var settings := budget.settings
+	var floor_range: Vector2i = FLOOR_RANGES[settings.profile]
 	_check(result.error.is_empty(), "有效输入生成成功")
 	var site_shape := Layout.Shape.new(site)
 	var site_area := absf(Layout.Geometry.polygon_signed_area(site))
 	var bounds: Array[Rect2] = []
 	var floor_counts: Array[int] = []
 	var footprints: Array[PackedVector2Array] = []
-	var base := float(settings.get("used_base", 0.0))
-	var floor_area := float(settings.get("used_floor", 0.0))
-	for building: Dictionary in result.buildings:
+	var base := budget.used_base
+	var floor_area := budget.used_floor
+	for building: Layout.Building in result.buildings:
 		var footprint: PackedVector2Array = building.footprint
 		var shape := Layout.Shape.new(footprint)
 		var floors: int = building.floors
 		var height := floors * float(settings.floor_height) + float(settings.roof_extra)
-		_check(floors >= settings.floor_range.x and floors <= settings.floor_range.y and height <= settings.max_height + EPSILON, "楼型层数与限高受控")
+		_check(floors >= floor_range.x and floors <= floor_range.y and height <= settings.max_height + EPSILON, "楼型层数与限高受控")
 		_check(building.units in [1, 2, 3] and shape.bounds.size.x > shape.bounds.size.y, "楼栋由东西向住宅单元拼接")
 		_check(building.entrance.is_equal_approx(Vector2(shape.bounds.get_center().x, shape.bounds.end.y)), "楼栋入口向南且位于长边中点")
 		_check(Layout._within(shape, site_shape, settings.setback), "楼栋退线且位于边界内")
@@ -185,16 +189,17 @@ func _check_layout(result: Dictionary, site: PackedVector2Array, settings: Dicti
 		base += area
 		floor_area += area * floors
 		var has_door := false
-		for line: PackedVector2Array in result.networks[building.network]:
+		for line: PackedVector2Array in result.networks[building.network].lines:
 			has_door = has_door or line[0] == building.entrance
 		_check(has_door, "楼栋入口作为所属网络的支路起点")
 	_check(base <= site_area * float(settings.max_density) / 100.0 + EPSILON, "建筑密度不超过上限")
 	_check(floor_area <= site_area * float(settings.target_far) + EPSILON, "容积率不超过上限")
-	for network: Array in result.networks:
-		_check_network(network, site_shape, settings, obstacles)
+	for network: Layout.Network in result.networks:
+		_check_network(network.lines, site_shape, settings, obstacles)
 
 
-func _check_network(network: Array, site: Layout.Shape, settings: Dictionary, obstacles: Array) -> void:
+func _check_network(network: Array[PackedVector2Array], site: Layout.Shape, settings: BlockSettings,
+		obstacles: Array[PackedVector2Array]) -> void:
 	var seen := {0: true}
 	var queue: Array[int] = [0]
 	var cursor := 0
@@ -218,11 +223,10 @@ func _check_network(network: Array, site: Layout.Shape, settings: Dictionary, ob
 	_check(seen.size() == network.size(), "共用步道在每个交叉点共享顶点并连通")
 
 
-func _settings(profile: String) -> Dictionary:
-	var result := Spec.settings(profile, {})
-	result.seed = 32
-	result.floor_range = FLOOR_RANGES[profile]
-	return result
+func _budget(profile: String) -> Community.Budget:
+	var settings := Spec.settings(profile)
+	settings.seed = 32
+	return Community.Budget.new(settings)
 
 
 func _check(condition: bool, message: String) -> void:

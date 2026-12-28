@@ -1,6 +1,5 @@
 extends "res://scripts/game/app/main.gd"
 
-const Plan = preload("res://scripts/building/building_plan.gd")
 const Roads = preload("res://scripts/building/building_roads.gd")
 var _failures := 0
 
@@ -45,35 +44,35 @@ func _ready() -> void:
 	for center in [Vector2(6, 45), Vector2(34, 45), Vector2(20, 75)]:
 		var angle := Roads.template_angle(center, roads, 2.0)
 		var house := Plan.place(_buildings.data, center, angle, roads, _buildings.access.links)
-		_check(house.has("state"), "可在人行道两侧和端部放置模板")
-		if house.has("state"):
+		_check(house.is_ok(), "可在人行道两侧和端部放置模板")
+		if house.is_ok():
 			_buildings.restore(house.state)
 	_check(_buildings.access.connected.size() == 3, "独立人行道两侧及端面均可接入")
-	_check(Plan.place(Plan.empty(), Vector2(20, 42), 0, roads, []).has("error"), "模板不得压占人行道")
-	var template: Dictionary = _buildings.data.buildings.values()[0]
+	_check(not Plan.place(Plan.empty(), Vector2(20, 42), 0, roads, []).is_ok(), "模板不得压占人行道")
+	var template: Plan.BuildingRecord = _buildings.data.buildings.values()[0]
 	_buildings._selected = template.id
 	_buildings.command("next_wall")
 	_buildings.command("entrance")
-	var moved: Dictionary = _buildings.data.buildings[template.id]
+	var moved := _buildings.data.buildings[template.id]
 	_check(moved.entrance != template.entrance and moved.footprint == template.footprint, "改入口不移动整栋模板")
 	_check(not _buildings.access.connected.has(template.id), "移至背离人行道的一面后不可从墙内穿过")
 	_history_undo()
 	_check(_buildings.access.connected.has(template.id), "撤销入口编辑恢复接入")
-	var buildings := _buildings.data.duplicate(true)
+	var buildings := _buildings.data.clone()
 	_buildings.command("sidewalk")
 	_check(_tool == RoadHUD.Tool.BUILD and _build_kind() == RoadEdge.Kind.SIDEWALK, "建筑面板直接复用主道路建造工具")
 	_begin_edit()
 	graph.remove_edge(walk)
 	_end_edit("remove")
 	await _settle()
-	_check(_buildings.access.connected.is_empty() and _buildings.data == buildings, "删除人行道后建筑保留，失去接入")
+	_check(_buildings.access.connected.is_empty() and _buildings.data.equals(buildings), "删除人行道后建筑保留，失去接入")
 	_history_undo()
 	await _settle()
 	_check(graph.edges[walk].is_sidewalk() and _buildings.access.connected.size() == 3, "撤销恢复人行道类型和接入")
 	_place(Vector3(6, 0, 30))
 	_check(_build_error(_resolve_build_point(Vector3(6, 0, 58))).contains("建筑"), "新步行路段不能穿过既有建筑")
 	_place(Vector3(6, 0, 58))
-	_check(graph.edges.size() == baseline + 1 and _buildings.data == buildings, "拒绝穿楼不修改路网和建筑")
+	_check(graph.edges.size() == baseline + 1 and _buildings.data.equals(buildings), "拒绝穿楼不修改路网和建筑")
 	_cancel_chain()
 	_place(Vector3(-20, 0, 30))
 	_place(Vector3(-20, 0, -30))
@@ -120,19 +119,19 @@ func _check_door_edit() -> void:
 	var data := _buildings.data
 	var roads := Roads.capture(builder)
 	var found := false
-	for row: Dictionary in data.buildings.values():
+	for row: Plan.BuildingRecord in data.buildings.values():
 		if row.block_id < 0:
 			continue
 		for wall in range(1, row.footprint.size()):
 			var result := Plan.move_entrance(data, row.id, wall, roads)
-			if not result.has("state"):
+			if not result.is_ok():
 				continue
-			var saved := Plan.from_save(result.state)
-			var changed: Dictionary = saved.buildings[row.id]
+			var saved := Plan.from_save(result.state.to_save())
+			var changed := saved.buildings[row.id]
 			_check(changed.preserved and changed.entrance != row.entrance, "已编辑自动建筑入口可保存并保留")
 			_check(_buildings.Access.solve(saved, roads).connected.has(row.id), "改入口后重算区块通道或临街短接")
 			var back := Plan.move_entrance(saved, row.id, 0, roads)
-			_check(back.has("state") and back.state.buildings[row.id].entrance.is_equal_approx(row.entrance), "可切回原始区块入口")
+			_check(back.is_ok() and back.state.buildings[row.id].entrance.is_equal_approx(row.entrance), "可切回原始区块入口")
 			found = true
 			break
 		if found:

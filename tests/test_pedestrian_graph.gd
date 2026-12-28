@@ -2,6 +2,8 @@ extends SceneTree
 
 const Roads := preload("res://scripts/building/building_roads.gd")
 const Walks := preload("res://scripts/building/building_sidewalks.gd")
+const AccessLink := preload("res://scripts/building/access_link.gd")
+const WalkQuery := preload("res://scripts/building/walk_query.gd")
 var _failures := 0
 var _published := false
 
@@ -23,15 +25,18 @@ func _test_street() -> void:
 	var span := Roads.SidewalkSpan.new(Vector3(-15, 0.06, 7), Vector3(15, 0.36, 7),
 		Vector3(15, 0.36, 5), Vector3(-15, 0.06, 5))
 	span.edge = 1
-	var roads := {"sidewalks": [span]}
+	var roads := RoadSnapshot.new()
+	roads.sidewalks.append(span)
 	var door := Vector2(0, 0)
 	var link := Roads.connection(door, roads, [], 1.5)
 	_check(not link.is_empty(), "坡边应生成建筑接入")
 	if link.is_empty():
 		return
-	link.kind = "door"
-	link.users = [1]
-	var access := {"doors": {1: door}, "links": [link]}
+	link.kind = AccessLink.Kind.DOOR
+	link.users = PackedInt32Array([1])
+	var access := WalkQuery.new()
+	access.doors[1] = door
+	access.links.append(link)
 	var graph := PedestrianGraph.compile_paths(access, roads)
 	var path: PackedVector3Array = graph.paths.get(1, PackedVector3Array())
 	_check(path.size() > 2, "临街路径应延伸至同侧人行道内")
@@ -51,14 +56,17 @@ func _test_street() -> void:
 	var lip := Vector2(13.5, 0)
 	var lip_link := Roads.connection(lip, roads, [], 1.5)
 	if not lip_link.is_empty():
-		lip_link.kind = "door"
-		lip_link.users = [1]
-		var at_gap := PedestrianGraph.compile_paths({"doors": {1: lip}, "links": [lip_link]}, roads)
+		lip_link.kind = AccessLink.Kind.DOOR
+		lip_link.users = PackedInt32Array([1])
+		var gap_query := WalkQuery.new()
+		gap_query.doors[1] = lip
+		gap_query.links.append(lip_link)
+		var at_gap := PedestrianGraph.compile_paths(gap_query, roads)
 		var gap_path: PackedVector3Array = at_gap.paths.get(1, PackedVector3Array())
 		_check(not gap_path.is_empty() and gap_path[-1].x <= 15.0, "同路段错开的路面不能跨过空隙")
 	else:
 		_check(false, "断开测试应生成接入")
-	var vanished := PedestrianGraph.compile_paths(access, {"sidewalks": []})
+	var vanished := PedestrianGraph.compile_paths(access, RoadSnapshot.new())
 	_check(vanished.paths.is_empty(), "已消失的临街面不可作为出口")
 
 
@@ -66,30 +74,30 @@ func _test_block_graph() -> void:
 	var span := Roads.SidewalkSpan.new(Vector3(-30, 0.16, 7), Vector3(30, 0.16, 7),
 		Vector3(30, 0.16, 5), Vector3(-30, 0.16, 5))
 	span.edge = 10
-	var roads := {"sidewalks": [span]}
+	var roads := RoadSnapshot.new()
+	roads.sidewalks.append(span)
 	var first := Roads.connection(Vector2(0, -1), roads, [], 1.5)
 	var second := Roads.connection(Vector2(15, -3), roads, [], 1.5)
-	for entry: Dictionary in [first, second]:
-		entry.kind = "entry"
-		entry.users = [1]
+	for entry: AccessLink in [first, second]:
+		entry.kind = AccessLink.Kind.ENTRY
+		entry.users = PackedInt32Array([1])
 	if first.is_empty() or second.is_empty():
 		_check(false, "区块应有两处可用的真实临街接入")
 		return
 
-	var access := {
-		"doors": {1: Vector2(1, -10), 2: Vector2(17, -10), 3: Vector2(23, -17), 4: Vector2(-3, -10)},
-		"door_blocks": {1: 5, 2: 5, 3: 5, 4: 5},
-		"widths": {5: 2.0},
-		"walks": {5: [
-			PackedVector2Array([Vector2(0, -1), Vector2(0, -10)]),
-			PackedVector2Array([Vector2(0, -10), Vector2(15, -10), Vector2(17, -10)]),
-			PackedVector2Array([Vector2(15, -10), Vector2(15, -3)]),
-			PackedVector2Array([Vector2(22, -17), Vector2(24, -17)]),
-		]},
-		"footprints": {4: PackedVector2Array([Vector2(-3, -10), Vector2(-2, -11),
-			Vector2(-1, -11), Vector2(-1, -9), Vector2(-3, -9)])},
-		"links": [first, second],
-	}
+	var access := WalkQuery.new()
+	access.doors = {1: Vector2(1, -10), 2: Vector2(17, -10), 3: Vector2(23, -17), 4: Vector2(-3, -10)}
+	access.door_blocks = {1: 5, 2: 5, 3: 5, 4: 5}
+	access.widths[5] = 2.0
+	access.walks[5] = [
+		PackedVector2Array([Vector2(0, -1), Vector2(0, -10)]),
+		PackedVector2Array([Vector2(0, -10), Vector2(15, -10), Vector2(17, -10)]),
+		PackedVector2Array([Vector2(15, -10), Vector2(15, -3)]),
+		PackedVector2Array([Vector2(22, -17), Vector2(24, -17)]),
+	]
+	access.footprints[4] = PackedVector2Array([Vector2(-3, -10), Vector2(-2, -11),
+		Vector2(-1, -11), Vector2(-1, -9), Vector2(-3, -9)])
+	access.links = [first, second]
 	var paths := PedestrianGraph.compile_paths(access, roads).paths
 	_check(paths.size() == 2 and paths.has(1) and paths.has(2),
 		"仅已连通且门口短接无障碍的建筑应有路径")
@@ -134,13 +142,16 @@ func _test_published_panel_and_end_cap() -> void:
 	if standalone.is_empty():
 		_check(false, "独立人行道开放端面应可接入")
 	else:
-		standalone.kind = "door"
-		standalone.users = [3]
-		var paths := PedestrianGraph.compile_paths({"doors": {3: outside}, "links": [standalone]}, roads).paths
+		standalone.kind = AccessLink.Kind.DOOR
+		standalone.users = PackedInt32Array([3])
+		var standalone_query := WalkQuery.new()
+		standalone_query.doors[3] = outside
+		standalone_query.links.append(standalone)
+		var paths := PedestrianGraph.compile_paths(standalone_query, roads).paths
 		_check(paths.has(3) and paths[3][-1].x < 12.0
 			and absf(paths[3][-1].y - MeshContext.ROAD_Y) < 0.001, "开放端面应沿真实独立人行道向内走")
 
-	var excluded := {}
+	var excluded: Dictionary[int, bool] = {}
 	for eid: int in written.edges:
 		excluded[eid] = true
 	var spatial := Roads.FrontageIndex.new(roads.sidewalks).with_excluded(excluded)
@@ -150,10 +161,13 @@ func _test_published_panel_and_end_cap() -> void:
 	if entry.is_empty():
 		_check(false, "至普通道路应生成区块入口")
 	else:
-		entry.kind = "entry"
-		entry.users = [1]
-		var access := {"doors": {1: Vector2(-10, -9), 2: Vector2(11, -9), 3: outside},
-			"door_blocks": {1: 5, 2: 5}, "block_edges": {5: written.edges}, "links": [entry]}
+		entry.kind = AccessLink.Kind.ENTRY
+		entry.users = PackedInt32Array([1])
+		var access := WalkQuery.new()
+		access.doors = {1: Vector2(-10, -9), 2: Vector2(11, -9), 3: outside}
+		access.door_blocks = {1: 5, 2: 5}
+		access.block_edges[5] = written.edges
+		access.links.append(entry)
 		if not standalone.is_empty():
 			access.links.append(standalone)
 		var paths := PedestrianGraph.compile_paths(access, roads).paths

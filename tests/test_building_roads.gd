@@ -55,11 +55,11 @@ func _run() -> void:
 		var end_mid := corridor[2].lerp(corridor[3], 0.5)
 		_check(start_mid.is_equal_approx(Vector2(path[0].x, path[0].z)) and end_mid.is_equal_approx(Vector2(path[1].x, path[1].z)), "斜接通道两端应以路径端点为中心")
 		_check(corridor[2].distance_to(corridor[3]) >= PATH_WIDTH and is_equal_approx(corridor[2].y, corridor[3].y), "斜接尾端应沿路缘延长以维持通行宽度")
-	var solid := [_rectangle(-25, 12, 25, 13)]
+	var solid: Array[PackedVector2Array] = [_rectangle(-25, 12, 25, 13)]
 	_check(BuildingRoads.connect_path(Vector2(0, 14), roads, solid, PATH_WIDTH).is_empty(), "通道应避开建筑占地")
-	var doorway := [_rectangle(-3, 14, 3, 17)]
+	var doorway: Array[PackedVector2Array] = [_rectangle(-3, 14, 3, 17)]
 	_check(not BuildingRoads.connect_path(Vector2(0, 14), roads, doorway, PATH_WIDTH).is_empty(), "门中点可贴合占地边缘向外接入")
-	var pinched := [_rectangle(-25, 11, -0.65, 14), _rectangle(0.65, 11, 25, 14)]
+	var pinched: Array[PackedVector2Array] = [_rectangle(-25, 11, -0.65, 14), _rectangle(0.65, 11, 25, 14)]
 	_check(BuildingRoads.connect_path(Vector2(0, 14), roads, pinched, PATH_WIDTH).is_empty(), "中心线可穿过时仍须满足通道净宽")
 	_check(BuildingRoads.connect_path(Vector2(0, 94), roads, [], PATH_WIDTH).is_empty(), "不得连接高架人行道")
 	_check(BuildingRoads.connect_path(Vector2(0, 174), roads, [], PATH_WIDTH).is_empty(), "不得接入过窄的人行道")
@@ -104,7 +104,7 @@ func _add_road(graph: RoadGraph, z: float, altitude := 0.0, left := 3.0, right :
 	return graph.add_edge(graph.add_node(Vector3(-22, 0, z), altitude), graph.add_node(Vector3(22, 0, z), altitude), defaults)
 
 
-func _occupied(point: Vector2, roads: Dictionary) -> bool:
+func _occupied(point: Vector2, roads: RoadSnapshot) -> bool:
 	for polygon: PackedVector2Array in roads.obstacles:
 		if Geometry2D.is_point_in_polygon(point, polygon):
 			return true

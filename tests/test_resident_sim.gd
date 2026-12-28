@@ -17,7 +17,7 @@ func _ready() -> void:
 	var street := graph.add_edge(graph.add_node(Vector3(-140, 0, 105)), graph.add_node(Vector3(140, 0, 105)))
 	await _settle_walks()
 	_set_tool(RoadHUD.Tool.BUILDING)
-	hud.building_panel.set_options({"profile": "chinese"})
+	hud.building_panel.set_options(Plan.Community.settings("chinese"))
 	for p in [Vector2(-100, -90), Vector2(100, -90), Vector2(100, 90), Vector2(-100, 90)]:
 		_buildings.click(p, camera_rig.get_camera(), Vector2.ZERO)
 	_buildings.command("preview")
@@ -28,7 +28,7 @@ func _ready() -> void:
 	_set_tool(RoadHUD.Tool.SELECT)
 	await _settle_walks()
 	var routes := sim_world.walking.routes
-	for link: Dictionary in _buildings.access.links:
+	for link: Plan.AccessLink in _buildings.access.links:
 		print("entry ", link.path, " users=", link.users.size())
 	print("published routes=", routes.size(), " links=", _buildings.access.links.size(),
 		" doors=", _buildings.access.connected.size())

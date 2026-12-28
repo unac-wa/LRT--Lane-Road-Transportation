@@ -1,6 +1,5 @@
 extends "res://scripts/game/app/main.gd"
 
-const Plan = preload("res://scripts/building/building_plan.gd")
 const Spec = Plan.Community
 const SITE := [Vector2(-100, -90), Vector2(100, -90), Vector2(100, 90), Vector2(-100, 90)]
 var _failed := 0
@@ -27,7 +26,7 @@ func _ready() -> void:
 	for profile: String in ["garden", "tower", "chinese"]:
 		_buildings.command("draw")
 		if profile != "garden":
-			panel.set_options({"profile": profile})
+			panel.set_options(Spec.settings(profile))
 		for p: Vector2 in SITE:
 			_buildings.click(p, camera_rig.get_camera(), Vector2.ZERO)
 		var start := Time.get_ticks_msec()
@@ -38,9 +37,9 @@ func _ready() -> void:
 		print("preview ms=", Time.get_ticks_msec() - start)
 		_buildings.command("confirm")
 		var data := _buildings.data
-		var block: Dictionary = data.blocks.values()[0]
-		var config: Dictionary = block.settings
-		_expect(config.get("profile") == profile and panel.options().profile == profile, "确认预设")
+		var block: BlockRecord = data.blocks.values()[0]
+		var config: BlockSettings = block.settings
+		_expect(config.profile == profile and panel.options().profile == profile, "确认预设")
 		var metrics := Spec.measure(block.boundary, data.buildings)
 		print(profile, " ", Spec.describe(block, data.buildings), " connected=", _buildings.access.connected.size())
 		_expect(metrics.count >= 6 and metrics.peak <= config.max_height + 0.001, "规模与高度")
@@ -48,12 +47,12 @@ func _ready() -> void:
 		_expect(_buildings.access.connected.size() == metrics.count and _buildings.access.links.size() == 1, "共用临街入口")
 		if not _buildings.access.links.is_empty():
 			_expect(absf(_buildings.access.links[0].path[0].x) < 0.01, "临街主入口在小区中轴")
-		_expect(Plan.from_save(data) == data, "设置和单元记录往返")
+		_expect(Plan.from_save(data.to_save()).equals(data), "设置和单元记录往返")
 		_expect(_buildings._view._gardens.get_child_count() > 0, "生成宅间绿化")
 		var garden := _buildings._view._gardens.get_child(-1)
 		_expect(garden.has_node("Courts"), "宅间草坪按步道和建筑边界生成")
 		_expect(garden.get_node("Frontage").get_meta("gates") == 1, "入口门楼随实际接入点生成")
-		var first: Dictionary = data.buildings.values()[0]
+		var first: BuildingRecord = data.buildings.values()[0]
 		var center: Vector2 = first.footprint[0].lerp(first.footprint[2], 0.5)
 		var hit := _buildings._view.pick(Vector3(center.x, 150, center.y), Vector3.DOWN)
 		_expect(hit == first.id, "按真实网格拾取屋面")
@@ -64,7 +63,7 @@ func _ready() -> void:
 		_buildings._block = block.id
 		_buildings.command("roof")
 		_buildings.command("floors_up")
-		var edited: Dictionary = _buildings.data.buildings[first.id].duplicate(true)
+		var edited: BuildingRecord = _buildings.data.buildings[first.id].clone()
 		_buildings.command("regenerate")
 		_expect(_buildings.mode == "preview", "保留单栋后可重排 " + profile)
 		if _buildings.mode == "preview":
@@ -72,16 +71,16 @@ func _ready() -> void:
 			print("regenerated ", profile, " buildings=", _buildings.data.buildings.size(),
 				" connected=", _buildings.access.connected.size())
 			_expect(_buildings.access.connected.size() == _buildings.data.buildings.size(), "重生成后仍连通 " + profile)
-			_expect(_buildings.data.buildings[first.id] == edited, "重排保留单栋")
+			_expect(_buildings.data.buildings[first.id].equals(edited), "重排保留单栋")
 			await _check_walking_routes(profile + " 重生成")
 			_history_undo()
 		_history_undo()
 		_history_undo()
-		_expect(_buildings.data == data, "撤销恢复方案")
+		_expect(_buildings.data.equals(data), "撤销恢复方案")
 		_history_undo()
 		_expect(_buildings.is_empty(), "撤销移除整个小区")
 		_history_redo()
-		_expect(_buildings.data == data, "重做恢复方案")
+		_expect(_buildings.data.equals(data), "重做恢复方案")
 		_history_undo()
 		for frame in 600:
 			await get_tree().process_frame
@@ -102,7 +101,7 @@ func _check_walking_routes(label: String) -> void:
 			var homes: int = _buildings.data.buildings.size()
 			print(label, " published walk routes=", reached, "/", homes)
 			if reached != homes:
-				for home: Dictionary in _buildings.data.buildings.values():
+				for home: BuildingRecord in _buildings.data.buildings.values():
 					if not sim_world.walking.routes.has(home.id):
 						print("missing door ", home.id, " at ", home.entrance, " preserved=", home.preserved,
 							" connected=", _buildings.access.connected.has(home.id), " links=", _buildings.access.links.size())
@@ -116,13 +115,13 @@ func _test_budget() -> void:
 	var house := Plan.place(Plan.empty(), Vector2(100, 0), 0.0, roads, [])
 	var initial := Spec.measure(PackedVector2Array(SITE), house.state.buildings)
 	_expect(is_equal_approx(initial.base, 54.0) and is_equal_approx(initial.floor_area, 108.0), "跨界模板只计界内面积")
-	var options := {"profile": "garden", "target_far": 0.85, "sun_coeff": 1.35}
+	var options := Spec.ProfileOptions.new("garden", 0.85, 1.35)
 	var plan := Plan.generate(house.state, PackedVector2Array(SITE), 4, roads, [], -1, options)
-	_expect(plan.has("state"), "可调整容积率与间距系数")
-	if plan.has("state"):
-		var block: Dictionary = plan.state.blocks[plan.block_id]
+	_expect(plan.is_ok(), "可调整容积率与间距系数")
+	if plan.is_ok():
+		var block: BlockRecord = plan.state.blocks[plan.block_id]
 		_expect(Spec.measure(block.boundary, plan.state.buildings).far <= 0.851, "计入模板占用")
-		_expect(Plan.from_save(plan.state) == plan.state and block.settings.sun_coeff == 1.35, "保留自定义参数")
+		_expect(Plan.from_save(plan.state.to_save()).equals(plan.state) and block.settings.sun_coeff == 1.35, "保留自定义参数")
 
 
 func _shot(profile: String) -> void:
