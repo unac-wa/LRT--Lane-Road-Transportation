@@ -26,6 +26,8 @@ extends RoadBuilderInput
 
 # @AI:VAR sim view from main.tscn: one MultiMesh of placeholder boxes, read only over the store
 @onready var sim_view: SimView = %SimView
+@onready var _pedestrian_view := preload("res://scripts/game/app/pedestrian_view.gd").new()
+var _walk_revision := 0
 
 # @AI:VAR boot gate: false while _ready waits for the first rendered frame
 var _boot_done := false
@@ -58,7 +60,9 @@ func _ready() -> void:
 	JunctionConfig.load_from_disk()
 	_setup_ground()
 	add_child(_buildings)
+	add_child(_pedestrian_view)
 	_buildings.setup(hud.building_panel, builder, graph)
+	_buildings.walks_published.connect(sim_world.publish_walks)
 	_buildings.committed.connect(_on_buildings_committed)
 	_buildings.sidewalk_requested.connect(_start_sidewalk)
 	_history.buildings_restored.connect(_on_buildings_restored)
@@ -210,7 +214,13 @@ func _process_frame(_delta: float) -> void:
 			sim_world.advance(_delta)
 		else:
 			sim_world.refresh_paused_network()
+		# The scene owns the frame queue. Do not retain old spawn/despawn records.
+		if sim_world.bus.size() > 0:
+			sim_world.bus.drain()
 		sim_view.sync(_delta)
+		if _walk_revision != sim_world.walking.revision:
+			_walk_revision = sim_world.walking.revision
+			_pedestrian_view.sync(sim_world.pedestrians)
 		if _lamp_revision != sim_world.signals.lamp_revision:
 			_lamp_revision = sim_world.signals.lamp_revision
 			builder.refresh_signal_states()
@@ -583,7 +593,7 @@ func _tick_signal_ui(delta: float) -> void:
 	_perf_ui_timer += delta
 	if _perf_ui_timer >= perf_ui_interval:
 		_perf_ui_timer = 0.0
-		hud.set_perf_stats(Engine.get_frames_per_second(), sim_world.vehicles.count())
+		hud.set_perf_stats(Engine.get_frames_per_second(), sim_world.vehicles.count(), sim_world.pedestrians.count())
 	_refresh_signal_editor()
 	if _signal_last_node >= 0 and not _signal_rows.is_empty():
 		var camera := camera_rig.get_camera()

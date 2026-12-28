@@ -2,6 +2,7 @@ extends Node3D
 
 signal committed(before: Dictionary, after: Dictionary, road_before: Variant, road_after: Variant)
 signal sidewalk_requested
+signal walks_published(paths: Dictionary)
 
 const Plan = preload("res://scripts/building/building_plan.gd")
 const Access = preload("res://scripts/building/building_access.gd")
@@ -12,6 +13,7 @@ const PanelUI = preload("res://scripts/hud/panel/building_panel.gd")
 
 var data := Plan.empty()
 var access := Access.solve(data, Roads.capture(null))
+var _reachable := {}
 var mode := "draw"
 var active := false
 var _view := View.new()
@@ -39,9 +41,11 @@ var _footprint_bounds := {}
 class AccessJob:
 	var roads: Dictionary
 	var result: Dictionary
+	var paths: Dictionary
 
 	func solve(snapshot: Dictionary) -> void:
 		result = Access.solve(snapshot, roads)
+		paths = Access.walking_paths(snapshot, roads, result)
 
 
 func setup(panel: PanelUI, builder: RoadMeshBuilder, graph: RoadGraph) -> void:
@@ -95,6 +99,7 @@ func _finish_access(discard := false) -> void:
 		return
 	_roads = completed.roads
 	access = completed.result
+	_publish_walks(completed.paths)
 	_view.sync(data, access, true, _roads, {}, not active)
 
 
@@ -144,9 +149,15 @@ func _refresh_bounds() -> void:
 		_footprint_bounds[row.id] = Roads._bounds(row.footprint)
 
 
+func _publish_walks(paths: Dictionary) -> void:
+	_reachable = paths
+	walks_published.emit(paths)
+
+
 func _sync() -> void:
 	_refresh_bounds()
 	access = Access.solve(data, _roads)
+	_publish_walks(Access.walking_paths(data, _roads, access))
 	_view.sync(data, access, true, _roads)
 
 
@@ -380,12 +391,13 @@ func _stage(result: Dictionary) -> void:
 	var width: float = Plan.DEFAULT_SETTINGS.path_width
 	if block_id >= 0 and result.state.blocks.has(block_id):
 		width = result.state.blocks[block_id].settings.path_width
+	var preview_edges := Roads.preview_edges(lines)
 	if block_id >= 0 and not lines.is_empty():
-		preview_roads = Roads.with_networks(base, lines, width, Roads.PREVIEW_EDGE)
+		preview_roads = Roads.with_networks(base, lines, width, preview_edges)
 	_preview_roads = preview_roads
 	var preview_state: Dictionary = result.state.duplicate(true)
 	if block_id >= 0 and preview_state.blocks.has(block_id):
-		preview_state.blocks[block_id].sidewalk_edges = [Roads.PREVIEW_EDGE] if not lines.is_empty() else []
+		preview_state.blocks[block_id].sidewalk_edges = preview_edges
 	var matches := Access.solve(preview_state, preview_roads)
 	_preview_matches = matches
 	var preview := {"lines": lines, "width": width}
@@ -427,6 +439,7 @@ func _commit(next: Dictionary, spatial := true, road_before: Variant = null, roa
 	if matches != null:
 		_refresh_bounds()
 		access = matches
+		_publish_walks(Access.walking_paths(data, _roads, access))
 		_view.sync(data, access, true, _roads)
 	elif spatial:
 		_sync()
@@ -447,7 +460,12 @@ func _status(message := "") -> void:
 				message = "单击预览 12 × 9 m 住宅。入口朝向附近人行道，按 R 旋转 90°。"
 			"select":
 				if not row.is_empty():
-					message = "已接入人行道" if access.connected.has(_selected) else "未接入人行道"
+					if _reachable.has(_selected):
+						message = "可步行至街道"
+					elif access.connected.has(_selected):
+						message = "门前有步道，未连通街道"
+					else:
+						message = "未接入人行道"
 					message += " · 重生成时保留" if row.preserved else " · 编辑后将保留"
 					message += "\n橙色边是当前墙，可设入口或调整首层窗户。"
 					var invalid := View.Components.invalid_overrides(row)
@@ -460,5 +478,13 @@ func _status(message := "") -> void:
 	var summary := ""
 	if mode == "select" and _block >= 0 and row.is_empty():
 		summary = Plan.Community.describe(data.blocks[_block], data.buildings)
+		var homes := 0
+		var linked := 0
+		for home: Dictionary in data.buildings.values():
+			if home.block_id == _block:
+				homes += 1
+				if _reachable.has(home.id):
+					linked += 1
+		summary += "\n本区块步行通街 %d / %d 栋" % [linked, homes]
 	_panel.show_state(mode, message, row, _block, _wall, summary)
 	_view.guides(data, access, _selected, _block, _wall, -1)

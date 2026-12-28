@@ -118,7 +118,11 @@ func _refresh_gardens(data: Dictionary, access: Dictionary, roads: Dictionary, p
 				continue
 			if data.buildings[link.users[0]].block_id == block.id:
 				entries.append(link)
-		var paths: Array = Plan.Roads.block_paths(roads, block.get("sidewalk_edges", []), block.settings.path_width)
+		var paths: Array
+		if access.has("walks") and access.walks.has(block.id):
+			paths = access.walks[block.id]
+		else:
+			paths = Plan.Roads.block_paths(roads, block.get("sidewalk_edges", []), block.settings.path_width)
 		if paths.is_empty() and not preview_lines.is_empty():
 			paths = preview_lines
 		# Frontage appends its own obstacles. Snapshot only the original inputs.

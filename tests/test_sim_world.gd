@@ -14,6 +14,14 @@ var _lengths: Dictionary[int, float] = {}
 var _sim: SimWorld = null
 
 
+class MergeWorld extends SimWorld:
+	var target := -1
+
+	func _next_lane(id: int, _lane: int) -> int:
+		vehicles.route_pos[id] += 1
+		return target
+
+
 class FakeEdge extends RefCounted:
 	var a := 0
 	var b := 0
@@ -62,6 +70,7 @@ func _initialize() -> void:
 	_test_vehicle_step()
 	_test_spawn()
 	_test_travel()
+	_test_contested_entry()
 	_test_queued_connection(false)
 	_test_queued_connection(true)
 	_test_lane_change()
@@ -134,6 +143,33 @@ func _test_travel() -> void:
 	_sim.vehicles.s[id] = 99.99
 	_sim.step(0.05)
 	_assert(_sim.vehicles.lane[id] < 0, "travel: the car leaves at the dead end")
+
+
+func _test_contested_entry() -> void:
+	var world := MergeWorld.new()
+	world.setup(_make_graph(), Callable(self, "_curve_for"))
+	world.rebuild()
+	var store := world.vehicles
+	world.target = LaneGraph.encode(2, 2)
+	for slot in [2, 3]:
+		var id := store.alloc()
+		store.lane[id] = LaneGraph.encode(1, slot)
+		store.route_pos[id] = 0
+		store.s[id] = 99.99
+		store.speed[id] = 1.0
+		store.desired_speed[id] = 13.0
+	FollowSystem.tick(store, world.lanes, 0.05, 0.0)
+	world._advance_lanes()
+	_assert(store.lane[0] == world.target and store.lane[1] != world.target, "merge: one car owns the receiving gap")
+	_assert(store.route_pos[1] == 0 and store.speed[1] == 0, "merge: the blocked car retains its route position")
+	_assert(FollowSystem.front_on(store, world.target) == 0, "merge: the new leader is visible immediately")
+	store.s[0] = 15.0
+	world._advance_lanes()
+	_assert(store.lane[1] == world.target and store.route_pos[1] == 1, "merge: advance once on clearance")
+	world._spawn_through = PackedInt32Array([LaneGraph.encode(1, 2)])
+	var first := world.spawn_one()
+	_assert(first >= 0 and world.spawn_one() < 0, "spawn: a second request cannot reuse an occupied entry in one step")
+	world.free()
 
 
 func _test_queued_connection(junction: bool) -> void:

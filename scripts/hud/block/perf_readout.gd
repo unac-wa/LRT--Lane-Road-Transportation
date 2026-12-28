@@ -20,7 +20,10 @@ func build() -> void:
 
 
 # @AI:FN <=HudSessionBus.perf_changed ; one line, never reflows while the numbers grow
-func _on_perf(fps: int, vehicles: int) -> void:
-	var value := "车辆 %d    %d FPS" % [vehicles, fps]
+func _on_perf(fps: int, vehicles: int, pedestrians := 0) -> void:
+	var value := "车辆 %d" % vehicles
+	if pedestrians > 0:
+		value += "  行人 %d" % pedestrians
+	value += "    %d FPS" % fps
 	if _label.text != value:
 		_label.text = value

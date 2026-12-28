@@ -1,7 +1,7 @@
 // Same aggregate, paint thickness and ageing for ribbons and stencil masks.
 uniform sampler2D pavement : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform vec4 albedo_color : source_color = vec4(0.72, 0.73, 0.70, 1.0);
-uniform float wear_amount : hint_range(0.0, 1.0) = 0.24;
+uniform float wear_amount : hint_range(0.0, 1.0) = 0.32;
 
 varying vec3 world_pos;
 varying vec3 world_normal;

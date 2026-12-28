@@ -41,6 +41,7 @@ func _initialize() -> void:
 	_test_lane_isolation()
 	_test_stochastic()
 	_test_lane_index()
+	_test_lane_index_membership()
 	_test_release_stops()
 	_test_stop_barrier()
 	print("follow system: %s" % ("ALL PASS" if _failures == 0 else "FAIL(%d)" % _failures))
@@ -231,6 +232,28 @@ func _test_lane_index() -> void:
 	_assert(store.s[middle] < store.s[head], "lane index: middle stays behind the parked head")
 	_assert(store.speed[middle] < 12.0, "lane index: middle brakes for the head, got %.3f" % store.speed[middle])
 	_assert(store.speed[head] <= 1.05, "lane index: parked head only creeps, got %.3f" % store.speed[head])
+
+
+func _test_lane_index_membership() -> void:
+	var store := VehicleStore.new()
+	var ahead := store.alloc()
+	store.s[ahead] = 30.0
+	FollowSystem.move_to_lane(store, ahead, 0, -1)
+	var entering := store.alloc()
+	store.s[entering] = 0.0
+	FollowSystem.move_to_lane(store, entering, 0, ahead)
+	_assert(FollowSystem.lane_slice(store, 0) == PackedInt32Array([entering, ahead]), "lane index: fresh slots appear at their station immediately")
+
+	FollowSystem.move_to_lane(store, entering, -1, -1)
+	store.release(entering)
+	_assert(FollowSystem.front_on(store, 0) == ahead, "lane index: an exiting slot stops blocking the entry immediately")
+
+	var reused := store.alloc()
+	store.s[reused] = 5.0
+	FollowSystem.move_to_lane(store, reused, 1, -1)
+	FollowSystem.tick(store, null, DT, 0.0)
+	_assert(FollowSystem.lane_slice(store, 0) == PackedInt32Array([ahead]), "lane index: a reused slot stays out of its former lane")
+	_assert(FollowSystem.lane_slice(store, 1) == PackedInt32Array([reused]), "lane index: the next follow tick keeps a reused slot exactly once")
 
 
 # @AI:FN <=_initialize ; a released row leaves the lane index and stops moving

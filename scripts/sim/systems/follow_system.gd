@@ -156,47 +156,7 @@ static func tick(store: VehicleStore, lane_graph: LaneGraph, dt: float, noise_st
 	if has_noise:
 		_prepare_noise(dt, noise_std)
 
-	# @AI:BLOCK tags=lane_index,bucket,leader ; keep the previous order, so sorting costs only the new rows
-	var cache := _lane_cache(store)
-	var order: Dictionary = cache["order"]
-	var member: PackedInt32Array = cache["member"]
-	if member.size() != rows:
-		member.resize(rows)
-
-	# @AI:WHY bounds: a net rebuild remaps lane ids one step later, a stale id must not index the lane tables
-	var lane_total := lane_graph.total_lanes if lane_graph != null else -1
-	for lane in order.keys():
-		var car_ids: PackedInt32Array = order[lane]
-		var valid: bool = lane_total < 0 or lane < lane_total
-		var write := 0
-		for read in car_ids.size():
-			var id := car_ids[read]
-			if valid and store.lane[id] == lane:
-				# Reuse the packed array until a departure actually changes its contents.
-				if write != read:
-					car_ids[write] = id
-				write += 1
-			elif member[id] == lane + 1:
-				member[id] = 0
-		if write == 0:
-			order.erase(lane)
-		elif write != car_ids.size():
-			car_ids.resize(write)
-			order[lane] = car_ids
-
-	for id in rows:
-		var lane := store.lane[id]
-		if lane < 0 or (lane_total >= 0 and lane >= lane_total) or member[id] == lane + 1:
-			continue
-		# @AI:INVARIANT ascending s inside a lane, so index k+1 is the nearest car ahead
-		var car_ids: PackedInt32Array = order.get(lane, PackedInt32Array())
-		var pos := car_ids.size()
-		while pos > 0 and store.s[car_ids[pos - 1]] > store.s[id]:
-			pos -= 1
-		car_ids.insert(pos, id)
-		order[lane] = car_ids
-		member[id] = lane + 1
-	cache["member"] = member
+	var order := _sync_lane_index(store, lane_graph, _lane_cache(store))
 	_fill_front(lane_graph, order)
 	_prepare_lane_cache(lane_graph, barriers, order)
 
@@ -368,7 +328,52 @@ static func _hard_line(lane: int, line: float) -> bool:
 	return _lane_hard[lane] != 0 or line == _lane_inner_stop[lane]
 
 
-# @AI:FN <=tick ; per-store index, a weakref tells a live store from a recycled instance id
+# @AI:BLOCK tags=lane_index,bucket,leader ; keep the previous order, so sorting costs only the new rows
+static func _sync_lane_index(store: VehicleStore, lanes: LaneGraph, cache: Dictionary) -> Dictionary:
+	var order: Dictionary = cache["order"]
+	var member: PackedInt32Array = cache["member"]
+	var rows := store.lane.size()
+	if member.size() != rows:
+		member.resize(rows)
+
+	# @AI:WHY bounds: a net rebuild remaps lane ids one step later, a stale id must not index the lane tables
+	var lane_total := lanes.total_lanes if lanes != null else -1
+	for lane in order.keys():
+		var car_ids: PackedInt32Array = order[lane]
+		var valid: bool = lane_total < 0 or lane < lane_total
+		var write := 0
+		for read in car_ids.size():
+			var id := car_ids[read]
+			if valid and store.lane[id] == lane:
+				# Reuse the packed array until a departure actually changes its contents.
+				if write != read:
+					car_ids[write] = id
+				write += 1
+			elif member[id] == lane + 1:
+				member[id] = 0
+		if write == 0:
+			order.erase(lane)
+		elif write != car_ids.size():
+			car_ids.resize(write)
+			order[lane] = car_ids
+
+	for id in rows:
+		var lane := store.lane[id]
+		if lane < 0 or (lane_total >= 0 and lane >= lane_total) or member[id] == lane + 1:
+			continue
+		# @AI:INVARIANT ascending s inside a lane, so index k+1 is the nearest car ahead
+		var car_ids: PackedInt32Array = order.get(lane, PackedInt32Array())
+		var pos := car_ids.size()
+		while pos > 0 and store.s[car_ids[pos - 1]] > store.s[id]:
+			pos -= 1
+		car_ids.insert(pos, id)
+		order[lane] = car_ids
+		member[id] = lane + 1
+	cache["member"] = member
+	return order
+
+
+# @AI:FN <=tick, prepare_lane_changes ; per-store index, a weakref tells a live store from a recycled instance id
 static func _lane_cache(store: VehicleStore) -> Dictionary:
 	var key := int(store.get_instance_id())
 	var cache: Dictionary = _caches.get(key, {})
@@ -379,6 +384,40 @@ static func _lane_cache(store: VehicleStore) -> Dictionary:
 	_caches[key] = cache
 	_prune_caches()
 	return cache
+
+
+# A standalone caller can start with a store that has never run a follow tick.
+static func prepare_lane_changes(store: VehicleStore, lanes: LaneGraph) -> void:
+	var cache := _lane_cache(store)
+	var member: PackedInt32Array = cache["member"]
+	if member.size() != store.lane.size():
+		_sync_lane_index(store, lanes, cache)
+
+
+# Keep lane moves visible within the same tick. The caller provides the target car immediately ahead.
+# Target -1 removes the vehicle from the index when it leaves the network.
+static func move_to_lane(store: VehicleStore, id: int, target: int, target_leader: int) -> void:
+	var cache := _lane_cache(store)
+	var order: Dictionary = cache["order"]
+	var member: PackedInt32Array = cache["member"]
+	if id >= member.size():
+		member.resize(store.lane.size())
+	var source := member[id] - 1
+	if source >= 0:
+		var source_ids: PackedInt32Array = order[source]
+		source_ids.remove_at(source_ids.find(id))
+		if source_ids.is_empty():
+			order.erase(source)
+		else:
+			order[source] = source_ids
+	if target >= 0:
+		var target_ids: PackedInt32Array = order.get(target, PackedInt32Array())
+		var insert_at := target_ids.find(target_leader) if target_leader >= 0 else target_ids.size()
+		target_ids.insert(insert_at, id)
+		order[target] = target_ids
+	member[id] = target + 1
+	cache["member"] = member
+	store.lane[id] = target
 
 
 # @AI:FN <=_lane_cache ; dead stores are dropped so the cache cannot grow without bound

@@ -77,6 +77,7 @@ static func tick(store: VehicleStore, lanes: LaneGraph, routes: RoutePlanner, dt
 	var rows := store.lane.size()
 	if rows == 0:
 		return
+	FollowSystem.prepare_lane_changes(store, lanes)
 
 	# @AI:BLOCK tags=cooldown,stay.bias ; both timers decay even for a car every other guard skips
 	for id in rows:
@@ -184,14 +185,14 @@ static func _try_candidates(store: VehicleStore, lanes: LaneGraph, id: int, lane
 		var gain := a_new - a_now
 		var loss := 0.0
 		if tpair.y >= 0:
-			var rear_leader := FollowSystem.neighbors(store, target, store.s[tpair.y], tpair.y).x
-			var a_rear_old := FollowSystem.accel_for(store, tpair.y, rear_leader)
+			# No car sits in the accepted gap, so the target leader is already the rear car's leader.
+			var a_rear_old := FollowSystem.accel_for(store, tpair.y, tpair.x)
 			loss = maxf(0.0, a_rear_new - a_rear_old)
 		var bias := 0.0
 		if target == lanes.right_lane[lane]:
 			bias = BIAS_RIGHT
 		if gain - POLITENESS * loss + bias > threshold:
-			store.lane[id] = target
+			FollowSystem.move_to_lane(store, id, target, tpair.x)
 			store.ramp_next[id] = -1
 			store.signal_pass_lane[id] = -1
 			return true

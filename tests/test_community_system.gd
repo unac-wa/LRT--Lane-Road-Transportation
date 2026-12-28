@@ -57,6 +57,7 @@ func _ready() -> void:
 		var center: Vector2 = first.footprint[0].lerp(first.footprint[2], 0.5)
 		var hit := _buildings._view.pick(Vector3(center.x, 150, center.y), Vector3.DOWN)
 		_expect(hit == first.id, "按真实网格拾取屋面")
+		await _check_walking_routes(profile)
 		if "--community-shot" in OS.get_cmdline_user_args():
 			await _shot(profile)
 		_buildings._selected = first.id
@@ -72,6 +73,7 @@ func _ready() -> void:
 				" connected=", _buildings.access.connected.size())
 			_expect(_buildings.access.connected.size() == _buildings.data.buildings.size(), "重生成后仍连通 " + profile)
 			_expect(_buildings.data.buildings[first.id] == edited, "重排保留单栋")
+			await _check_walking_routes(profile + " 重生成")
 			_history_undo()
 		_history_undo()
 		_history_undo()
@@ -89,6 +91,24 @@ func _ready() -> void:
 	_test_budget()
 	print("community system: ", "ALL PASS" if _failed == 0 else "FAIL %d" % _failed)
 	get_tree().quit(int(_failed > 0))
+
+
+func _check_walking_routes(label: String) -> void:
+	for frame in 600:
+		await get_tree().process_frame
+		if builder.geometry_settled():
+			_buildings.refresh_roads()
+			var reached := sim_world.walking.routes.size()
+			var homes: int = _buildings.data.buildings.size()
+			print(label, " published walk routes=", reached, "/", homes)
+			if reached != homes:
+				for home: Dictionary in _buildings.data.buildings.values():
+					if not sim_world.walking.routes.has(home.id):
+						print("missing door ", home.id, " at ", home.entrance, " preserved=", home.preserved,
+							" connected=", _buildings.access.connected.has(home.id), " links=", _buildings.access.links.size())
+			_expect(reached == homes and not _buildings._virtual_roads, label + " 实际路网通街")
+			return
+	_expect(false, label + " 路网发布超时")
 
 
 func _test_budget() -> void:

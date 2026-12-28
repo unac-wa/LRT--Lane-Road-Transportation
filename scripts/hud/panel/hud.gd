@@ -598,8 +598,8 @@ func set_info(text: String) -> void:
 
 
 # @AI:FN <=main.gd perf timer ; one line, never reflows while the numbers grow
-func set_perf_stats(fps: int, vehicles: int) -> void:
-	HudSessionBus.perf_changed.emit(fps, vehicles)
+func set_perf_stats(fps: int, vehicles: int, pedestrians := 0) -> void:
+	HudSessionBus.perf_changed.emit(fps, vehicles, pedestrians)
 
 
 # @AI:FN <=status check, _load_layout ; show or hide the hint pill

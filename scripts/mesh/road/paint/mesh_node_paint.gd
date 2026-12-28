@@ -490,6 +490,7 @@ func collect_node_info() -> Dictionary[int, NodeInfo]:
 			corners_by_node[nid] = corners
 		# @AI:VAR group cut budget d_max + 0.5 * max_width: one ring cut keeps the group hull convex
 		var clip := JunctionPanel.group_clip(node, corners) if node.junction else INF
+		var walk_junction := node.is_junction() and is_sidewalk_node(node)
 		for arm in node.arms:
 			var curve: CurveSample = curves.get(arm.edge_id)
 			if curve == null:
@@ -506,6 +507,11 @@ func collect_node_info() -> Dictionary[int, NodeInfo]:
 			elif node.transition_length > 0.0:
 				trim = node.transition_length * 0.5
 			trim += slide
+			# Short pedestrian branches often end at a door. Budget the fillet
+			# before setback so a road-sized radius cannot absorb every arm.
+			if walk_junction:
+				var available := maxf(curve.total - MIN_MID_SEGMENT, 0.0)
+				trim = minf(trim, minf(curve.total * JunctionConfig.max_trim_ratio, available * 0.5))
 			var pair: Vector2 = raw_trim.get(arm.edge_id, Vector2.ZERO)
 			if arm.at_a:
 				pair.x = trim

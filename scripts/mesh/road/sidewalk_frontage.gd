@@ -29,6 +29,8 @@ class SidewalkSpan:
 	var run_first := 0
 	var run_last := 0
 	var edge := -1
+	var source_span: SidewalkSpan
+	var is_cap := false
 
 	func _init(a: Vector3, b: Vector3, c: Vector3, d: Vector3) -> void:
 		inner_a = a
@@ -53,7 +55,10 @@ class SidewalkSpan:
 static func capture(builder: RoadMeshBuilder) -> Dictionary:
 	var obstacles: Array[PackedVector2Array] = []
 	var obstacle_edges := PackedInt32Array()
+	var obstacle_nodes: Dictionary[int, int] = {}
 	var sidewalks: Array[SidewalkSpan] = []
+	var sidewalk_panels: Dictionary[int, PackedVector3Array] = {}
+	var sidewalk_node_edges: Dictionary[int, PackedInt32Array] = {}
 	if builder != null and builder.parts.ready:
 		var edge_ids := builder.parts.edge_parts.keys()
 		edge_ids.sort()
@@ -65,15 +70,9 @@ static func capture(builder: RoadMeshBuilder) -> Dictionary:
 				obstacles.append(polygon)
 			var first := sidewalks.size()
 			var sidewalk := _captured_edge_surface(row.get(MeshContext.LAYER_SIDEWALK), true)
-			for index in sidewalk.spans.size():
-				var span: SidewalkSpan = sidewalk.spans[index]
-				span.run_first = first + sidewalk.first[index]
-				span.run_last = first + sidewalk.last[index]
-				sidewalks.append(span)
+			sidewalks.append_array(_published_edge_spans(sidewalk, first, eid))
 			for polygon: PackedVector2Array in sidewalk.obstacles:
 				obstacles.append(polygon)
-			for index in range(first, sidewalks.size()):
-				sidewalks[index].edge = eid
 			if builder.is_sidewalk_edge(eid) and first < sidewalks.size():
 				var open_first := sidewalks.size()
 				_add_open_sides(builder, eid, sidewalks, first)
@@ -87,13 +86,24 @@ static func capture(builder: RoadMeshBuilder) -> Dictionary:
 			var row: Dictionary = builder.parts.node_parts[nid]
 			var obstacle_first := obstacles.size()
 			var node_asphalt := _captured_node_surface(row.get(MeshContext.LAYER_ASPHALT))
-			for polygon: PackedVector2Array in node_asphalt:
+			for polygon: PackedVector2Array in node_asphalt.obstacles:
 				obstacles.append(polygon)
-			var node_sidewalk := _captured_node_surface(row.get(MeshContext.LAYER_SIDEWALK))
-			for polygon: PackedVector2Array in node_sidewalk:
+			var surface: SurfaceBuilder = row.get(MeshContext.LAYER_SIDEWALK)
+			var edges := PackedInt32Array()
+			if surface != null and node_asphalt.obstacles.is_empty() and builder._ctx.graph != null:
+				for eid in builder._ctx.graph.junction_incident_edges(nid):
+					if builder.is_sidewalk_edge(eid):
+						edges.append(eid)
+			var node_sidewalk := _captured_node_surface(surface, edges.size() >= 2)
+			for polygon: PackedVector2Array in node_sidewalk.obstacles:
 				obstacles.append(polygon)
+			if not node_sidewalk.top.is_empty():
+				sidewalk_panels[nid] = node_sidewalk.top
+				sidewalk_node_edges[nid] = edges
 			for index in range(obstacle_first, obstacles.size()):
 				obstacle_edges.append(-1)
+				if sidewalk_panels.has(nid):
+					obstacle_nodes[index] = nid
 	var obstacle_bounds: Array[Rect2] = []
 	for polygon in obstacles:
 		obstacle_bounds.append(_bounds(polygon))
@@ -101,8 +111,31 @@ static func capture(builder: RoadMeshBuilder) -> Dictionary:
 		"obstacles": obstacles,
 		"obstacle_bounds": obstacle_bounds,
 		"obstacle_edges": obstacle_edges,
+		"obstacle_nodes": obstacle_nodes,
 		"sidewalks": sidewalks,
+		"sidewalk_panels": sidewalk_panels,
+		"sidewalk_node_edges": sidewalk_node_edges,
 	}
+
+
+# A retained snapshot may be read on another thread while a new one is published.
+static func _published_edge_spans(row: Dictionary, first: int, eid: int) -> Array[SidewalkSpan]:
+	if row.get("published_first", -1) == first and row.get("published_edge", -1) == eid:
+		return row.published
+	var published: Array[SidewalkSpan] = []
+	for index in row.spans.size():
+		var source: SidewalkSpan = row.spans[index]
+		var span := SidewalkSpan.new(source.inner_a, source.inner_b, source.outer_b, source.outer_a)
+		span.before = source.before
+		span.after = source.after
+		span.run_first = first + row.first[index]
+		span.run_last = first + row.last[index]
+		span.edge = eid
+		published.append(span)
+	row.published = published
+	row.published_first = first
+	row.published_edge = eid
+	return published
 
 
 # 独立人行道是整幅步行面。另一侧和开放端面可接入，占地只记录一次。
@@ -111,19 +144,22 @@ static func _add_open_sides(builder: RoadMeshBuilder, eid: int, spans: Array[Sid
 	var opposite: Array[SidewalkSpan] = []
 	for i in range(first, last + 1):
 		var q := spans[i]
-		opposite.append(SidewalkSpan.new(q.outer_a, q.outer_b, q.inner_b, q.inner_a))
+		var mirror := SidewalkSpan.new(q.outer_a, q.outer_b, q.inner_b, q.inner_a)
+		mirror.source_span = q
+		opposite.append(mirror)
 		if i == q.run_last:
 			_index_run(opposite, spans)
 			opposite.clear()
 	var start := spans[first]
 	var end := spans[last]
 	if builder.is_sidewalk_dead_end(eid, false):
-		_add_cap(spans, start.inner_a, start.outer_a, start.inner_b, start.outer_b)
+		_add_cap(spans, start.inner_a, start.outer_a, start.inner_b, start.outer_b, start)
 	if builder.is_sidewalk_dead_end(eid, true):
-		_add_cap(spans, end.inner_b, end.outer_b, end.inner_a, end.outer_a)
+		_add_cap(spans, end.inner_b, end.outer_b, end.inner_a, end.outer_a, end)
 
 
-static func _add_cap(spans: Array[SidewalkSpan], a: Vector3, b: Vector3, next_a: Vector3, next_b: Vector3) -> void:
+static func _add_cap(spans: Array[SidewalkSpan], a: Vector3, b: Vector3, next_a: Vector3,
+		next_b: Vector3, source: SidewalkSpan) -> void:
 	# The first tessellation interval is arbitrary. Use the inward normal and
 	# the usable width of the end face, independent of the sampling density.
 	var along := _xz(b - a)
@@ -134,6 +170,8 @@ static func _add_cap(spans: Array[SidewalkSpan], a: Vector3, b: Vector3, next_a:
 		inward = -inward
 	var depth := Vector3(inward.x, 0, inward.y)
 	var cap := SidewalkSpan.new(a + depth, b + depth, b, a)
+	cap.source_span = source
+	cap.is_cap = true
 	cap.run_first = spans.size()
 	cap.run_last = spans.size()
 	spans.append(cap)
@@ -165,20 +203,21 @@ static func _captured_edge_surface(surface: SurfaceBuilder, walkable: bool) -> D
 	return record
 
 
-static func _captured_node_surface(surface: SurfaceBuilder) -> Array:
+static func _captured_node_surface(surface: SurfaceBuilder, capture_top := false) -> Dictionary:
 	if surface == null:
-		return []
+		return {"obstacles": [], "top": PackedVector3Array()}
 	var id := surface.get_instance_id()
 	var cached: Variant = _node_surface_cache.get(id)
-	if cached != null and cached.ref.get_ref() == surface:
-		return cached.obstacles
+	if cached != null and cached.ref.get_ref() == surface and cached.capture_top == capture_top:
+		return cached
 	var obstacles: Array[PackedVector2Array] = []
-	_capture_node(surface, obstacles)
-	var record := {"ref": weakref(surface), "obstacles": obstacles}
+	var top := _capture_node(surface, obstacles, capture_top)
+	var record := {"ref": weakref(surface), "obstacles": obstacles, "top": top,
+		"capture_top": capture_top}
 	_node_surface_cache[id] = record
 	if _node_surface_cache.size() > SURFACE_CACHE_LIMIT:
 		_node_surface_cache.erase(_node_surface_cache.keys()[0])
-	return obstacles
+	return record
 
 
 # SurfaceBuilder retains the unindexed world vertices sent to the mesh publisher.
@@ -268,14 +307,24 @@ static func _finish_run(run: Array[SidewalkSpan], obstacles: Array[PackedVector2
 	run.clear()
 
 
-static func _capture_node(surface: SurfaceBuilder, obstacles: Array[PackedVector2Array]) -> void:
+static func _capture_node(surface: SurfaceBuilder, obstacles: Array[PackedVector2Array],
+		capture_top: bool) -> PackedVector3Array:
 	if surface == null:
-		return
+		return PackedVector3Array()
 	var vertices := surface._verts
 	var normals := surface._normals
+	var top := PackedVector3Array()
 	for index in range(0, vertices.size(), 3):
 		if normals[index].y > 0.5:
-			_append_triangle(obstacles, vertices[index], vertices[index + 1], vertices[index + 2])
+			var a := vertices[index]
+			var b := vertices[index + 1]
+			var c := vertices[index + 2]
+			_append_triangle(obstacles, a, b, c)
+			if capture_top and _area(PackedVector2Array([_xz(a), _xz(b), _xz(c)])) > AREA_EPS:
+				top.append(a)
+				top.append(b)
+				top.append(c)
+	return top
 
 
 static func _append_triangle(obstacles: Array[PackedVector2Array], a: Vector3, b: Vector3, c: Vector3) -> void:

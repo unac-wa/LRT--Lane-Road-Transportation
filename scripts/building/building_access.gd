@@ -233,11 +233,12 @@ static func solve(data: Dictionary, roads: Dictionary) -> Dictionary:
 			if link.is_empty():
 				continue
 			connected[row.id] = true
-			if not has_block:
-				link.users = [row.id]
-				link.width = width
-				link.kind = "door"
-				links.append(link)
+			# After regeneration a preserved doorway may be farther from the
+			# new walk than the automatic doorstep reach. Keep its actual link.
+			link.users = [row.id]
+			link.width = width
+			link.kind = "door"
+			links.append(link)
 
 		if has_block:
 			if block_rows.has(row.block_id):
@@ -290,6 +291,35 @@ static func solve(data: Dictionary, roads: Dictionary) -> Dictionary:
 	return result
 
 
+# Pure snapshot data for path finding. Preview and undo documents never own
+# compiled paths. The main thread and the existing access worker both use this.
+static func walking_paths(data: Dictionary, roads: Dictionary, result: Dictionary) -> Dictionary:
+	if result.links.is_empty():
+		return {}
+	var doors: Dictionary[int, Vector2] = {}
+	var door_blocks: Dictionary[int, int] = {}
+	var footprints: Dictionary[int, PackedVector2Array] = {}
+	for row: Dictionary in data.buildings.values():
+		footprints[row.id] = row.footprint
+		if result.connected.has(row.id):
+			doors[row.id] = row.entrance
+			door_blocks[row.id] = row.block_id
+	var walks: Dictionary[int, Array] = {}
+	var block_edges: Dictionary[int, Array] = {}
+	var widths: Dictionary[int, float] = {}
+	for block: Dictionary in data.blocks.values():
+		var edges: Array = block.get("sidewalk_edges", [])
+		block_edges[block.id] = edges
+		widths[block.id] = block.settings.path_width
+		walks[block.id] = Roads.block_paths(roads, edges, block.settings.path_width)
+	result.walks = walks
+	return PedestrianGraph.compile_paths({
+		"doors": doors, "door_blocks": door_blocks, "footprints": footprints,
+		"walks": walks, "block_edges": block_edges, "widths": widths,
+		"links": result.links, "connected": result.connected,
+	}, roads).paths
+
+
 static func _width(data: Dictionary, row: Dictionary) -> float:
 	if row.block_id >= 0 and data.blocks.has(row.block_id):
 		return data.blocks[row.block_id].settings.path_width
@@ -318,7 +348,10 @@ static func _entry_link(block: Dictionary, component: Dictionary, street: Dictio
 	for point: Vector2 in component.candidates:
 		var best := spatial.nearest_outer(point, Roads.MAX_CONNECTION_DISTANCE)
 		if best <= Roads.MAX_CONNECTION_DISTANCE + Roads.EPS:
-			distances[point] = best
+			# Prefer the central walk over a slightly closer curved perimeter corner.
+			var offset := (point - center).abs()
+			var penalty := minf(4.0, minf(offset.x, offset.y) * 0.09) if block.settings.has("profile") else 0.0
+			distances[point] = best + penalty
 	var ordered := distances.keys()
 	ordered.sort_custom(func(a: Vector2, b: Vector2) -> bool:
 		if is_equal_approx(distances[a], distances[b]):

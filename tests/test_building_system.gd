@@ -17,7 +17,8 @@ func _tick_autosave() -> void:
 
 func _ready() -> void:
 	await super._ready()
-	builder.mesh_rebuild_rejected.connect(func(reason: String) -> void: print("REJECT ", reason))
+	builder.mesh_rebuild_rejected.connect(func(reason: String) -> void:
+		_check(false, "路网网格发布被拒绝：%s" % reason))
 	await _settle()
 	camera_rig.set_pose(Vector3(0, 0, 25), 135.0, 0.0, deg_to_rad(-82.0))
 	_key(KEY_8)
@@ -44,11 +45,8 @@ func _ready() -> void:
 	_key(KEY_ENTER)
 	_check(_buildings.mode == "preview" and _buildings.data.buildings.size() == 1, "区块独立预览")
 	_key(KEY_ENTER)
-	if graph.nodes.has(6):
-		print("DBG node6=", graph.nodes[6], " junction=", graph.node_junction.get(6, -1), " arms=", graph.incident_edges(6))
-		for eid in graph.incident_edges(6):
-			var e: RoadEdge = graph.edges[eid]
-			print("DBG arm ", eid, " ", graph.nodes[e.a], " -> ", graph.nodes[e.b], " w=", e.width, " sw=", e.sidewalk_left, "/", e.sidewalk_right)
+	await _settle()
+	_check_published_edges("首次生成")
 	var count: int = _buildings.data.buildings.size()
 	_check(count > 2 and _buildings.access.connected.size() >= count - 1, "无路先生成凹形区块")
 	if count < 3:
@@ -74,7 +72,9 @@ func _ready() -> void:
 	_check(edited.roof == "parapet" and edited.preserved and edited.overrides.has("0:0"), "点击屋顶选中并保留单栋编辑")
 	var saved := _capture_snapshot()
 	_check(not saved.road.edges.is_empty() and saved.buildings.buildings.size() == count, "生成步道随会话快照保存")
-	if OS.get_user_data_dir().begins_with(ProjectSettings.globalize_path("res://.godot/building_checks/")):
+	var user_data_dir := OS.get_user_data_dir()
+	if user_data_dir.begins_with(ProjectSettings.globalize_path("res://.godot/building_checks/")) \
+			or user_data_dir.begins_with(ProjectSettings.globalize_path("res://.godot/building_checks_fixture/")):
 		var slot := SaveSlot.next_index()
 		_on_save_requested(slot, "建筑测试")
 		var disk := SaveSlot.read(slot)
@@ -89,7 +89,6 @@ func _ready() -> void:
 	var snapshot := SessionSnapshot.from_dict(restored.get_value("sample", "data"))
 	_buildings.restore(snapshot.buildings, true)
 	await _settle()
-	print("DBG after restore spans=", _buildings._roads.get("sidewalks", []).size(), " graph_edges=", graph.edges.size(), " ready=", builder.parts.ready, " parts=", builder.parts.edge_parts.size(), " settled=", builder.geometry_settled())
 	_check(_buildings.data.buildings[row.id].overrides == edited.overrides and _buildings.data.buildings[template_id].floors == 3, "存档保留两类建筑的编辑")
 	_check(Plan.from_save(SessionSnapshot.from_dict(SessionSnapshot.migrate({"version": 1}, 1)).buildings) == Plan.empty(), "旧存档载入空建筑集合")
 	var before := _buildings.data.duplicate(true)
@@ -97,7 +96,6 @@ func _ready() -> void:
 	var edge := graph.add_edge(graph.add_node(Vector3(-80, 0, 0)), graph.add_node(Vector3(80, 0, 0)))
 	_end_edit("mouse")
 	await _settle()
-	print("DBG after road spans=", _buildings._roads.get("sidewalks", []).size(), " graph_edges=", graph.edges.size(), " connected=", _buildings.access.connected.size())
 	_check(_buildings.data == before and _buildings.access.connected.has(template_id), "补建道路后模板原位接入")
 	_check(_buildings.access.links.size() == 2 and _buildings.access.connected.size() == count, "L 形区块多栋共用一个临街接入点")
 	print("buildings=", count, " links=", _buildings.access.links.size(), " connected=", _buildings.access.connected.size())
@@ -110,25 +108,8 @@ func _ready() -> void:
 		await RenderingServer.frame_post_draw
 		get_viewport().get_texture().get_image().save_png("res://.godot/building_scene.png")
 		camera_rig.set_pose(Vector3(0, 0, 25), 135.0, 0.0, deg_to_rad(-82.0))
-	var across := PackedVector2Array([Vector2(-46, -52), Vector2(46, -52), Vector2(46, 52), Vector2(-46, 52)])
 	var roads := Roads.capture(builder)
-	print("DBG builder roads spans=", roads.get("sidewalks", []).size(), " graph_edges=", graph.edges.size())
-	for z in [-20.0, 20.0]:
-		var center_xz := Vector2(32, z)
-		var angle := Roads.template_angle(center_xz, roads, 2.0)
-		var house := Plan.place(Plan.empty(), center_xz, angle, roads, [])
-		_check(house.has("state") and Access.solve(house.state, roads).links.size() == 1, "两侧模板自动朝向同侧人行道")
-	var split := Plan.generate(Plan.empty(), across, 27, roads, [])
-	_check(split.has("state"), "道路切开的区块生成成功")
-	if split.has("state"):
-		var split_width: float = split.state.blocks[split.block_id].settings.path_width
-		var split_roads := Roads.with_networks(roads, split.sidewalks, split_width, Roads.PREVIEW_EDGE)
-		var split_state: Dictionary = split.state.duplicate(true)
-		split_state.blocks[split.block_id].sidewalk_edges = [Roads.PREVIEW_EDGE]
-		var matches := Access.solve(split_state, split_roads)
-		_check(matches.links.size() == 2 and matches.connected.size() == split.state.buildings.size(), "两侧步道各自接入")
-		for link in matches.links:
-			_check(link.path[0].z * link.path[1].z > 0, "不会跨越车行道")
+	_test_street_frontages(Roads.without_edges(roads, before.blocks[row.block_id].sidewalk_edges))
 	var initial_links: Array = _buildings.access.links.duplicate(true)
 	var shifted := PackedVector2Array([Vector2(90, 0), Vector2(135, 0), Vector2(135, 44), Vector2(90, 44)])
 	var redraw := Plan.generate(before, shifted, 42, roads, initial_links, row.block_id)
@@ -153,6 +134,8 @@ func _ready() -> void:
 	_buildings.command("regenerate")
 	_check(_buildings.mode == "preview", "读档后可重生成")
 	_buildings.command("confirm")
+	await _settle()
+	_check_published_edges("重生成")
 	_check(_buildings.data.buildings.has(row.id) and _buildings.data.buildings[row.id].overrides == edited.overrides, "重生成保留已编辑建筑")
 	var new_edges: Array = _buildings.data.blocks[row.block_id].sidewalk_edges
 	_check(not new_edges.is_empty() and new_edges != old_edges, "重生成替换区块步道边")
@@ -180,6 +163,35 @@ func _ready() -> void:
 	_key(KEY_1)
 	_check(not _buildings.active and not hud.building_panel.visible and not _buildings.has_draft(), "切回道路选择工具并丢弃草稿")
 	_finish()
+
+
+func _test_street_frontages(roads: Dictionary) -> void:
+	for z in [-20.0, 20.0]:
+		var center_xz := Vector2(32, z)
+		var angle := Roads.template_angle(center_xz, roads, 2.0)
+		var house := Plan.place(Plan.empty(), center_xz, angle, roads, [])
+		_check(house.has("state"), "可在道路两侧放置模板，z=%s" % z)
+		if house.has("state"):
+			var links: Array = Access.solve(house.state, roads).links
+			_check(links.size() == 1 and links[0].path[-1].z * z > 0.0, "模板自动朝向同侧人行道，z=%s" % z)
+	var across := PackedVector2Array([Vector2(-46, -52), Vector2(46, -52), Vector2(46, 52), Vector2(-46, 52)])
+	var split := Plan.generate(Plan.empty(), across, 27, roads, [])
+	_check(split.has("state"), "道路切开的区块生成成功")
+	if split.has("state"):
+		var split_width: float = split.state.blocks[split.block_id].settings.path_width
+		var line_edges := Roads.preview_edges(split.sidewalks)
+		var split_roads := Roads.with_networks(roads, split.sidewalks, split_width, line_edges)
+		var split_state: Dictionary = split.state.duplicate(true)
+		split_state.blocks[split.block_id].sidewalk_edges = line_edges
+		var matches := Access.solve(split_state, split_roads)
+		_check(matches.links.size() == 2 and matches.connected.size() == split.state.buildings.size(),
+			"两侧步道各自接入（接入路径 %d 条，已接入 %d/%d 栋）" % [
+				matches.links.size(), matches.connected.size(), split.state.buildings.size()])
+		var connected_sides := {}
+		for link in matches.links:
+			_check(link.path[0].z * link.path[1].z > 0, "不会跨越车行道")
+			connected_sides[signf(link.path[1].z)] = true
+		_check(connected_sides.has(-1.0) and connected_sides.has(1.0), "车行道两侧各有接入点")
 
 
 func _test_generated_sidewalks() -> void:
@@ -229,6 +241,15 @@ func _settle() -> void:
 			await get_tree().process_frame
 			return
 	_check(false, "等待道路发布超时")
+
+
+func _check_published_edges(stage: String) -> void:
+	var missing: Array[int] = []
+	for eid in graph.edges:
+		if not builder.parts.edge_parts.has(eid):
+			missing.append(eid)
+	_check(builder.parts.ready and builder.parts.edge_parts.size() == graph.edges.size() and missing.is_empty(),
+		"%s后应发布全部路段，缺失路段 %s" % [stage, missing])
 
 
 func _check(ok: bool, label: String) -> void:

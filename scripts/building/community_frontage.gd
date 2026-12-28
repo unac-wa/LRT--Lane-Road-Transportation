@@ -32,7 +32,7 @@ static func build(block: Dictionary, obstacles: Array, entries: Array) -> Node3D
 			continue
 		var direction := from.direction_to(to)
 		var along := -direction.orthogonal()
-		var center := from + direction * 3.6
+		var center := from + direction * 3.0
 		var envelope := _strip(center, along, 6.3, 1.65)
 		if not Layout._within(envelope, site, 0.1):
 			continue

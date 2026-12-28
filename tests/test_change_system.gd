@@ -47,6 +47,8 @@ func _initialize() -> void:
 	_test_cooldown_blocks()
 	_test_solid_boundary()
 	_test_rear_blocks()
+	_test_competing_changes(true)
+	_test_competing_changes(false)
 	_test_strategic_dead_end()
 	_test_cooldown_decay()
 	_test_solid_zone_block()
@@ -125,6 +127,32 @@ func _test_rear_blocks() -> void:
 	ChangeSystem.tick(fast, lanes, null, DT)
 
 	_assert(fast.lane[0] == LaneGraph.encode(1, 1), "safety guard: a follower forced past B_SAFE blocks the change")
+
+
+func _test_competing_changes(prime: bool) -> void:
+	var lanes := _make_lanes(3)
+	var middle := LaneGraph.encode(1, 1)
+	var store := VehicleStore.new()
+	for slot in [2, 0]:
+		var id := store.alloc()
+		store.lane[id] = LaneGraph.encode(1, slot)
+		store.s[id] = 50.0
+		store.speed[id] = 10.0
+		store.desired_speed[id] = 20.0
+	for slot in [2, 0]:
+		var leader := store.alloc()
+		store.lane[leader] = LaneGraph.encode(1, slot)
+		store.s[leader] = 60.0
+	if prime:
+		_prime(store, lanes)
+
+	ChangeSystem.tick(store, lanes, null, DT)
+
+	var label := "competing changes after a follow tick" if prime else "competing changes with a fresh store"
+	_assert(store.lane[0] == middle, label + ": the first car moves into the open middle lane")
+	_assert(store.lane[1] == LaneGraph.encode(1, 0), label + ": the next car sees the newly occupied gap")
+	_assert(FollowSystem.lane_slice(store, middle) == PackedInt32Array([0]), label + ": the target lane includes the car")
+	_assert(FollowSystem.lane_slice(store, LaneGraph.encode(1, 2)) == PackedInt32Array([2]), label + ": the source lane drops the car")
 
 
 # @AI:FN <=_initialize ; dead end lane, right lane carries onward: change only near the lane end
@@ -232,27 +260,29 @@ func _test_stay_bias_blocks() -> void:
 	_assert(biased.lane[0] == before, "stay bias: a change back is blocked while the bias is high")
 
 
-# @AI:FN <=tests ; two edges, two forward lanes each, downstream wired by hand
+# @AI:FN <=tests ; two edges with forward lanes, downstream wired by hand
 # @AI:WHY manual next_lane: a forward lane travels b->a and leaves at the a node, so build leaves it a dead end
-func _make_lanes() -> LaneGraph:
+func _make_lanes(lane_count: int = 2) -> LaneGraph:
 	var graph := FakeGraph.new()
 	for edge_id in [1, 2]:
 		var edge := FakeEdge.new()
 		edge.a = edge_id
 		edge.b = edge_id + 1
-		edge.lane_group = _group()
+		edge.lane_group = _group(lane_count)
 		graph.edges[edge_id] = edge
 		graph.adjacency[edge_id] = PackedInt32Array([edge_id])
 	var lanes := LaneGraph.build(graph, Callable(self, "_curve_for"))
-	lanes.next_lane[LaneGraph.encode(1, 0)] = LaneGraph.encode(2, 0)
-	lanes.next_lane[LaneGraph.encode(1, 1)] = LaneGraph.encode(2, 1)
+	for slot in lane_count:
+		lanes.next_lane[LaneGraph.encode(1, slot)] = LaneGraph.encode(2, slot)
 	return lanes
 
 
-# @AI:FN <=_make_lanes ; two motor lanes in one travel direction, slot 1 sits left of slot 0
-func _group() -> LaneGroup:
+# @AI:FN <=_make_lanes ; motor lanes in one travel direction, slot 1 sits left of slot 0
+func _group(lane_count: int) -> LaneGroup:
 	var group := LaneGroup.new()
-	var lanes: Array[Lane] = [Lane.new(3.5, Lane.Kind.MOTOR, true), Lane.new(3.5, Lane.Kind.MOTOR, true)]
+	var lanes: Array[Lane] = []
+	for _slot in lane_count:
+		lanes.append(Lane.new(3.5, Lane.Kind.MOTOR, true))
 	group.replace_lanes(lanes)
 	return group
 

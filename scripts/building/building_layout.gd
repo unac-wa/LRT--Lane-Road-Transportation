@@ -109,8 +109,17 @@ static func generate(boundary: PackedVector2Array, settings: Dictionary, obstacl
 	for paths: Array in planned:
 		var network: Array[PackedVector2Array] = []
 		var before := buildings.size()
+		# The planning grid samples straight runs every few metres. Only
+		# intersections, bends and actual doors need nodes in the road graph.
+		var uses := {}
 		for path: PackedVector2Array in paths:
-			var junctions := path.duplicate()
+			for vertex in path:
+				uses[vertex] = uses.get(vertex, 0) + 1
+		for path: PackedVector2Array in paths:
+			var junctions := PackedVector2Array([path[0], path[-1]])
+			for i in range(1, path.size() - 1):
+				if uses[path[i]] > 1:
+					junctions.append(path[i])
 			var tangent := path[0].direction_to(path[-1])
 			var length := path[0].distance_to(path[-1])
 			var count := maxi(1, ceili(length / 3.0))

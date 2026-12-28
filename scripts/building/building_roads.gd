@@ -479,23 +479,75 @@ static func without_edges(roads: Dictionary, excluded: Array) -> Dictionary:
 	var src_obstacles: Array = roads.get("obstacles", [])
 	var src_bounds: Array = roads.get("obstacle_bounds", [])
 	var src_owners: PackedInt32Array = roads.get("obstacle_edges", PackedInt32Array())
+	# A junction patch goes away with its last incident sidewalk. Keeping it
+	# would force a regenerated block to route around its own old crossings.
+	var panels: Dictionary = roads.get("sidewalk_panels", {}).duplicate()
+	var incident: Dictionary = roads.get("sidewalk_node_edges", {}).duplicate()
+	for nid: int in incident.keys():
+		var remaining := PackedInt32Array()
+		for eid: int in incident[nid]:
+			if not drop.has(eid):
+				remaining.append(eid)
+		if remaining.is_empty():
+			panels.erase(nid)
+			incident.erase(nid)
+		else:
+			incident[nid] = remaining
+	var src_nodes: Dictionary = roads.get("obstacle_nodes", {})
+	var nodes: Dictionary[int, int] = {}
 	for index in src_obstacles.size():
 		var owner := src_owners[index] if index < src_owners.size() else -1
 		if drop.has(owner):
 			continue
+		if src_nodes.has(index):
+			var nid: int = src_nodes[index]
+			if not panels.has(nid):
+				continue
+			nodes[obstacles.size()] = nid
 		obstacles.append(src_obstacles[index])
 		bounds.append(src_bounds[index] if index < src_bounds.size() else _bounds(src_obstacles[index]))
 		owners.append(owner)
 	var sidewalks: Array[SidewalkSpan] = []
+	var skipped := 0
+	var remapped := {}
 	for span: SidewalkSpan in roads.get("sidewalks", []):
-		if not drop.has(span.edge):
+		if drop.has(span.edge):
+			skipped += 1
+		elif skipped == 0:
 			sidewalks.append(span)
+		else:
+			# Runs belong to one edge. Rebase copies only, since an active
+			# background solve can still be reading the unfiltered snapshot.
+			var copy := SidewalkSpan.new(span.inner_a, span.inner_b, span.outer_b, span.outer_a)
+			copy.edge = span.edge
+			copy.before = span.before
+			copy.after = span.after
+			copy.run_first = span.run_first - skipped
+			copy.run_last = span.run_last - skipped
+			copy.is_cap = span.is_cap
+			if span.source_span != null:
+				copy.source_span = remapped.get(span.source_span, span.source_span)
+			else:
+				remapped[span] = copy
+			sidewalks.append(copy)
+	result["sidewalk_panels"] = panels
+	result["sidewalk_node_edges"] = incident
+	result["obstacle_nodes"] = nodes
 	result["obstacles"] = obstacles
 	result["obstacle_bounds"] = bounds
 	result["obstacle_edges"] = owners
 	result["sidewalks"] = sidewalks
 	result.erase("_edge_spans")
 	result.erase("_access_cache")
+	return result
+
+
+# Preview polylines may lie on opposite sides of a road. Give each its own
+# temporary owner so only welded centerlines join their components.
+static func preview_edges(lines: Array) -> Array[int]:
+	var result: Array[int] = []
+	for index in lines.size():
+		result.append(PREVIEW_EDGE - index)
 	return result
 
 
@@ -665,10 +717,28 @@ static func sidewalk_components(roads: Dictionary, edges: Array, width: float) -
 				parent[root_b] = root_a
 	if spans_by_edge.is_empty():
 		return []
+	# Trimmed arms no longer share an end point. A published pedestrian
+	# junction face joins these arms, just as it does in PedestrianGraph.
+	var panels: Dictionary = roads.get("sidewalk_panels", {})
+	var incident: Dictionary = roads.get("sidewalk_node_edges", {})
+	for node: int in panels:
+		var first := -1
+		for eid: int in incident.get(node, PackedInt32Array()):
+			if not spans_by_edge.has(eid):
+				continue
+			var index := _edge_root(parent, key_index, spans_by_edge[eid], min_side_width)
+			if index < 0:
+				continue
+			if first < 0:
+				first = index
+			else:
+				parent[index] = first
 	var groups := {}
 	var seen_candidates := {}
 	for eid in spans_by_edge.keys():
 		var root := _edge_root(parent, key_index, spans_by_edge[eid], min_side_width)
+		if root < 0:
+			continue
 		if not groups.has(root):
 			groups[root] = {"edges": [], "spans": [], "candidates": []}
 			seen_candidates[root] = {}
@@ -694,7 +764,7 @@ static func _edge_root(parent: PackedInt32Array, key_index: Dictionary, spans: A
 		while parent[root] != root:
 			root = parent[root]
 		return root
-	return 0
+	return -1
 
 
 static func _weld(point: Vector2) -> Vector2i:

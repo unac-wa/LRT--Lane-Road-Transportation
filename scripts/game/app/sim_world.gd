@@ -7,7 +7,7 @@ extends Node
 # @AI:IMPL owns the sim state and the rebuild loop: dirty graph -> lane table -> fixed-step systems
 # @AI:INVARIANT the lane table is rebuilt only between two steps, never inside one
 # @AI:INVARIANT a car whose lane vanished is released, never silently moved to another lane
-# @AI:INVARIANT step order: dirty, signals, barriers, IDM, orphans, lane change, lane advance, spawn
+# @AI:INVARIANT step order: dirty and orphans, signals, walking, barriers, IDM, lane change, lane advance, spawn
 # @AI:CONSTRAINT no rendering, no input: the view and the HUD only read this object
 
 # @AI:VAR fixed step: the trajectory must not change with the frame rate
@@ -63,6 +63,7 @@ var curves: Callable = Callable()
 var lanes: LaneGraph = null
 var vehicles := VehicleStore.new()
 var pedestrians := PedestrianStore.new()
+var walking := preload("res://scripts/sim/systems/pedestrian_system.gd").new()
 var bus := EntityBus.new()
 var signals := SignalController.new()
 var routes := RoutePlanner.new()
@@ -152,6 +153,10 @@ func set_speed_scale(value: float) -> void:
 # @AI:FN <=main HUD ; 1.0 is real time
 func speed_scale() -> float:
 	return _speed_scale
+
+
+func publish_walks(paths: Dictionary) -> void:
+	walking.publish(pedestrians, paths)
 
 
 # @AI:FN <=main HUD ; false removes every plan and releases the stop lines
@@ -297,6 +302,7 @@ func step(dt: float) -> void:
 		_rebuild_used = false
 	_consume_dirty()
 	signals.tick(dt)
+	walking.tick(pedestrians, dt)
 	if lanes == null:
 		return
 	crossing.tick(lanes, signals)
@@ -305,7 +311,6 @@ func step(dt: float) -> void:
 	FollowSystem.tick(vehicles, lanes, dt, FollowSystem.NOISE_STD, crossing)
 	# @AI:WHY after IDM: overlap is corrected on the integrated result, never fed back into the model
 	CollisionSystem.tick(vehicles, lanes)
-	_retire_orphans()
 	_change_timer += dt
 	if _change_timer >= CHANGE_INTERVAL:
 		_change_timer = 0.0
@@ -544,11 +549,20 @@ func _refresh_sinks() -> void:
 func _clear_routes() -> void:
 	var rows := vehicles.lane.size()
 	for id in rows:
+		var lane := vehicles.lane[id]
+		if lane < 0:
+			continue
+		# Only a lane-table publication can invalidate a live lane. Retire here
+		# even when paused, without another full vehicle pass each fixed step.
+		if not lanes.is_valid(lane):
+			FollowSystem.move_to_lane(vehicles, id, -1, -1)
+			vehicles.release(id)
+			bus.push(EntityBus.Kind.VEHICLE_DESPAWN, {"id": id})
+			continue
 		vehicles.route[id] = -1
 		vehicles.route_pos[id] = -1
 		# 在补片上行驶时保留仍有效的出口，其他路段的重建不应让车突然改道。
-		var lane := vehicles.lane[id]
-		if vehicles.ramp_next[id] >= 0 and lanes.is_valid(lane) and vehicles.s[id] >= lanes.run_of(lane):
+		if vehicles.ramp_next[id] >= 0 and vehicles.s[id] >= lanes.run_of(lane):
 			var ramp := lanes.ramps.get(lanes.exit_node[lane]) as LaneGraph.RampConnection
 			if ramp != null and ramp.targets.has(lane) and ramp.targets[lane].has(vehicles.ramp_next[id]):
 				continue
@@ -577,22 +591,6 @@ func _select_ramp_exits() -> void:
 		vehicles.ramp_next[id] = selected if selected >= 0 else lanes.next_of(lane)
 
 
-# @AI:FN <=step ; a released edge leaves its cars without a lane, those cars leave the sim
-# @AI:WHY column read: is_valid is a method call, this loop runs for every row on every fixed step
-func _retire_orphans() -> void:
-	var total := lanes.total_lanes
-	var length := lanes.length
-	var rows := vehicles.lane.size()
-	for id in rows:
-		var lane := vehicles.lane[id]
-		if lane < 0:
-			continue
-		if lane < total and length[lane] > 0.0:
-			continue
-		vehicles.release(id)
-		bus.push(EntityBus.Kind.VEHICLE_DESPAWN, {"id": id})
-
-
 # @AI:BLOCK tags=route,continuation,dead.end ; route aware lane end handling
 # @AI:FN <=step ; a car past the lane end continues on the route, or leaves at a dead end
 func _advance_lanes() -> void:
@@ -604,19 +602,27 @@ func _advance_lanes() -> void:
 		var total := lanes.lane_length(lane)
 		if vehicles.s[id] < total - LANE_EPS:
 			continue
+		var previous_route := vehicles.route[id]
+		var previous_position := vehicles.route_pos[id]
 		var next := _next_lane(id, lane)
 		if next < 0:
+			FollowSystem.move_to_lane(vehicles, id, -1, -1)
 			vehicles.release(id)
 			bus.push(EntityBus.Kind.VEHICLE_DESPAWN, {"id": id})
 			continue
 		# @AI:WHY hold instead of dumping: a transfer onto an occupied entry stacks two cars on one point
 		var front := FollowSystem.front_on(vehicles, next)
-		if front >= 0 and vehicles.s[front] < FollowSystem.VEHICLE_LENGTH + CollisionSystem.MIN_BUMPER_GAP:
-			vehicles.s[id] = maxf(total - LANE_EPS, 0.0)
+		var remaining := maxf(vehicles.s[id] - total, 0.0)
+		if front >= 0 and vehicles.s[front] - remaining < FollowSystem.VEHICLE_LENGTH + CollisionSystem.MIN_BUMPER_GAP:
+			# A failed transfer must not consume the next edge of the route.
+			vehicles.route[id] = previous_route
+			vehicles.route_pos[id] = previous_position
+			# Stay inside the retry window even after PackedFloat32 rounding.
+			vehicles.s[id] = maxf(total - LANE_EPS * 0.5, 0.0)
 			vehicles.speed[id] = 0.0
 			continue
-		vehicles.s[id] = maxf(vehicles.s[id] - total, 0.0)
-		vehicles.lane[id] = next
+		vehicles.s[id] = remaining
+		FollowSystem.move_to_lane(vehicles, id, next, front)
 		vehicles.ramp_next[id] = -1
 
 
@@ -766,8 +772,8 @@ func spawn_one() -> int:
 	var id := vehicles.alloc()
 	if id < 0:
 		return -1
-	vehicles.lane[id] = lane_id
-	vehicles.s[id] = _unit(seed, 1) * SPAWN_S_MAX
+	vehicles.s[id] = minf(_unit(seed, 1) * SPAWN_S_MAX, maxf(lanes.lane_length(lane_id) - LANE_EPS, 0.0))
+	FollowSystem.move_to_lane(vehicles, id, lane_id, FollowSystem.front_on(vehicles, lane_id))
 	vehicles.speed[id] = lanes.speed_limit[lane_id] * 0.8
 	# @AI:WHY scaled limit: the desired speed is the free flow target, the painted limit stays the road data
 	vehicles.desired_speed[id] = lanes.speed_limit[lane_id] * TOP_SPEED_SCALE
@@ -908,6 +914,9 @@ func stats() -> Dictionary:
 	var mean := speed_sum / float(count) if count > 0 else 0.0
 	return {
 		"count": count,
+		"pedestrians": pedestrians.count(),
+		"walk_routes": walking.routes.size(),
+		"walk_arrivals": walking.arrivals,
 		"mean_speed_kmh": mean * 3.6,
 		"stopped": stopped,
 		"mean_delay": delay_sum / float(count) if count > 0 else 0.0,
