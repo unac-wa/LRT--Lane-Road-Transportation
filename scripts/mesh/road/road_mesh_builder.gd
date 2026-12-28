@@ -232,8 +232,8 @@ func setup(g: RoadGraph) -> void:
 	_ctx.parts.ready = false
 	_asphalt = SectorLayer.new(self, "Asphalt", ProceduralTextures.asphalt_material(), true)
 	_sidewalk = SectorLayer.new(self, "Sidewalk", ProceduralTextures.sidewalk_material(), true)
-	_markings_white = SectorLayer.new(self, "MarkingsWhite", ProceduralTextures.marking_material(Color(0.72, 0.73, 0.7)))
-	_markings_yellow = SectorLayer.new(self, "MarkingsYellow", ProceduralTextures.marking_material(Color(0.95, 0.78, 0.18)))
+	_markings_white = SectorLayer.new(self, "MarkingsWhite", ProceduralTextures.marking_material(ProceduralTextures.WHITE_PAINT))
+	_markings_yellow = SectorLayer.new(self, "MarkingsYellow", ProceduralTextures.marking_material(ProceduralTextures.YELLOW_PAINT))
 	_markings_orange = SectorLayer.new(self, "MarkingsOrange", ProceduralTextures.marking_material(Color(0.95, 0.34, 0.12)))
 	# @AI:WHY rubber feel: bus red is heavily desaturated and matte, bike green keeps the defaults
 	var bus_tint := ProceduralTextures.lane_tint_material(Color(0.24, 0.075, 0.06))
@@ -267,8 +267,8 @@ func setup(g: RoadGraph) -> void:
 	selection_material.render_priority = -1
 	_selection = MeshLayer.new(self, "EdgeSelection", selection_material)
 	_highlight = MeshLayer.new(self, "HoverHighlight", ProceduralTextures.marker_material(Color(0.25, 0.9, 1.0, 0.42)))
-	_custom_white = SectorLayer.new(self, "CustomLinesWhite", ProceduralTextures.marking_material(Color(0.72, 0.73, 0.7)))
-	_custom_yellow = SectorLayer.new(self, "CustomLinesYellow", ProceduralTextures.marking_material(Color(0.95, 0.78, 0.18)))
+	_custom_white = SectorLayer.new(self, "CustomLinesWhite", ProceduralTextures.marking_material(ProceduralTextures.WHITE_PAINT))
+	_custom_yellow = SectorLayer.new(self, "CustomLinesYellow", ProceduralTextures.marking_material(ProceduralTextures.YELLOW_PAINT))
 	_custom_orange = SectorLayer.new(self, "CustomLinesOrange", ProceduralTextures.marking_material(Color(0.95, 0.34, 0.12)))
 	_ctx.overlay_layers = {
 		OVERLAY_CUSTOM_WHITE: _custom_white,

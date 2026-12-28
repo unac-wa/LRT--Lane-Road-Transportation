@@ -60,10 +60,8 @@ const MEDIAN_GREEN_ROUGHNESS := 0.9
 const MEDIAN_RAIL_ROUGHNESS := 0.45
 const MEDIAN_RAIL_METALLIC := 0.22
 
-# @AI:VAR arrow sticker decal: bright white paint, bevel + rim shadow from the alpha silhouette
-const ARROW_STICKER_TINT := Color(0.678, 0.689, 0.656, 1.0)
-const ARROW_STICKER_ROUGHNESS := 0.75
-const ARROW_STICKER_ALPHA_CUT := 0.35
+const WHITE_PAINT := Color(0.72, 0.73, 0.70)
+const YELLOW_PAINT := Color(0.88, 0.69, 0.16)
 
 # @AI:VAR explicit caches: one slot per material family, no string keys
 static var _asphalt_material: ShaderMaterial
@@ -157,6 +155,7 @@ static func marking_material(color: Color) -> ShaderMaterial:
 		return _marking_materials[color]
 	var mat := ShaderMaterial.new()
 	mat.shader = MARKING_SHADER
+	mat.set_shader_parameter(&"pavement", ASPHALT_ALBEDO)
 	mat.set_shader_parameter(&"albedo_color", color)
 	_marking_materials[color] = mat
 	return mat
@@ -171,10 +170,8 @@ static func arrow_sticker_material(texture: Texture2D) -> ShaderMaterial:
 	var mat := ShaderMaterial.new()
 	mat.shader = ARROW_STICKER_SHADER
 	mat.set_shader_parameter(&"albedo_texture", texture)
-	mat.set_shader_parameter(&"albedo_color", ARROW_STICKER_TINT)
-	mat.set_shader_parameter(&"alpha_cut", ARROW_STICKER_ALPHA_CUT)
-	mat.set_shader_parameter(&"edge_aspect", float(texture.get_width()) / float(maxi(texture.get_height(), 1)))
-	mat.set_shader_parameter(&"roughness_paint", ARROW_STICKER_ROUGHNESS)
+	mat.set_shader_parameter(&"albedo_color", WHITE_PAINT)
+	mat.set_shader_parameter(&"pavement", ASPHALT_ALBEDO)
 	_arrow_sticker_materials[key] = mat
 	return mat
 
