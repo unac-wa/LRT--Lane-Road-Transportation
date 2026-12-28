@@ -24,3 +24,9 @@ models/boader_trees/**/*.blend1
 # Local agent config, not shared
 .trae/
 .codex/
+
+# Godot resource UIDs are generated locally per editor
+*.uid
+
+# Local scratch test scripts
+tests/_tmp*
