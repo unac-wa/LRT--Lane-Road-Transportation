@@ -565,6 +565,23 @@ func _on_vertical_curve_changed(at_b: bool, value: float) -> void:
 	_on_setting_changed(value, param)
 
 
+func _on_end_slide_edited(at_b: bool, value: float) -> void:
+	if not graph.edges.has(_selected_edge) or _batch.targets(_selected_edge).size() != 1 or not is_finite(value):
+		return
+	var edge := graph.edges[_selected_edge]
+	if edge.is_sidewalk():
+		return
+	var slide := clampf(value, 0.0, HudStyle.ARM_SLIDE_LIMIT)
+	if is_equal_approx(edge.get_slide(at_b), slide):
+		return
+	_begin_edit()
+	graph.set_edge_end_offset(_selected_edge, at_b, edge.get_offset(at_b), slide)
+	if _reject_unsupported_edit():
+		return
+	_end_edit("edge.slide.%d.%d" % [_selected_edge, int(at_b)])
+	_update_info(false)
+
+
 func _reject_unsupported_edit() -> bool:
 	if not graph.edges.has(_selected_edge) or graph.node_heights.is_empty():
 		return false

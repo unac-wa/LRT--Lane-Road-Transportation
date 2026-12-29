@@ -6,6 +6,8 @@ extends Node
 # @AI:INVARIANT plain signals carry UI intent; *_state_* signals carry data layer state back
 
 # @AI:VAR UI intent: one signal per lane row edit, index = lane position in the group
+signal end_slide_edited(at_b: bool, value: float)
+signal end_slides_changed(slides: Vector2, enabled: bool)
 signal preview_requested(field: StringName, index: int, value: float)  # @AI:SIG emit=lane_panel.gd:_preview_lane_width,lane_panel.gd:_preview_surface_field ; connect=main.gd:_connect_hud
 signal preview_ended  # @AI:SIG emit=lane_panel.gd:_build_advanced,lane_panel.gd:_build_header,lane_panel.gd:_build_sidewalk_row,lane_panel.gd:_end_lane_preview ; connect=main.gd:_connect_hud
 signal lane_order_requested(from_index: int, to_index: int)  # @AI:SIG emit=lane_panel.gd:_bind_diagram ; connect=main.gd:_connect_hud

@@ -110,6 +110,12 @@ func _format_value(value: float) -> String:
 	return pattern % value
 
 
+# Forward clicks on the caption, units and padding without covering sibling controls.
+func bind_hit_area(area: Control) -> void:
+	area.mouse_filter = Control.MOUSE_FILTER_PASS
+	area.gui_input.connect(_on_gui_input)
+
+
 func _on_gui_input(event: InputEvent) -> void:
 	if not editable or _text_mode or not event is InputEventMouseButton:
 		return

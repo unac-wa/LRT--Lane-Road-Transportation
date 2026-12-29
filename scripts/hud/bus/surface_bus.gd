@@ -22,6 +22,7 @@ signal vertical_curve_changed(at_b: bool, value: float)  # @AI:SIG emit=block_ba
 signal ramp_setting_edited(at_b: bool, field: StringName, value: float)  # @AI:SIG emit=lane_panel.gd:_build_ramp_row,lane_panel.gd:_edit_ramp,surface_page.gd:_edit_ramp ; connect=main.gd:_connect_hud
 signal lane_offset_changed(value: float)  # @AI:SIG emit=block_base.gd:_emit_value ; connect=main.gd:_connect_hud
 signal curve_reset_requested  # @AI:SIG emit=surface_page.gd,elevation_panel.gd:_on_mode_toggled ; connect=main.gd:_connect_hud
+signal curve_shape_requested(curved: bool)
 
 # @AI:VAR view state kept inside the HUD: width lock is a UI preference, lanes react to it
 signal lane_width_lock_changed(on: bool)  # @AI:SIG emit=surface_page.gd,lane_panel.gd:_on_width_lock_toggled ; connect=lane_page.gd,lane_panel.gd:_connect_buses
@@ -34,6 +35,7 @@ signal ramp_result_changed(at_b: bool, summary: String)  # @AI:SIG emit=selectio
 signal values_changed(width: float, sidewalk_left: float, sidewalk_right: float)  # @AI:SIG emit=hud.gd:set_values ; connect=surface_page.gd,lane_page.gd,lane_panel.gd:_connect_buses
 signal elevation_changed(height_a: float, height_b: float, ramp_a: float, ramp_b: float)  # @AI:SIG emit=hud.gd:set_elevation ; connect=surface_page.gd,lane_panel.gd:_connect_buses,elevation_panel.gd:build
 signal edge_metrics_changed(length: float)  # @AI:SIG emit=hud.gd:set_edge_metrics ; connect=elevation_panel.gd:_on_edge_metrics,lane_panel.gd:_on_edge_metrics
+signal alignment_changed(points: PackedVector3Array, stations: PackedFloat32Array, manual: bool)
 signal stop_solid_state_changed(value: float)  # @AI:SIG emit=hud.gd:set_stop_solid_length ; connect=surface_page.gd,lane_panel.gd:_connect_buses
 signal lane_offset_state_changed(value: float)  # @AI:SIG emit=hud.gd:set_lane_offset ; connect=surface_page.gd,lane_panel.gd:_connect_buses
 signal road_width_state_changed(value: float)  # @AI:SIG emit=hud.gd:set_road_width ; connect=surface_page.gd,lane_page.gd,lane_panel.gd:_connect_buses

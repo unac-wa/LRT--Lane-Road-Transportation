@@ -79,6 +79,7 @@ func _ready() -> void:
 	HudSurfaceBus.clearance_edited.connect(_on_clearance_edited)
 	HudSurfaceBus.pier_edited.connect(_on_pier_edited)
 	builder.mesh_rebuilt.connect(_sync_bridge_settings)
+	builder.mesh_rebuilt.connect(_sync_edge_alignment)
 	builder.mesh_rebuilt.connect(func() -> void: _hover_dirty = true)
 	add_child(_road_overlay)
 	get_window().focus_exited.connect(_cancel_pointer_gestures)
@@ -156,6 +157,7 @@ func _connect_hud() -> void:
 	HudLaneBus.preset_save_requested.connect(_save_lane_preset)
 	HudLaneBus.preset_delete_requested.connect(_delete_lane_preset)
 	HudLaneBus.preview_requested.connect(_preview_parameter)
+	HudLaneBus.end_slide_edited.connect(_on_end_slide_edited)
 	HudLaneBus.preview_ended.connect(_end_parameter_preview)
 
 

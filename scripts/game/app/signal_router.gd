@@ -50,6 +50,7 @@ static func bindings(hud: RoadHUD, owner: Node) -> Array[HudBinding]:
 	rows.append(HudBinding.new(HudSurfaceBus.ramp_setting_edited, owner._on_ramp_setting_edited))
 	rows.append(HudBinding.new(HudSurfaceBus.lane_offset_changed, owner._on_lane_offset_changed))
 	rows.append(HudBinding.new(HudSurfaceBus.curve_reset_requested, owner._on_curve_reset_requested))
+	rows.append(HudBinding.new(HudSurfaceBus.curve_shape_requested, owner._on_curve_shape_requested))
 
 	# @AI:VAR HudLaneBus: rows, add/remove, hover and presets
 	rows.append(HudBinding.new(HudLaneBus.lane_selected, owner._on_lane_selected))

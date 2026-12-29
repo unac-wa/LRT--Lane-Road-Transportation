@@ -760,6 +760,22 @@ func _sync_bridge_settings() -> void:
 	HudSurfaceBus.bridge_changed.emit(eid, graph.clearance_target, plan.stations if plan != null else PackedFloat32Array(), plan.min_clearance if plan != null else INF, status)
 
 
+# 编辑后先读取当前控制点，网格发布时再同步最终的自动切线和纵断面。
+func _sync_edge_alignment() -> void:
+	if not graph.edges.has(_selected_edge):
+		return
+	var curve: CurveSample
+	if builder != null:
+		curve = builder.get_edge_curve(_selected_edge) if builder.geometry_settled() else builder.get_edge_control_points(_selected_edge)
+	if curve == null:
+		hud.set_edge_metrics(graph.edge_length(_selected_edge))
+		HudSurfaceBus.alignment_changed.emit([], [], false)
+		return
+	# 全段平面弧长包含端部裁剪区，匹配两端节点的高差。
+	hud.set_edge_metrics(curve.total)
+	HudSurfaceBus.alignment_changed.emit(curve.points, curve.cum, curve.manual)
+
+
 func _update_info(reload_lanes: bool = true) -> void:
 	var walk_mode := _tool == RoadHUD.Tool.BUILD and _build_kind() == RoadEdge.Kind.SIDEWALK
 	if graph.edges.has(_selected_edge):
@@ -776,20 +792,22 @@ func _update_info(reload_lanes: bool = true) -> void:
 	hud.set_preserve_curves(preserve_curves)
 	if _selected_edge != -1 and graph.edges.has(_selected_edge):
 		var edge := graph.edges[_selected_edge]
-		# @AI:WHY one chord read: the info line below reports the same distance
 		var edge_chord := graph.edge_length(_selected_edge)
 		_selected_arms.clear()
 		hud.set_selection_mode(RoadHUD.SelectionMode.ROAD)
+		# The inspector loads on first selection. Batch roads may have opposite A/B ends.
+		HudLaneBus.end_slides_changed.emit(Vector2(edge.slide_a, edge.slide_b),
+			not walk_mode and _batch.targets(_selected_edge).size() == 1)
 		hud.clear_junction_arms()
 		hud.clear_junction_design()
 		hud.set_values(edge.width, edge.sidewalk_left, edge.sidewalk_right)
 		hud.set_stop_solid_length(edge.stop_solid)
 		hud.set_elevation(graph.get_node_height(edge.a), graph.get_node_height(edge.b), edge.vertical_curve_a, edge.vertical_curve_b)
-		hud.set_edge_metrics(edge_chord)
+		_sync_edge_alignment()
 		hud.set_prop_context(edge.get_prop_override(), true)
 		hud.set_lane_offset(edge.lane_group.offset)
 		hud.set_markings(edge.marking_forms.duplicate(), edge.marking_patterns.duplicate(), edge.marking_colors.duplicate(), edge.lane_group.lane_count(), graph.junction_degree(edge.a) >= 3, graph.junction_degree(edge.b) >= 3)
-		hud.set_curve_reset_enabled(true)
+		hud.set_curve_reset_enabled(_batch.ids.size() <= 1)
 		hud.clear_junction_markings()
 		hud.set_transition_median_pairs([])
 		if builder != null and _popup_mark == null:

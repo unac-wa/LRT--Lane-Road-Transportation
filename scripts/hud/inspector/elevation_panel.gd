@@ -6,7 +6,7 @@ extends HudBlock
 #@ai:tags=hud,elevation,curve,ramp,height,slope,preview,drag
 # @AI:INVARIANT user edits leave through HudSurfaceBus; state pushes arrive as *_changed signals
 # @AI:INVARIANT _is_syncing guards programmatic field writes: they never echo back to the bus
-# @AI:INVARIANT line and curve tiles are local view state; auto smooth emits curve_reset_requested
+# @AI:INVARIANT shape tiles reflect sampled geometry, not the most recent button press
 # @AI:WHY code built layout: the scene carries only the margin + body, spacing mirrors the mockup
 # @AI:CONSTRAINT never add the footer CTA here, the inspector card owns it
 
@@ -22,8 +22,6 @@ const TITLE_FONT_SIZE := 16
 const LABEL_FONT_SIZE := 14
 const VALUE_FONT_SIZE := 15
 const NOTE_FONT_SIZE := 13
-const HINT_FONT_SIZE := 12
-const HINT_TEXT := "画布: 拖动节点/弧线/路宽手柄直接调整\n纵向高程图: 上下拖动 A/B 点直接调整高程"
 
 enum Mode { STRAIGHT, CURVE, AUTO }
 
@@ -31,9 +29,6 @@ enum Mode { STRAIGHT, CURVE, AUTO }
 var _length_m := -1.0
 var _height_a_m := 0.0
 var _height_b_m := 0.0
-
-# @AI:VAR local view state: selected line mode tile, changed by user presses only
-var _mode := Mode.STRAIGHT
 
 # @AI:VAR scene chrome: the scene provides the padded body column
 @onready var _body: VBoxContainer = $Body
@@ -54,6 +49,8 @@ var _height_a_field: DragNumber
 var _height_b_field: DragNumber
 var _ramp_a_field: DragNumber
 var _ramp_b_field: DragNumber
+var _details: VBoxContainer
+var _details_button: Button
 var _clearance: DragNumber
 var _station: DragNumber
 var _pier_row: HBoxContainer
@@ -69,18 +66,20 @@ func build() -> void:
 	_build_plan_section()
 	_build_profile_section()
 	_build_fields_section()
+	_build_details()
 	_build_bridge_section()
-	_build_hint()
 	HudSurfaceBus.elevation_changed.connect(_on_elevation)
 	HudSurfaceBus.edge_metrics_changed.connect(_on_edge_metrics)
+	HudSurfaceBus.alignment_changed.connect(_on_alignment)
 	HudSurfaceBus.curve_reset_enabled_changed.connect(_on_curve_reset_enabled)
+	_on_curve_reset_enabled(false)
 	_refresh()
 
 
 # @AI:BLOCK tags=elevation,preview,mode
 # @AI:FN <=build ; plan title with edge length, alignment plate and the three mode tiles
 func _build_plan_section() -> void:
-	var header := _make_header("平面线形", "")
+	var header := _make_header("道路走向", "")
 	_length_label = _make_value_label("-- m")
 	header.add_child(_length_label)
 	_body.add_child(header)
@@ -92,14 +91,13 @@ func _build_plan_section() -> void:
 	_body.add_child(_build_mode_row())
 
 
-# @AI:FN <=_build_plan_section ; straight and curve are local modes, auto smooth resets the curve
 func _build_mode_row() -> HBoxContainer:
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override(&"separation", 7)
 	var straight := _make_mode_button("直线", "minus", "直线连接两端节点")
 	straight.button_pressed = true
-	var curve := _make_mode_button("曲线", "curve", "拖动紫色手柄调整弧度")
-	var auto := _make_mode_button("自动平滑", "", "平滑过渡并清除手动弧度")
+	var curve := _make_mode_button("曲线", "curve", "拖动紫色手柄调弯度")
+	var auto := _make_mode_button("自动平滑", "", "清除手动调整，顺着相邻道路平滑连接")
 	straight.toggled.connect(_on_mode_toggled.bind(Mode.STRAIGHT))
 	curve.toggled.connect(_on_mode_toggled.bind(Mode.CURVE))
 	auto.toggled.connect(_on_mode_toggled.bind(Mode.AUTO))
@@ -126,7 +124,7 @@ func _make_mode_button(text: String, icon_name: String, tip: String) -> Button:
 
 # @AI:FN <=build ; profile title with the slope readout and the draggable longitudinal plate
 func _build_profile_section() -> void:
-	var header := _make_header("纵向高程", "坡度")
+	var header := _make_header("高程", "坡度")
 	_slope_label = _make_value_label("0.0%")
 	header.add_child(_slope_label)
 	_body.add_child(header)
@@ -134,6 +132,7 @@ func _build_profile_section() -> void:
 	_profile_preview.mode = ElevationPreview.Mode.PROFILE
 	_profile_preview.custom_minimum_size = Vector2(0.0, PREVIEW_HEIGHT_PROFILE)
 	_profile_preview.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_profile_preview.tooltip_text = "上下拖动 A、B 端点调整高程"
 	_profile_preview.height_previewed.connect(_on_height_previewed)
 	_profile_preview.height_committed.connect(_on_height_committed)
 	_body.add_child(_profile_preview)
@@ -175,23 +174,42 @@ func _build_fields_section() -> void:
 	var height_row := HBoxContainer.new()
 	height_row.add_theme_constant_override(&"separation", 10)
 	_body.add_child(height_row)
-	_height_a_field = _make_number_field(height_row, "A 点高程", HudStyle.HEIGHT_MIN, HudStyle.HEIGHT_MAX, HudStyle.HEIGHT_STEP, "起点高程,相连道路共享")
+	_height_a_field = _make_number_field(height_row, "A 点高程", HudStyle.HEIGHT_MIN, HudStyle.HEIGHT_MAX, HudStyle.HEIGHT_STEP, "调整起点时，相连道路也会变化")
 	_height_a_field.value_changed.connect(_emit_pair.bind(false, HudSurfaceBus.node_height_changed))
-	_height_b_field = _make_number_field(height_row, "B 点高程", HudStyle.HEIGHT_MIN, HudStyle.HEIGHT_MAX, HudStyle.HEIGHT_STEP, "终点高程,相连道路共享")
+	_height_b_field = _make_number_field(height_row, "B 点高程", HudStyle.HEIGHT_MIN, HudStyle.HEIGHT_MAX, HudStyle.HEIGHT_STEP, "调整终点时，相连道路也会变化")
 	_height_b_field.value_changed.connect(_emit_pair.bind(true, HudSurfaceBus.node_height_changed))
+
+
+func _build_details() -> void:
+	_details_button = Button.new()
+	_details_button.text = "过渡段与桥梁"
+	_details_button.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	_details_button.icon_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	HudChromeStyle.style_toggle_tile(_details_button)
+	_details_button.toggled.connect(_toggle_details)
+	_body.add_child(_details_button)
+	_details = VBoxContainer.new()
+	_details.add_theme_constant_override(&"separation", 8)
+	_body.add_child(_details)
+	_toggle_details(false)
 	var ramp_row := HBoxContainer.new()
 	ramp_row.add_theme_constant_override(&"separation", 10)
-	_body.add_child(ramp_row)
-	_ramp_a_field = _make_number_field(ramp_row, "起点过渡段", HudStyle.RAMP_MIN, HudStyle.RAMP_MAX, HudStyle.RAMP_STEP, "起点竖曲线长度,0 = 自动")
+	_details.add_child(ramp_row)
+	_ramp_a_field = _make_number_field(ramp_row, "起点过渡段", HudStyle.RAMP_MIN, HudStyle.RAMP_MAX, HudStyle.RAMP_STEP, "起点过渡长度，填 0 自动计算")
 	_ramp_a_field.value_changed.connect(_emit_pair.bind(false, HudSurfaceBus.vertical_curve_changed))
-	_ramp_b_field = _make_number_field(ramp_row, "终点过渡段", HudStyle.RAMP_MIN, HudStyle.RAMP_MAX, HudStyle.RAMP_STEP, "终点竖曲线长度,0 = 自动")
+	_ramp_b_field = _make_number_field(ramp_row, "终点过渡段", HudStyle.RAMP_MIN, HudStyle.RAMP_MAX, HudStyle.RAMP_STEP, "终点过渡长度，填 0 自动计算")
 	_ramp_b_field.value_changed.connect(_emit_pair.bind(true, HudSurfaceBus.vertical_curve_changed))
+
+
+func _toggle_details(open: bool) -> void:
+	_details.visible = open
+	HudChromeStyle.set_button_icon(_details_button, "down" if open else "right", 16, Color.WHITE)
 
 
 func _build_bridge_section() -> void:
 	var settings := HBoxContainer.new()
 	settings.add_theme_constant_override(&"separation", 10)
-	_body.add_child(settings)
+	_details.add_child(settings)
 	_clearance = _make_number_field(settings, "全路网净空目标", 0.1, RoadGraph.HEIGHT_MAX, 0.1, "低于目标仍可建造")
 	_clearance.value_changed.connect(HudSurfaceBus.clearance_edited.emit)
 	_bridge_note = Label.new()
@@ -200,17 +218,19 @@ func _build_bridge_section() -> void:
 	_bridge_note.add_theme_font_size_override(&"font_size", NOTE_FONT_SIZE)
 	settings.add_child(_bridge_note)
 	_pier_row = HBoxContainer.new()
-	_body.add_child(_pier_row)
+	_details.add_child(_pier_row)
 	_pier_row.add_theme_constant_override(&"separation", 8)
 	_pier_row.alignment = BoxContainer.ALIGNMENT_CENTER
 	_pier_row.hide()
 	_pier = OptionButton.new()
+	HudChromeStyle.style_option(_pier)
 	_pier_row.add_child(_pier)
 	_pier.item_selected.connect(func(i: int) -> void: _station.set_value(_stations[i]))
 	_station = _make_number_field(_pier_row, "距 A 端", 0.0, 100000.0, 0.5, "沿路段中心线调整墩位，按 A 至 B 排序")
 	_station.value_changed.connect(func(value: float) -> void: HudSurfaceBus.pier_edited.emit(_pier.selected, value))
 	var reset := Button.new()
 	reset.text = "自动布墩"
+	HudChromeStyle.style_soft_tile(reset)
 	reset.pressed.connect(func() -> void: HudSurfaceBus.pier_edited.emit(-1, 0.0))
 	_pier_row.add_child(reset)
 	HudSurfaceBus.bridge_changed.connect(_on_bridge)
@@ -224,7 +244,15 @@ func _on_bridge(eid: int, target: float, stations: PackedFloat32Array, minimum: 
 		if minimum < target:
 			note += " · 差 %.2f m" % (target - minimum)
 	_bridge_note.text = note.strip_edges()
-	_bridge_note.add_theme_color_override(&"font_color", HudChromeStyle.COLOR_ACCENT if minimum < target or not status.is_empty() else HudChromeStyle.COLOR_TEXT)
+	var warning := minimum < target or not status.is_empty()
+	_bridge_note.add_theme_color_override(&"font_color", HudChromeStyle.COLOR_ACCENT if warning else HudChromeStyle.COLOR_TEXT)
+	var title := "过渡段与桥梁"
+	if minimum < target:
+		title += " · 净空差 %.2f m" % (target - minimum)
+	elif warning:
+		title += " · 桥梁异常"
+	_details_button.text = title
+	_details_button.tooltip_text = note.strip_edges() if warning else ""
 	_pier_row.visible = not stations.is_empty()
 	var index := maxi(0, _pier.selected) if _bridge_id == eid else 0
 	_bridge_id = eid
@@ -273,6 +301,8 @@ func _make_number_field(parent: HBoxContainer, caption: String, min_value: float
 	unit.add_theme_font_size_override(&"font_size", LABEL_FONT_SIZE)
 	unit.add_theme_color_override(&"font_color", HudChromeStyle.COLOR_MUTED)
 	row.add_child(unit)
+	field.bind_hit_area(tile)
+	field.bind_hit_area(column)
 	return field
 
 
@@ -288,24 +318,13 @@ func _style_bare_field(field: DragNumber) -> void:
 	field.add_theme_font_size_override(&"font_size", HudChromeStyle.FONT_BODY + 1)
 
 
-# @AI:BLOCK tags=elevation,hint,legend
-# @AI:FN <=build ; muted two-line hint replaces the old 2x2 handle legend
-func _build_hint() -> void:
-	var hint := Label.new()
-	hint.text = HINT_TEXT
-	# @AI:WHY explicit newlines: autowrap measures a huge min height before the column gets its width
-	hint.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	hint.add_theme_font_size_override(&"font_size", HINT_FONT_SIZE)
-	hint.add_theme_color_override(&"font_color", HudChromeStyle.COLOR_MUTED)
-	_body.add_child(hint)
-
-
 # @AI:BLOCK tags=elevation,state,mirror
 # @AI:FN <=build, _on_elevation, _on_edge_metrics ; push mirrored state into labels and previews
 func _refresh() -> void:
 	_length_label.text = ("%.2f m" % _length_m) if _length_m > 0.0 else "-- m"
 	_slope_label.text = "%.1f%%" % _slope_percent()
 	_plan_preview.set_length(_length_m)
+	_profile_preview.set_length(_length_m)
 	_profile_preview.set_profile(_height_a_m, _height_b_m, _slope_percent())
 
 
@@ -357,19 +376,27 @@ func _on_edge_metrics(length: float) -> void:
 	_refresh()
 
 
-# @AI:FN <=HudSurfaceBus.curve_reset_enabled_changed ; auto smooth doubles as the old reset button
+func _on_alignment(points: PackedVector3Array, stations: PackedFloat32Array, manual: bool) -> void:
+	_plan_preview.set_alignment(points, stations)
+	_profile_preview.set_alignment(points, stations)
+	var mode := Mode.STRAIGHT
+	if _plan_preview.is_curved():
+		mode = Mode.CURVE if manual else Mode.AUTO
+	for index in _mode_buttons.size():
+		_mode_buttons[index].set_pressed_no_signal(index == mode)
+
+
 func _on_curve_reset_enabled(on: bool) -> void:
-	_mode_buttons[Mode.AUTO].disabled = not on
+	for button in _mode_buttons:
+		button.disabled = not on
 
 
-# @AI:FN <=mode tiles toggled ; exclusive local selection, auto smooth requests the curve reset
 func _on_mode_toggled(on: bool, index: int) -> void:
-	if not on:
-		# @AI:WHY re-press: clicking the active tile must keep it selected
-		_mode_buttons[index].set_pressed_no_signal(index == _mode)
+	# 只在路网回传实际线形后更新选中项，重复点按或校验拒绝都保持原状态。
+	_mode_buttons[index].set_pressed_no_signal(not on)
+	if not on or _mode_buttons[index].disabled:
 		return
-	_mode = index
-	for tile_index in _mode_buttons.size():
-		_mode_buttons[tile_index].set_pressed_no_signal(tile_index == index)
 	if index == Mode.AUTO:
 		HudSurfaceBus.curve_reset_requested.emit()
+	else:
+		HudSurfaceBus.curve_shape_requested.emit(index == Mode.CURVE)

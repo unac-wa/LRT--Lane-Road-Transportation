@@ -792,14 +792,54 @@ func _settle_junction_groups() -> void:
 	graph.explode_pending_junctions()
 
 
-# @AI:FN <=hud.curve_reset_requested ; drops manual offsets, auto tangents take over
-func _on_curve_reset_requested() -> void:
+func _on_curve_shape_requested(curved: bool) -> void:
+	if not graph.edges.has(_selected_edge) or _batch.ids.size() > 1:
+		return
+	var edge := graph.edges[_selected_edge]
+	var chord := graph.nodes[edge.b] - graph.nodes[edge.a]
+	var span := chord.length()
+	if span < RoadGeometry.EPS:
+		return
+	var a := chord / 3.0
+	var b := -a
+	if curved:
+		var sample := builder.get_edge_control_points(_selected_edge)
+		var lateral := RoadGeometry.lateral(chord / span)
+		if sample != null and (absf((sample.ctrl_a - sample.p0).dot(lateral)) > 0.001 \
+				or absf((sample.ctrl_b - sample.p3).dot(lateral)) > 0.001):
+			# 切换已有自动弯道时保留其线形，之后可拖动控制柄。
+			a = sample.ctrl_a - sample.p0
+			b = sample.ctrl_b - sample.p3
+		else:
+			# 等距控制点产生抛物线，中点曲率半径为 span² / (6 × offset)。
+			var half_width := edge.width * 0.5 + maxf(edge.sidewalk_left, edge.sidewalk_right)
+			var offset := minf(span * 0.12, span * span / (12.0 * maxf(half_width, 0.1)))
+			a -= lateral * offset
+			b -= lateral * offset
+	if edge.manual_curve and edge.ctrl_a.is_equal_approx(a) and edge.ctrl_b.is_equal_approx(b):
+		return
 	_begin_edit()
-	if _selected_edge != -1 and graph.edges.has(_selected_edge):
+	graph.set_edge_curve(_selected_edge, a, b)
+	_finish_alignment_edit("curve.bend" if curved else "curve.straight")
+
+
+func _on_curve_reset_requested() -> void:
+	if not graph.edges.has(_selected_edge) or _batch.ids.size() > 1:
+		return
+	if graph.edges[_selected_edge].manual_curve:
+		_begin_edit()
 		graph.reset_edge_curve(_selected_edge)
-		_update_markers()
-	_end_edit("curve.reset")
-	_sync_history_buttons()
+		if not _finish_alignment_edit("curve.reset"):
+			return
+	hud.set_info("已按相邻道路自动平滑，独立路段保持直线")
+
+
+func _finish_alignment_edit(tag: String) -> bool:
+	if _reject_unsupported_edit():
+		return false
+	_end_edit(tag)
+	_update_info(false)
+	return true
 
 
 # @AI:BLOCK tags=build.bar,handlers,replace,curve.build,curve.cross,curve.split

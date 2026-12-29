@@ -566,12 +566,12 @@ func _on_lane_group_reverse_requested() -> void:
 
 # @AI:FN <=hud.bike_setback_changed -> RoadGraph.set_bike_setback ; side strip retreat
 func _on_bike_setback_changed(left: bool, value: float) -> void:
-	_begin_edit()
-	if _selected_edge == -1:
-		_end_edit("bike.setback")
+	if not graph.edges.has(_selected_edge):
 		return
+	_begin_edit()
 	graph.set_bike_setback(_selected_edge, left, value)
-	_end_edit("bike.setback")
+	# The HUD commits once on release. Adjacent left/right drags are separate edits.
+	_end_edit("edit.bike_setback")
 
 
 # @AI:FN <=hud.lane_speed_changed -> RoadGraph.set_lane_speed ; 0 = no limit

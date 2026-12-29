@@ -8,7 +8,7 @@ extends Control
 # @AI:INVARIANT pure view: setters only store data and queue_redraw, no bus traffic
 # @AI:INVARIANT profile drag emits height_previewed per change and height_committed once on release
 # @AI:WHY one control two modes: plan and profile share the plate, grid and palette
-# @AI:WHY fixed pixels per metre: drag delta and drawn dot share one scale
+# @AI:WHY the profile scale adapts to steep grades and stays fixed through a drag
 
 signal height_previewed(at_b: bool, height_m: float)  # @AI:SIG emit=_drag_to ; connect=elevation_panel.gd:_on_height_previewed
 signal height_committed(at_b: bool, height_m: float)  # @AI:SIG emit=_release_drag ; connect=elevation_panel.gd:_on_height_committed
@@ -40,8 +40,8 @@ const JOINT_RADIUS := 7.0
 const JOINT_CORE_RADIUS := 3.0
 const PROFILE_DOT_RADIUS := 6.0
 const PROFILE_PIXELS_PER_METER := 10.0
-const PROFILE_TOP_PAD := 14.0
-const PROFILE_FLOOR_PAD := 10.0
+const PROFILE_TOP_PAD := 30.0
+const PROFILE_FLOOR_PAD := 25.0
 const DRAG_HIT_RADIUS := 14.0
 const JOINT_RATIOS: PackedFloat32Array = [0.265, 0.735]
 
@@ -51,9 +51,13 @@ var length_m := -1.0
 var height_a_m := 0.0
 var height_b_m := 0.0
 var slope_percent := 0.0
+var _alignment := PackedVector2Array()
+var _bounds := Rect2()
+var _stations := PackedFloat32Array()
 
 # @AI:VAR profile frame: anchor centres the drawn line, fixed while dragging
 var _anchor_height_m := 0.0
+var _drag_scale := PROFILE_PIXELS_PER_METER
 
 # @AI:VAR drag gesture: -1 idle, 0 = A dot, 1 = B dot; press values keep the drag absolute
 var _drag_at_b := -1
@@ -66,6 +70,9 @@ var _hover_at_b := -1
 # @AI:FN <=scene ready ; redraw on resize, profile mode takes mouse for dot dragging
 func _ready() -> void:
 	mouse_filter = Control.MOUSE_FILTER_STOP if mode == Mode.PROFILE else Control.MOUSE_FILTER_IGNORE
+	set_process_input(false)
+	if mode == Mode.PROFILE:
+		get_window().focus_exited.connect(_cancel_drag)
 	resized.connect(queue_redraw)
 	mouse_exited.connect(_on_mouse_exited)
 
@@ -73,7 +80,34 @@ func _ready() -> void:
 # @AI:FN <=elevation_panel.gd:_refresh ; selected edge length in metres, <= 0 shows "-- m"
 func set_length(length: float) -> void:
 	length_m = length
+	if length <= 0.0:
+		_alignment.clear()
+		_bounds = Rect2()
+		_stations = PackedFloat32Array()
 	queue_redraw()
+
+
+# 平面图按 A→B 方向旋转，纵断面沿同一条平面弧长展开。
+func set_alignment(points: PackedVector3Array, stations: PackedFloat32Array) -> void:
+	_alignment.clear()
+	_bounds = Rect2()
+	_stations = stations
+	if points.size() >= 2 and points.size() == stations.size() and stations[-1] > 0.0:
+		var axis := RoadGeometry.flat_normalized(points[-1] - points[0])
+		var side := RoadGeometry.lateral(axis)
+		for i in points.size():
+			if mode == Mode.PLAN:
+				var delta := points[i] - points[0]
+				var local := Vector2(delta.dot(axis), delta.dot(side))
+				_alignment.append(local)
+				_bounds = _bounds.expand(local)
+			else:
+				_alignment.append(Vector2(stations[i] / stations[-1], points[i].y))
+	queue_redraw()
+
+
+func is_curved() -> bool:
+	return _bounds.size.y > 0.001
 
 
 # @AI:FN <=elevation_panel.gd:_refresh ; end heights in metres plus the computed grade
@@ -121,31 +155,52 @@ func _draw_plate() -> void:
 # @AI:FN <=_draw ; plan alignment: road band, dashed centre line, A/B nodes, dimension line
 func _draw_plan() -> void:
 	var font := HudChromeStyle.bold_font(0.3)
-	var width := size.x
-	var height := size.y
-	var x_a := width * 38.0 / PLAN_SIZE.x
-	var x_b := width - x_a
-	var y_center := height * 80.0 / PLAN_SIZE.y
-	draw_line(Vector2(x_a, y_center), Vector2(x_b, y_center), COLOR_ROAD_OUTER, 44.0)
-	draw_line(Vector2(x_a, y_center), Vector2(x_b, y_center), COLOR_ROAD_INNER, 36.0)
-	draw_dashed_line(Vector2(x_a, y_center), Vector2(x_b, y_center), COLOR_PURPLE, 2.0, 6.0)
-	# @AI:CONTEXT two decorative purple joints sit on the centre line, not editable handles
+	var x_a := size.x * 38.0 / PLAN_SIZE.x
+	var x_b := size.x - x_a
+	var y_center := size.y * 80.0 / PLAN_SIZE.y
+	var path := PackedVector2Array([Vector2(x_a, y_center), Vector2(x_b, y_center)])
+	if is_curved():
+		# 两轴等比缩放，保留反弯、折返和曲线实际弯向。
+		var zoom := minf((x_b - x_a) / maxf(_bounds.size.x, 0.001), (size.y - 82.0) / _bounds.size.y)
+		var origin := size * 0.5 - _bounds.get_center() * zoom
+		path.resize(_alignment.size())
+		for i in path.size():
+			path[i] = origin + _alignment[i] * zoom
+		draw_polyline(path, COLOR_ROAD_OUTER, 31.0, true)
+		draw_polyline(path, COLOR_ROAD_INNER, 25.0, true)
+		var pixel_length := _stations[-1] * zoom
+		for dash in range(0, ceili(pixel_length), 12):
+			var start := _point_at(path, dash / pixel_length)
+			var end := _point_at(path, minf(1.0, (dash + 6.0) / pixel_length))
+			draw_line(start, end, COLOR_PURPLE, 2.0, true)
+	else:
+		draw_line(path[0], path[-1], COLOR_ROAD_OUTER, 44.0)
+		draw_line(path[0], path[-1], COLOR_ROAD_INNER, 36.0)
+		draw_dashed_line(path[0], path[-1], COLOR_PURPLE, 2.0, 6.0)
 	for ratio in JOINT_RATIOS:
-		var joint := Vector2(lerpf(x_a, x_b, ratio), y_center)
+		var joint := _point_at(path, ratio)
 		draw_circle(joint, JOINT_RADIUS, COLOR_PURPLE)
 		draw_circle(joint, JOINT_CORE_RADIUS, COLOR_NODE_INK)
-	draw_circle(Vector2(x_a, y_center), NODE_RADIUS, HudChromeStyle.COLOR_GREEN)
-	draw_circle(Vector2(x_b, y_center), NODE_RADIUS, HudChromeStyle.COLOR_GREEN)
-	_draw_text(font, "A", x_a, y_center + 5.0, 14, COLOR_NODE_INK)
-	_draw_text(font, "B", x_b, y_center + 5.0, 14, COLOR_NODE_INK)
-	_draw_text(font, "直线路段", width * 0.5, height * 36.0 / PLAN_SIZE.y, 13, COLOR_PURPLE)
-	_draw_dimension(font, x_a, x_b, height * 123.0 / PLAN_SIZE.y, _length_text())
+	draw_circle(path[0], NODE_RADIUS, HudChromeStyle.COLOR_GREEN)
+	draw_circle(path[-1], NODE_RADIUS, HudChromeStyle.COLOR_GREEN)
+	_draw_text(font, "A", path[0].x, path[0].y + 5.0, 14, COLOR_NODE_INK)
+	_draw_text(font, "B", path[-1].x, path[-1].y + 5.0, 14, COLOR_NODE_INK)
+	_draw_dimension(font, x_a, x_b, size.y - 13.0, _length_text())
+
+
+func _point_at(path: PackedVector2Array, ratio: float) -> Vector2:
+	if path.size() == 2:
+		return path[0].lerp(path[-1], ratio)
+	var station := ratio * _stations[-1]
+	var next := clampi(_stations.bsearch(station), 1, path.size() - 1)
+	var span := maxf(0.00001, _stations[next] - _stations[next - 1])
+	return path[next - 1].lerp(path[next], (station - _stations[next - 1]) / span)
 
 
 # @AI:FN <=_draw_plan ; dimension line with end ticks and the length label centred in the gap
 func _draw_dimension(font: Font, x_a: float, x_b: float, y: float, text: String) -> void:
 	var center := (x_a + x_b) * 0.5
-	var gap := 36.0
+	var gap := 8.0 + font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, 13).x * 0.5
 	draw_line(Vector2(x_a, y - 6.0), Vector2(x_a, y + 6.0), COLOR_DIM_TEXT, 1.4)
 	draw_line(Vector2(x_b, y - 6.0), Vector2(x_b, y + 6.0), COLOR_DIM_TEXT, 1.4)
 	draw_line(Vector2(x_a, y), Vector2(center - gap, y), COLOR_DIM_TEXT, 1.4)
@@ -171,16 +226,22 @@ func _profile_x_b() -> float:
 
 
 func _profile_y_mid() -> float:
-	return size.y * 69.0 / PROFILE_SIZE.y
+	return size.y * 0.5
 
 
 func _profile_y_floor() -> float:
 	return size.y * 118.0 / PROFILE_SIZE.y
 
 
-# @AI:FN <=_draw_profile ; fixed scale around the anchor, clamped inside the plate
+func _profile_scale() -> float:
+	if is_dragging():
+		return _drag_scale
+	var room := minf(_profile_y_mid() - PROFILE_TOP_PAD, _profile_y_floor() - PROFILE_FLOOR_PAD - _profile_y_mid())
+	return minf(PROFILE_PIXELS_PER_METER, maxf(1.0, room - 6.0) / maxf(absf(height_a_m - height_b_m) * 0.5, 0.01))
+
+
 func _profile_y(height_m: float) -> float:
-	var y := _profile_y_mid() - (height_m - _anchor_height_m) * PROFILE_PIXELS_PER_METER
+	var y := _profile_y_mid() - (height_m - _anchor_height_m) * _profile_scale()
 	return clampf(y, PROFILE_TOP_PAD, _profile_y_floor() - PROFILE_FLOOR_PAD)
 
 
@@ -194,17 +255,24 @@ func _draw_profile() -> void:
 	var y_a := _profile_y(height_a_m)
 	var y_b := _profile_y(height_b_m)
 	var y_floor := _profile_y_floor()
-	var area := PackedVector2Array([Vector2(x_a, y_a), Vector2(x_b, y_b), Vector2(x_b, y_floor), Vector2(x_a, y_floor)])
+	var line := PackedVector2Array([Vector2(x_a, y_a)])
+	if not is_dragging() and _alignment.size() > 2 and is_equal_approx(_alignment[0].y, height_a_m) and is_equal_approx(_alignment[-1].y, height_b_m):
+		for i in range(1, _alignment.size() - 1):
+			line.append(Vector2(lerpf(x_a, x_b, _alignment[i].x), _profile_y(_alignment[i].y)))
+	line.append(Vector2(x_b, y_b))
+	var area := line.duplicate()
+	area.append(Vector2(x_b, y_floor))
+	area.append(Vector2(x_a, y_floor))
 	draw_colored_polygon(area, COLOR_BLUE_FILL)
-	draw_line(Vector2(x_a, y_a), Vector2(x_b, y_b), COLOR_BLUE, 3.0, true)
+	draw_polyline(line, COLOR_BLUE, 3.0, true)
 	var active_at_b := _drag_at_b if _drag_at_b >= 0 else _hover_at_b
 	if active_at_b >= 0:
 		var active_point := Vector2(x_a, y_a) if active_at_b == 0 else Vector2(x_b, y_b)
 		draw_circle(active_point, PROFILE_DOT_RADIUS + 5.0, Color(COLOR_BLUE, 0.25))
 	draw_circle(Vector2(x_a, y_a), PROFILE_DOT_RADIUS, COLOR_BLUE)
 	draw_circle(Vector2(x_b, y_b), PROFILE_DOT_RADIUS, COLOR_BLUE)
-	_draw_text(font, "%.2f m" % height_a_m, x_a, maxf(y_a - 20.0, 16.0), 13, COLOR_BLUE)
-	_draw_text(font, "%.2f m" % height_b_m, x_b, maxf(y_b - 20.0, 16.0), 13, COLOR_BLUE)
+	_draw_text(font, "%.2f m" % height_a_m, maxf(x_a, 39.0), maxf(y_a - 18.0, 16.0), 13, COLOR_BLUE)
+	_draw_text(font, "%.2f m" % height_b_m, minf(x_b, width - 39.0), maxf(y_b - 18.0, 16.0), 13, COLOR_BLUE)
 	_draw_text(font, "%.1f%%" % slope_percent, width * 0.5, clampf((y_a + y_b) * 0.5 - 13.0, 26.0, y_floor - 6.0), 16, COLOR_LABEL)
 	_draw_text(font, "起点 A", x_a, height * 109.0 / PROFILE_SIZE.y, 13, COLOR_LABEL_SOFT)
 	_draw_text(font, "终点 B", x_b, height * 109.0 / PROFILE_SIZE.y, 13, COLOR_LABEL_SOFT)
@@ -228,13 +296,17 @@ func _gui_input(event: InputEvent) -> void:
 			var hit := _hit_dot(button.position)
 			if hit < 0:
 				return
+			_drag_scale = _profile_scale()
 			_drag_at_b = hit
+			set_process_input(true)
 			_drag_changed = false
 			_drag_press_y = button.position.y
 			_drag_press_height_m = height_b_m if hit == 1 else height_a_m
 			_set_hover(hit)
 			accept_event()
 		elif _drag_at_b >= 0:
+			if not is_equal_approx(button.position.y, _drag_press_y) or _drag_changed:
+				_drag_to(button.position.y)
 			_release_drag()
 			accept_event()
 	elif event is InputEventMouseMotion:
@@ -256,8 +328,8 @@ func _hit_dot(position: Vector2) -> int:
 
 # @AI:FN <=_gui_input ; drag maps pointer travel to metres at the shared profile scale
 func _drag_to(pointer_y: float) -> void:
-	var delta := (_drag_press_y - pointer_y) / PROFILE_PIXELS_PER_METER
-	var target := _clamp_drag_height(_drag_press_height_m + delta)
+	var delta := (_drag_press_y - pointer_y) / _drag_scale
+	var target := _drag_press_height_m if is_zero_approx(delta) else _clamp_drag_height(_drag_press_height_m + delta)
 	if _drag_at_b == 1:
 		if is_equal_approx(target, height_b_m):
 			return
@@ -275,8 +347,8 @@ func _drag_to(pointer_y: float) -> void:
 # @AI:FN <=_drag_to ; snap to the height step and keep the dragged dot inside the plate
 func _clamp_drag_height(value: float) -> float:
 	var mid_y := _profile_y_mid()
-	var low := _anchor_height_m - (_profile_y_floor() - PROFILE_FLOOR_PAD - mid_y) / PROFILE_PIXELS_PER_METER
-	var high := _anchor_height_m + (mid_y - PROFILE_TOP_PAD) / PROFILE_PIXELS_PER_METER
+	var low := _anchor_height_m - (_profile_y_floor() - PROFILE_FLOOR_PAD - mid_y) / _drag_scale
+	var high := _anchor_height_m + (mid_y - PROFILE_TOP_PAD) / _drag_scale
 	low = ceilf(maxf(low, HudStyle.HEIGHT_MIN) / HudStyle.HEIGHT_STEP) * HudStyle.HEIGHT_STEP
 	high = floorf(minf(high, HudStyle.HEIGHT_MAX) / HudStyle.HEIGHT_STEP) * HudStyle.HEIGHT_STEP
 	if high < low:
@@ -295,13 +367,29 @@ func _grade_percent() -> float:
 func _release_drag() -> void:
 	var at_b := _drag_at_b == 1
 	var height_m := height_b_m if at_b else height_a_m
-	var changed := _drag_changed
+	var changed := _drag_changed and not is_equal_approx(height_m, _drag_press_height_m)
 	_drag_at_b = -1
+	set_process_input(false)
 	_drag_changed = false
 	_anchor_height_m = (height_a_m + height_b_m) * 0.5
 	_set_hover(-1)
 	if changed:
 		height_committed.emit(at_b, height_m)
+
+
+func _input(event: InputEvent) -> void:
+	if event.is_action_pressed(&"cancel") or (event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_RIGHT):
+		_cancel_drag()
+		get_viewport().set_input_as_handled()
+
+
+func _cancel_drag() -> void:
+	if not is_dragging():
+		return
+	if _drag_changed:
+		height_previewed.emit(_drag_at_b == 1, _drag_press_height_m)
+	_drag_changed = false
+	_release_drag()
 
 
 # @AI:FN <=_gui_input, _release_drag ; hover cursor and tooltip on the profile dots
@@ -313,7 +401,7 @@ func _set_hover(index: int) -> void:
 	var cursor := Control.CURSOR_VSIZE if active else Control.CURSOR_ARROW
 	if mouse_default_cursor_shape != cursor:
 		mouse_default_cursor_shape = cursor
-	tooltip_text = "上下拖动调整高程" if active else ""
+	tooltip_text = "上下拖动调整高程，按 Esc 取消" if active else "上下拖动 A、B 端点调整高程"
 
 
 # @AI:FN <=mouse_exited ; leaving the plate clears hover state
@@ -325,6 +413,4 @@ func _on_mouse_exited() -> void:
 # @AI:FN <=visibility changed ; hiding the page aborts a live drag so state never sticks
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_VISIBILITY_CHANGED and not is_visible_in_tree() and _drag_at_b >= 0:
-		_drag_at_b = -1
-		_drag_changed = false
-		_set_hover(-1)
+		_cancel_drag()
