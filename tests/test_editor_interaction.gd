@@ -433,20 +433,17 @@ func _test_shape_drags(node: int, edge: int) -> void:
 		var curve_button := _app._road_overlay._handle_positions[4]
 		var node_button := _app._road_overlay._handle_positions[6]
 		var overlay := _app._road_overlay
+		var hit_diameter := overlay.HANDLE_HIT_RADIUS * 2.0
 		for i in overlay.HANDLE_COUNT:
-			_check(overlay._handle_positions[i].is_finite(), "selected road exposes every edit handle")
+			var center := overlay._handle_positions[i]
+			_check(center.is_finite() and overlay._pick_handle(center) == i, "selected road exposes every edit handle")
+			var corner := center + Vector2.ONE * (overlay.HANDLE_RADIUS - 1.0)
+			_check(overlay._pick_handle(corner) != i, "icon hit area follows the circular button")
 			for j in range(i):
-				_check(not overlay._handle_rect(i).grow(overlay.HANDLE_HIT_MARGIN).intersects(
-					overlay._handle_rect(j).grow(overlay.HANDLE_HIT_MARGIN)),
+				_check(center.distance_to(overlay._handle_positions[j]) > hit_diameter,
 					"road handle hit areas remain separate")
-		_check(_app._road_overlay._handle_rect(4).size != _app._road_overlay._handle_rect(2).size,
-			"curve and elevation controls have distinct sizes")
-		_check(not _app._road_overlay._handle_rect(6).intersects(_app._road_overlay._handle_rect(2).grow(4.0)),
-			"node and elevation controls do not overlap")
-		_check(not _app._road_overlay._handle_rect(7).intersects(_app._road_overlay._handle_rect(3).grow(4.0)),
-			"opposite node and elevation controls do not overlap")
-		_check(not _app._road_overlay._handle_rect(7).intersects(_app._road_overlay._handle_rect(6)),
-			"endpoint node controls do not overlap")
+		_check(overlay._handle_rect(4).size == overlay._handle_rect(2).size,
+			"curve and elevation use a consistent icon size")
 		_check(_app._road_overlay.curve_handle_at(camera, curve_button) == 0,
 			"curve control button is pickable")
 		_check(_app._road_overlay.node_handle_at(camera, node_button) == 0,

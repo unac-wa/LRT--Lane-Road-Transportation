@@ -5,26 +5,32 @@ extends Node3D
 #@ai:tags=gizmo,handle,overlay,projection,hover,drag,button
 # Screen-space handles point back to editable geometry, including when their buttons need extra room.
 const TINT := Color("#ff891e")
-const HANDLE_INK := Color("#211811")
-const WIDTH_BUTTON_SIZE := Vector2(42, 32)
-const HEIGHT_BUTTON_SIZE := Vector2(52, 34)
-const CURVE_BUTTON_SIZE := Vector2(50, 40)
-const NODE_BUTTON_SIZE := Vector2(40, 38)
+const NODE_TINT := Color("#58d8bb")
+const HEIGHT_TINT := Color("#62cbf5")
+const CURVE_TINT := Color("#bd98f4")
+const LOCK_TINT := Color("#a5aab2")
+const HANDLE_BG := Color("#17202a")
+const HANDLE_SHADOW := Color("#11151bcc")
+const HANDLE_RADIUS := 18.0
 const HANDLE_HIT_MARGIN := 4.0
+const HANDLE_HIT_RADIUS := HANDLE_RADIUS + HANDLE_HIT_MARGIN
+const ENDPOINT_RADIUS := 12.0
+const HANDLE_SPACING := 2.0 * HANDLE_HIT_RADIUS + 1.0
+const BADGE_CLEARANCE := HANDLE_HIT_RADIUS + ENDPOINT_RADIUS + 2.0
+const BADGE_SPACING := 2.0 * ENDPOINT_RADIUS + 4.0
 const PARAMETER_HANDLE_COUNT := 4
 const CURVE_A := 4
 const NODE_A := 6
 const HANDLE_COUNT := 8
 const FIELDS := [&"width", &"width", &"height_a", &"height_b"]
-const TITLES := ["路宽", "路宽", "起点标高", "终点标高", "起点曲线", "终点曲线", "起点节点", "终点节点"]
+const TITLES := ["调整路宽", "调整路宽", "A 点标高", "B 点标高", "A 点曲线", "B 点曲线", "移动 A 点", "移动 B 点"]
 const HANDLES_BY_PRIORITY := [6, 7, 2, 3, 4, 5, 0, 1]
 const CAPTION_SIZE := 15
 var _handle_anchors := PackedVector3Array()
 var _anchor_screens := PackedVector2Array()
 var _handle_positions := PackedVector2Array()
 var _handle_canvas := Control.new()
-var _handle_style := StyleBoxFlat.new()
-var _handle_active_style := StyleBoxFlat.new()
+var _caption_style := StyleBoxFlat.new()
 var _width_locked := false
 var _hovered := -1
 var _outline := ImmediateMesh.new()
@@ -68,15 +74,13 @@ func _ready() -> void:
 	_handle_canvas.draw.connect(_draw_handles)
 	_handle_canvas.hide()
 	add_child(_handle_canvas)
-	for style: StyleBoxFlat in [_handle_style, _handle_active_style]:
-		style.set_corner_radius_all(7)
-		style.set_border_width_all(1)
-		style.border_color = TINT
-		style.shadow_color = Color(0, 0, 0, 0.45)
-		style.shadow_size = 3
-		style.shadow_offset = Vector2(0, 2)
-	_handle_style.bg_color = Color("#25211e")
-	_handle_active_style.bg_color = Color("#ffac59")
+	_caption_style.set_corner_radius_all(7)
+	_caption_style.set_border_width_all(1)
+	_caption_style.border_color = Color("#39424e")
+	_caption_style.shadow_color = Color(0, 0, 0, 0.45)
+	_caption_style.shadow_size = 3
+	_caption_style.shadow_offset = Vector2(0, 2)
+	_caption_style.bg_color = Color("#151a20")
 	set_process(false)
 
 
@@ -95,6 +99,7 @@ func sync(curve: CurveSample, edge: RoadEdge, locked := false) -> void:
 	if dragging() or _shape_active >= 0:
 		return
 	if edge == null or curve == null or curve.points.size() < 2:
+		_hovered = -1
 		_handle_canvas.hide()
 		set_process(false)
 		return
@@ -210,52 +215,67 @@ func _project_handles(camera: Camera3D) -> void:
 		var anchor := _handle_anchors[index]
 		_anchor_screens[index] = camera.unproject_position(anchor) if camera != null and not camera.is_position_behind(anchor) else Vector2.INF
 	var bounds := Rect2(Vector2.ZERO, view_size).grow(-8.0)
+	var center_bounds := bounds.grow(-HANDLE_RADIUS)
 	var active := _active_handle()
+	if not center_bounds.has_area():
+		_handle_canvas.queue_redraw()
+		return
 	if active >= 0:
 		if _anchor_screens[active].is_finite():
 			var center := _anchor_screens[active] + _active_offset
 			if dragging() and active >= 2:
 				center = _button_origin + _screen_axis * (value - _start)
-			_handle_positions[active] = _fit_handle(center, _handle_size(active), bounds)
+			_handle_positions[active] = center.clamp(center_bounds.position, center_bounds.end)
 	else:
 		for index: int in HANDLES_BY_PRIORITY:
 			if _anchor_screens[index].is_finite() and bounds.grow(48.0).has_point(_anchor_screens[index]):
-				_handle_positions[index] = _place_handle(index, bounds)
+				_handle_positions[index] = _place_handle(index, center_bounds, bounds)
 	_handle_canvas.queue_redraw()
 
 
-func _place_handle(index: int, bounds: Rect2) -> Vector2:
+func _place_handle(index: int, center_bounds: Rect2, bounds: Rect2) -> Vector2:
 	var anchor := _anchor_screens[index]
-	var size := _handle_size(index)
+	var at_anchor := index < 2 or (index >= CURVE_A and index < NODE_A)
+	if at_anchor and center_bounds.has_point(anchor) and _can_place_handle(anchor, bounds):
+		return anchor
 	var direction := _preferred_direction(index)
-	for distance: float in [28.0, 52.0, 76.0, 102.0]:
-		for angle: float in [0.0, PI / 4.0, -PI / 4.0, PI / 2.0, -PI / 2.0, PI, 3.0 * PI / 4.0, -3.0 * PI / 4.0]:
-			var center := _fit_handle(anchor + direction.rotated(angle) * distance, size, bounds)
-			var rect := Rect2(center - size * 0.5, size)
-			if not bounds.encloses(rect):
-				continue
-			var overlaps := false
-			for other in HANDLE_COUNT:
-				if _handle_positions[other].is_finite() and rect.intersects(_handle_rect(other).grow(2.0 * HANDLE_HIT_MARGIN)):
-					overlaps = true
-					break
-			if not overlaps:
+	var first_distance := 26.0 if at_anchor else 44.0
+	for distance: float in [first_distance, 56.0, 78.0, 102.0]:
+		for angle: float in [0.0, PI / 4.0, -PI / 4.0, PI / 2.0, -PI / 2.0, 3.0 * PI / 4.0, -3.0 * PI / 4.0, PI]:
+			var center := (anchor + direction.rotated(angle) * distance).clamp(center_bounds.position, center_bounds.end)
+			if _can_place_handle(center, bounds):
 				return center
 	return Vector2.INF
 
 
-func _fit_handle(center: Vector2, size: Vector2, bounds: Rect2) -> Vector2:
-	return center.clamp(bounds.position + size * 0.5, bounds.end - size * 0.5)
+func _can_place_handle(center: Vector2, bounds: Rect2) -> bool:
+	for other: Vector2 in _handle_positions:
+		if other.is_finite() and center.distance_squared_to(other) < HANDLE_SPACING * HANDLE_SPACING:
+			return false
+	for endpoint in 2:
+		if _endpoint_badge_visible(endpoint, bounds):
+			var anchor := _anchor_screens[NODE_A + endpoint]
+			if center.distance_squared_to(anchor) < BADGE_CLEARANCE * BADGE_CLEARANCE:
+				return false
+	return true
+
+
+func _endpoint_badge_visible(endpoint: int, bounds: Rect2) -> bool:
+	var anchor := _anchor_screens[NODE_A + endpoint]
+	var other := _anchor_screens[NODE_A + 1 - endpoint]
+	return bounds.grow(-ENDPOINT_RADIUS).has_point(anchor) and anchor.distance_squared_to(other) >= BADGE_SPACING * BADGE_SPACING
 
 
 func _preferred_direction(index: int) -> Vector2:
-	if index < PARAMETER_HANDLE_COUNT:
+	if index < 2:
 		return _parameter_direction(index)
+	if index < CURVE_A:
+		return Vector2.DOWN
+	if index >= NODE_A:
+		return Vector2.UP
 	var chord := (_anchor_screens[NODE_A + 1] - _anchor_screens[NODE_A]).normalized()
 	if not chord.is_finite() or chord.is_zero_approx():
 		chord = Vector2.RIGHT
-	if index >= NODE_A:
-		return -chord if index == NODE_A else chord
 	return chord.orthogonal()
 
 
@@ -268,22 +288,13 @@ func _parameter_direction(index: int) -> Vector2:
 	return direction
 
 
-func _handle_size(index: int) -> Vector2:
-	if index < 2:
-		return WIDTH_BUTTON_SIZE
-	if index < CURVE_A:
-		return HEIGHT_BUTTON_SIZE
-	return CURVE_BUTTON_SIZE if index < NODE_A else NODE_BUTTON_SIZE
-
-
 func _handle_rect(index: int) -> Rect2:
-	var size := _handle_size(index)
-	return Rect2(_handle_positions[index] - size * 0.5, size)
+	return Rect2(_handle_positions[index] - Vector2.ONE * HANDLE_RADIUS, Vector2.ONE * (2.0 * HANDLE_RADIUS))
 
 
 func _pick_handle(screen: Vector2) -> int:
 	for index in HANDLE_COUNT:
-		if _handle_positions[index].is_finite() and _handle_rect(index).grow(HANDLE_HIT_MARGIN).has_point(screen):
+		if _handle_positions[index].is_finite() and screen.distance_squared_to(_handle_positions[index]) <= HANDLE_HIT_RADIUS * HANDLE_HIT_RADIUS:
 			return index
 	return -1
 
@@ -291,11 +302,18 @@ func _pick_handle(screen: Vector2) -> int:
 func _draw_handles() -> void:
 	var active := _active_handle()
 	var emphasized := active if active >= 0 else _hovered
-	if emphasized >= CURVE_A and emphasized < NODE_A:
-		_draw_tangent(emphasized)
+	if active < 0 and _anchor_screens[0].is_finite() and _anchor_screens[1].is_finite():
+		if _handle_positions[0].is_finite() or _handle_positions[1].is_finite():
+			var opacity := 0.9 if emphasized >= 0 and emphasized < 2 else 0.5
+			_handle_canvas.draw_line(_anchor_screens[0], _anchor_screens[1], Color(_handle_tint(0), opacity), 2.0, true)
+	for index in range(CURVE_A, NODE_A):
+		if _handle_positions[index].is_finite():
+			_draw_tangent(index, index == emphasized)
 	for index in HANDLE_COUNT:
 		if _handle_positions[index].is_finite():
 			_draw_leader(index, index == emphasized)
+	if active < 0:
+		_draw_endpoint_badges()
 	for index in HANDLE_COUNT:
 		if _handle_positions[index].is_finite():
 			_draw_handle(index, index == emphasized)
@@ -306,85 +324,96 @@ func _draw_handles() -> void:
 func _draw_leader(index: int, highlighted: bool) -> void:
 	var anchor := _anchor_screens[index]
 	var center := _handle_positions[index]
-	var color := TINT if highlighted else Color(TINT, 0.65)
-	_handle_canvas.draw_line(anchor, center, Color(0.10, 0.08, 0.06, 0.85), 3.5, true)
+	if anchor.distance_squared_to(center) < HANDLE_RADIUS * HANDLE_RADIUS:
+		return
+	var tint := _handle_tint(index)
+	var color := tint if highlighted else Color(tint, 0.65)
+	_handle_canvas.draw_line(anchor, center, HANDLE_SHADOW, 3.5, true)
 	_handle_canvas.draw_line(anchor, center, color, 1.5, true)
-	_handle_canvas.draw_circle(anchor, 3.5, Color(0.10, 0.08, 0.06))
-	_handle_canvas.draw_circle(anchor, 2.0, color)
+	_handle_canvas.draw_circle(anchor, 3.5, HANDLE_SHADOW, true, -1.0, true)
+	_handle_canvas.draw_circle(anchor, 2.0, color, true, -1.0, true)
 
 
-func _draw_tangent(index: int) -> void:
+func _draw_tangent(index: int, highlighted: bool) -> void:
 	var anchor := _anchor_screens[index]
 	var origin := _anchor_screens[NODE_A + index - CURVE_A]
 	if not origin.is_finite() or not anchor.is_finite():
 		return
-	_handle_canvas.draw_dashed_line(origin, anchor, Color(TINT, 0.85), 2.0, 7.0)
+	var opacity := 1.0 if highlighted else 0.7
+	_handle_canvas.draw_dashed_line(origin, anchor, Color(CURVE_TINT, opacity), 2.0, 7.0)
+
+
+func _draw_endpoint_badges() -> void:
+	var bounds := get_viewport().get_visible_rect().grow(-8.0)
+	var font := _handle_canvas.get_theme_default_font()
+	const FONT_SIZE := 14
+	var baseline := (font.get_ascent(FONT_SIZE) - font.get_descent(FONT_SIZE)) * 0.5
+	for endpoint in 2:
+		if not _endpoint_badge_visible(endpoint, bounds):
+			continue
+		var center := _anchor_screens[NODE_A + endpoint]
+		_handle_canvas.draw_circle(center, ENDPOINT_RADIUS, HANDLE_BG, true, -1.0, true)
+		_handle_canvas.draw_circle(center, ENDPOINT_RADIUS, TINT, false, 1.5, true)
+		var letter := "A" if endpoint == 0 else "B"
+		var width := font.get_string_size(letter, HORIZONTAL_ALIGNMENT_LEFT, -1, FONT_SIZE).x
+		_handle_canvas.draw_string(font, center + Vector2(-width * 0.5, baseline), letter, HORIZONTAL_ALIGNMENT_LEFT, -1, FONT_SIZE)
+
+
+func _handle_tint(index: int) -> Color:
+	if index >= NODE_A:
+		return NODE_TINT
+	if index >= CURVE_A:
+		return CURVE_TINT
+	if index >= 2:
+		return HEIGHT_TINT
+	return LOCK_TINT if _width_locked else TINT
 
 
 func _draw_handle(index: int, highlighted: bool) -> void:
-	var rect := _handle_rect(index)
-	var locked := index < 2 and _width_locked
-	var ink := HANDLE_INK if highlighted and not locked else TINT
-	_handle_canvas.draw_style_box(_handle_active_style if highlighted and not locked else _handle_style, rect)
+	var center := _handle_positions[index]
+	var tint := _handle_tint(index)
+	var fill := tint if highlighted else HANDLE_BG
+	var ink := HANDLE_BG if highlighted else tint
+	_handle_canvas.draw_circle(center + Vector2(0, 1), HANDLE_RADIUS + 2.0, HANDLE_SHADOW, true, -1.0, true)
+	_handle_canvas.draw_circle(center, HANDLE_RADIUS, fill, true, -1.0, true)
+	_handle_canvas.draw_circle(center, HANDLE_RADIUS - 0.8, tint, false, 1.8, true)
 	if index >= NODE_A:
-		_draw_node_handle(index - NODE_A, rect, ink)
-		return
-	if index >= CURVE_A:
-		_draw_curve_handle(index - CURVE_A, rect, ink)
-		return
-	if locked:
-		var center := rect.get_center()
+		_draw_double_arrow(center, Vector2.RIGHT, 9.0, ink)
+		_draw_double_arrow(center, Vector2.UP, 9.0, ink)
+	elif index >= CURVE_A:
+		_draw_curve_handle(center, ink)
+	elif index >= 2:
+		_draw_double_arrow(center, Vector2.UP, 9.0, ink)
+	elif _width_locked:
 		_handle_canvas.draw_arc(center + Vector2(0, -3), 4, PI, TAU, 12, ink, 2.0, true)
-		_handle_canvas.draw_rect(Rect2(center + Vector2(-7, -3), Vector2(14, 10)), ink, false, 2.0)
-		return
-	var elevation := index >= 2
-	var axis := _parameter_direction(index)
-	var center := rect.get_center() - (Vector2(8, 0) if elevation else Vector2.ZERO)
-	_handle_canvas.draw_line(center - axis * 9, center + axis * 9, ink, 2.0, true)
+		_handle_canvas.draw_rect(Rect2(center + Vector2(-6, -3), Vector2(12, 10)), ink, false, 2.0)
+	else:
+		var axis := _parameter_direction(index)
+		_draw_double_arrow(center, axis, 7.5, ink)
+		var cap := axis.orthogonal() * 5.5
+		for direction: Vector2 in [-axis, axis]:
+			var end := center + direction * 11.5
+			_handle_canvas.draw_line(end - cap, end + cap, ink, 2.0, true)
+
+
+func _draw_double_arrow(center: Vector2, axis: Vector2, half_length: float, ink: Color) -> void:
+	_handle_canvas.draw_line(center - axis * half_length, center + axis * half_length, ink, 2.0, true)
 	for direction: Vector2 in [-axis, axis]:
-		var tip := center + direction * 9
-		var base := tip - direction * 5
-		var side := direction.orthogonal() * 4
+		var tip := center + direction * half_length
+		var base := tip - direction * 4.5
+		var side := direction.orthogonal() * 3.5
 		_handle_canvas.draw_polyline(PackedVector2Array([base + side, tip, base - side]), ink, 2.0, true)
-	if elevation:
-		var font := _handle_canvas.get_theme_default_font()
-		var baseline := rect.get_center() + Vector2(3, (font.get_ascent(15) - font.get_descent(15)) * 0.5)
-		_handle_canvas.draw_string(font, baseline, "A" if index == 2 else "B", HORIZONTAL_ALIGNMENT_LEFT, -1, 15, ink)
 
 
-func _draw_curve_handle(index: int, rect: Rect2, ink: Color) -> void:
-	var center := rect.get_center() + Vector2(0, -3)
-	var direction := 1.0 if index == 0 else -1.0
+func _draw_curve_handle(center: Vector2, ink: Color) -> void:
+	var start := Vector2(-9, 7)
+	var end := Vector2(9, -7)
 	var points := PackedVector2Array()
-	for step in 13:
-		var t := float(step) / 12.0
-		var x := direction * lerpf(-13.0, 13.0, t)
-		var y := lerpf(7.0, -7.0, t)
-		y += sin(t * PI) * (5.0 if index == 0 else -5.0)
-		points.append(center + Vector2(x, y))
-	_handle_canvas.draw_polyline(points, ink, 2.2, true)
-	for t in [0.0, 0.5, 1.0]:
-		var position := points[roundi(t * 12.0)]
-		var radius := 3.4 if is_equal_approx(t, 0.5) else 2.4
-		_handle_canvas.draw_circle(position, radius, ink)
-	var font := _handle_canvas.get_theme_default_font()
-	_handle_canvas.draw_string(font, center + Vector2(-3.5, 17), "A" if index == 0 else "B",
-		HORIZONTAL_ALIGNMENT_LEFT, -1, 10, ink)
-
-
-func _draw_node_handle(index: int, rect: Rect2, ink: Color) -> void:
-	var center := rect.get_center() + Vector2(-5, 0)
-	var diamond := PackedVector2Array([
-		center + Vector2(0, -9), center + Vector2(9, 0),
-		center + Vector2(0, 9), center + Vector2(-9, 0)])
-	_handle_canvas.draw_colored_polygon(diamond, Color("#382617"))
-	diamond.append(diamond[0])
-	_handle_canvas.draw_polyline(diamond, ink, 2.0, true)
-	_handle_canvas.draw_line(center + Vector2(-3, 0), center + Vector2(3, 0), ink, 2.0, true)
-	_handle_canvas.draw_line(center + Vector2(0, -3), center + Vector2(0, 3), ink, 2.0, true)
-	var font := _handle_canvas.get_theme_default_font()
-	_handle_canvas.draw_string(font, center + Vector2(12, 4), "A" if index == 0 else "B",
-		HORIZONTAL_ALIGNMENT_LEFT, -1, 12, ink)
+	for step in 11:
+		points.append(center + start.bezier_interpolate(Vector2(4, 7), Vector2(-4, -7), end, step / 10.0))
+	_handle_canvas.draw_polyline(points, ink, 2.0, true)
+	for point: Vector2 in [start, end]:
+		_handle_canvas.draw_rect(Rect2(center + point - Vector2(2.5, 2.5), Vector2(5, 5)), ink)
 
 
 func _draw_caption(index: int) -> void:
@@ -433,9 +462,9 @@ func _draw_caption(index: int) -> void:
 			origin = candidate
 		if is_zero_approx(overlap):
 			break
-	_handle_canvas.draw_style_box(_handle_style, Rect2(origin, size))
-	_handle_canvas.draw_string(font, origin + Vector2(10, 18), title, HORIZONTAL_ALIGNMENT_LEFT, -1, CAPTION_SIZE, Color.WHITE)
-	_handle_canvas.draw_string(font, origin + Vector2(10, 37), hint, HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color("#e2d3c4"))
+	_handle_canvas.draw_style_box(_caption_style, Rect2(origin, size))
+	_handle_canvas.draw_string(font, origin + Vector2(10, 18), title, HORIZONTAL_ALIGNMENT_LEFT, -1, CAPTION_SIZE, _handle_tint(index))
+	_handle_canvas.draw_string(font, origin + Vector2(10, 37), hint, HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color("#e4e9f0"))
 
 
 func dragging() -> bool:
