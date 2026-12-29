@@ -23,6 +23,7 @@ var _inv_uv_scale := 1.0 / ASPHALT_UV_SCALE
 # @AI:VAR uv base point, XZ metres: one chunk origin keeps float32 uv precise at 16km
 var uv_origin := Vector2.ZERO
 
+var mid_detail: SurfaceBuilder
 var _verts := PackedVector3Array()
 var _normals := PackedVector3Array()
 var _uvs := PackedVector2Array()
@@ -72,6 +73,45 @@ func add_colored_tri(a: Vector3, b: Vector3, c: Vector3, normal: Vector3, color:
 	_colors.append(color)
 	_colors.append(color)
 	_colors.append(color)
+
+
+# Blender templates share one winding. Reserve once per module, not per face.
+func add_template(points: PackedVector3Array, indices: PackedInt32Array, colors: PackedColorArray, reverse: bool) -> void:
+	_fill_colors()
+	var dst := _reserve(indices.size())
+	_colors.resize(_verts.size())
+	var second := 2 if reverse else 1
+	var third := 3 - second
+	for face in colors.size():
+		var k := face * 3
+		var a := points[indices[k]]
+		var b := points[indices[k + second]]
+		var c := points[indices[k + third]]
+		var n := (c - a).cross(b - a)
+		if n.length_squared() < 1e-16:
+			continue
+		n = n.normalized()
+		_verts[dst] = a
+		_verts[dst + 1] = b
+		_verts[dst + 2] = c
+		_normals[dst] = n
+		_normals[dst + 1] = n
+		_normals[dst + 2] = n
+		var color := colors[face]
+		_colors[dst] = color
+		_colors[dst + 1] = color
+		_colors[dst + 2] = color
+		dst += 3
+	if dst < _verts.size():
+		_verts.resize(dst)
+		_normals.resize(dst)
+		_uvs.resize(dst)
+		_colors.resize(dst)
+	var box := AABB(points[0], Vector3.ZERO)
+	for point in points:
+		box = box.expand(point)
+	_bounds = _bounds.merge(box) if _has_bounds else box
+	_has_bounds = true
 
 
 func _fill_colors() -> void:

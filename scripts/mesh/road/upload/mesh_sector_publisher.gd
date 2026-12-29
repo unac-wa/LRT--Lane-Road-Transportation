@@ -404,7 +404,10 @@ func _compose_cell(layer: String, chunk_size: float, key: Vector2i) -> SurfaceBu
 			if not _chunk_owns(sector_index.part_slot[id], chunk_size, key):
 				continue
 			var layer_parts: Dictionary = bucket[id]
-			result.append_from(layer_parts.get(layer))
+			var part: SurfaceBuilder = layer_parts.get(layer)
+			if part != null and chunk_size >= SectorLod.CELL_MID and part.mid_detail != null:
+				part = part.mid_detail
+			result.append_from(part)
 	return result
 
 

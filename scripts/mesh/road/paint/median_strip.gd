@@ -3,6 +3,7 @@ extends RefCounted
 # Templates stay read-only across mesh workers. Both boundaries carry road elevation.
 const Template := preload("res://models/medians/median_template.gd")
 const URBAN := preload("res://models/medians/urban.res")
+const URBAN_SEAM := preload("res://models/medians/urban_seam.res")
 const URBAN_END := preload("res://models/medians/urban_end.res")
 const HIGHWAY := preload("res://models/medians/highway.res")
 const HIGHWAY_END := preload("res://models/medians/highway_end.res")
@@ -42,6 +43,7 @@ func build(kind: int, caps: bool) -> void:
 	var highway := kind == Lane.Kind.MEDIAN_HIGHWAY
 	var count := maxi(1, roundi(length / (3.0 if rail else 4.0)))
 	var step := length / count
+	_build_mid(kind)
 	if not rail:
 		_bed(caps)
 	for i in count:
@@ -51,6 +53,8 @@ func build(kind: int, caps: bool) -> void:
 			continue
 		if rail:
 			_place(HIGHWAY if highway else URBAN, start, step)
+			if not highway and i + 1 < count:
+				_place(URBAN_SEAM, start, step)
 			if caps and i == count - 1:
 				_place(HIGHWAY_END if highway else URBAN_END, start, step)
 		elif width >= 0.38:
@@ -98,15 +102,37 @@ func _place(model: Template, start: float, step: float, side := 0) -> void:
 			var scale := minf(1.0, width * 0.72 / (1.1 if model == SHRUB else 0.42))
 			y = (offset + p.y * scale) / width
 		points[j] = a.lerp(b, 0.5 + y) + (BED if plant else BASE) + Vector3.UP * p.z
-	var ids := model.indices
-	for face in model.colors.size():
-		var a := points[ids[face * 3]]
-		var b := points[ids[face * 3 + 1]]
-		var c := points[ids[face * 3 + 2]]
-		var normal := (b - a).cross(c - a)
-		if normal.length_squared() < 1e-16:
+	_builder.add_template(points, model.indices, model.colors, _normal_sign > 0.0)
+
+
+# Merged middle-distance cells only need the silhouette along the sampled path.
+func _build_mid(kind: int) -> void:
+	if _builder.mid_detail == null:
+		_builder.mid_detail = SurfaceBuilder.new()
+	var mid := _builder.mid_detail
+	var green := kind == Lane.Kind.MEDIAN_GREEN
+	var highway := kind == Lane.Kind.MEDIAN_HIGHWAY
+	var color := Color(0.012, 0.265, 0.117) if highway else Color(0.55, 0.59, 0.65)
+	if green:
+		color = Color(0.07, 0.155, 0.032)
+	var low := BASE if green else Vector3.UP * (0.46 if highway else 0.16)
+	var high := Vector3.UP * (0.55 if green else (0.8 if highway else 0.88))
+	for i in range(1, _distance.size()):
+		var a := _lo[i - 1]
+		var b := _lo[i]
+		var c := _hi[i]
+		var d := _hi[i - 1]
+		var across := ((d - a) + (c - b)).normalized()
+		if across == Vector3.ZERO or _distance[i] == _distance[i - 1]:
 			continue
-		_builder.add_colored_tri(a, b, c, normal.normalized() * _normal_sign, model.colors[face])
+		mid.add_colored_tri(a + low, b + low, b + high, -across, color)
+		mid.add_colored_tri(a + low, b + high, a + high, -across, color)
+		mid.add_colored_tri(d + low, c + low, c + high, across, color)
+		mid.add_colored_tri(d + low, c + high, d + high, across, color)
+		if b != c:
+			mid.add_colored_tri(a + high, b + high, c + high, Vector3.UP, color)
+		if a != d:
+			mid.add_colored_tri(a + high, c + high, d + high, Vector3.UP, color)
 
 
 func _bed(caps: bool) -> void:

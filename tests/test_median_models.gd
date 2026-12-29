@@ -54,7 +54,12 @@ func _ready() -> void:
 	if found.size() != 3 or outer_end < 10.0 or outer_end > 35.0 or not _narrow_bed():
 		get_tree().quit(1)
 		return
-	if not OS.get_cmdline_user_args().is_empty():
+	if not _check_posts() or not _check_lod(builder.publisher):
+		get_tree().quit(1)
+		return
+	if OS.get_cmdline_user_args().has("bench"):
+		_benchmark()
+	elif not OS.get_cmdline_user_args().is_empty():
 		await _preview(OS.get_cmdline_user_args()[0])
 	print("median models: ALL PASS")
 	get_tree().quit()
@@ -94,11 +99,79 @@ func _preview(folder: String) -> void:
 	camera.environment.ambient_light_energy = 0.55
 	camera.fov = 45
 	add_child(camera)
+	var viewport := get_viewport().get_viewport_rid()
+	RenderingServer.viewport_set_measure_render_time(viewport, true)
 	for i in KINDS.size():
 		var origin := Vector3(0, 0, 24 * i)
 		camera.position = origin + Vector3(0.3, 1.9 if i < 2 else 2.7, 3.2 if i < 2 else 4.2)
 		camera.look_at(origin + Vector3(5, 0.52, 0))
 		await RenderingServer.frame_post_draw
 		await RenderingServer.frame_post_draw
+		var samples: Array[float] = []
+		for frame in 35:
+			await RenderingServer.frame_post_draw
+			if frame >= 10:
+				samples.append(RenderingServer.viewport_get_measured_render_time_gpu(viewport))
+		samples.sort()
+		print("View ", i, " median GPU ms ", samples[12])
 		var img := get_viewport().get_texture().get_image()
 		img.save_png(folder.path_join("median%d.png" % i))
+
+
+func _benchmark() -> void:
+	var painter := MeshEdgePaint.new()
+	for kind: int in KINDS:
+		var width := 1.5 if kind == Lane.Kind.MEDIAN_GREEN else 0.25
+		var lo := PackedVector3Array([Vector3.ZERO, Vector3(120, 0, 0)])
+		var hi := PackedVector3Array([Vector3(0, 0, width), Vector3(120, 0, width)])
+		var builds: Array[int] = []
+		var uploads: Array[int] = []
+		var tris := 0
+		for repeat in 7:
+			var surface := SurfaceBuilder.new()
+			var start := Time.get_ticks_usec()
+			painter.build_median_strip_points(lo, hi, kind, surface, true)
+			var built := Time.get_ticks_usec()
+			var mesh := surface.build(null)
+			uploads.append(Time.get_ticks_usec() - built)
+			builds.append(built - start)
+			tris = mesh.surface_get_array_len(0) / 3
+		builds.sort()
+		uploads.sort()
+		print("BENCH 120m ", kind, " build_us=", builds[3], " upload_us=", uploads[3], " tris=", tris)
+
+
+func _check_posts() -> bool:
+	var surface := SurfaceBuilder.new()
+	MeshEdgePaint.new().build_median_strip_points(
+		PackedVector3Array([Vector3.ZERO, Vector3(9, 0, 0)]),
+		PackedVector3Array([Vector3(0, 0, 0.25), Vector3(9, 0, 0.25)]),
+		Lane.Kind.MEDIAN_RAIL, surface, true)
+	# The blue/white split is unique to the upright pickets. Count their two X faces.
+	var xs: Array[float] = []
+	for point in surface.triangles():
+		if absf(point.y - 0.3775) < 0.001 and not xs.has(point.x):
+			xs.append(point.x)
+	xs.sort()
+	var previous := 0.125
+	for i in range(0, xs.size() - 1, 2):
+		var center := (xs[i] + xs[i + 1]) * 0.5
+		if center - previous > 0.26:
+			return false
+		previous = center
+		if previous > 2.8 and previous < 3.0:
+			previous = 3.125
+		elif previous > 5.8 and previous < 6.0:
+			previous = 6.125
+	print("Urban pickets on 3 panels: ", xs.size() / 2)
+	return xs.size() == 76 and absf(8.875 - previous - 0.225) < 0.005
+
+
+func _check_lod(publisher: MeshSectorPublisher) -> bool:
+	for layer in [MeshContext.LAYER_MEDIAN_RAIL, MeshContext.LAYER_MEDIAN_GREEN]:
+		var near := publisher._compose_cell(layer, SectorLod.CELL_NEAR, Vector2i.ZERO)
+		var mid := publisher._compose_cell(layer, SectorLod.CELL_MID, Vector2i.ZERO)
+		print(layer, " near/mid triangles ", near._verts.size() / 3, "/", mid._verts.size() / 3)
+		if mid.is_empty() or mid._verts.size() >= near._verts.size() / 2:
+			return false
+	return true

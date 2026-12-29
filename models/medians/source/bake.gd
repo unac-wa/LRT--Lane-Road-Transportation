@@ -5,7 +5,10 @@ const Template := preload("res://models/medians/median_template.gd")
 
 
 func _init() -> void:
-	for id in ["urban", "urban_end", "highway", "highway_end", "hedge", "shrub"]:
+	var ids := OS.get_cmdline_user_args()
+	if ids.is_empty():
+		ids = PackedStringArray(["urban", "urban_end", "urban_seam", "highway", "highway_end", "hedge", "shrub"])
+	for id in ids:
 		var data: Array = JSON.parse_string(FileAccess.get_file_as_string(ROOT + "source/" + id + ".json"))
 		var mesh := Template.new()
 		for p: Array in data[0]:
