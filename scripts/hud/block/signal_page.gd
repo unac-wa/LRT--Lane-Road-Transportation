@@ -49,7 +49,7 @@ var _time_rejected := false
 
 # @AI:VAR lane descriptors omit volatile lamp state to keep rows stable across polls
 var _lanes: Array[Dictionary] = []
-var _lane_modes: Dictionary[String, OptionButton] = {}
+var _lane_rows: Dictionary[String, SignalLaneRow] = {}
 var _lane_lamps: Dictionary[String, Label] = {}
 var _monitor_rows: Dictionary[int, SignalMonitorRow] = {}
 
@@ -67,8 +67,9 @@ func build() -> void:
 	_phase_select.item_selected.connect(select_phase)
 	_add_phase.pressed.connect(add_phase)
 	_remove_phase.pressed.connect(remove_phase)
-	_phase_row.copy.pressed.connect(_on_copy_pressed)
-	_phase_row.paste.pressed.connect(_on_paste_pressed)
+	_phase_row.copy.pressed.connect(copy_timing)
+	_phase_row.paste.pressed.connect(paste_timing)
+	_phase_row.paste.disabled = true
 	_phase_row.save.pressed.connect(_on_save_pressed.bind(false))
 	_phase_row.save_plan.pressed.connect(save_plan)
 	for field in [_phase_row.red, _phase_row.yellow, _phase_row.green]:
@@ -222,7 +223,7 @@ func _rebuild_lane_rows() -> void:
 		if child != _lane_empty:
 			_lane_list.remove_child(child)
 			child.queue_free()
-	_lane_modes.clear()
+	_lane_rows.clear()
 	_lane_lamps.clear()
 	_lane_empty.visible = _lanes.is_empty()
 	var groups: Dictionary[int, SignalLaneGroup] = {}
@@ -264,14 +265,10 @@ func _add_lane_row(group: SignalLaneGroup, lane: Dictionary) -> void:
 		row.details.visible = true
 	_lane_lamps[key] = row.lamp
 
-	if wait.x > JunctionDesign.WaitKind.NONE and wait_valid and str(lane["kind"]) != "walk":
-		row.mode.add_item("只进区", SignalPlan.Mode.ENTER_WAIT)
-		row.mode.tooltip_text = "只进区允许车辆驶入待行区，并在第二道停车线等候放行"
-	elif wait.x > JunctionDesign.WaitKind.NONE:
-		row.mode.tooltip_text = "待行区无有效路径，请检查车道导向或交口空间"
-	# @AI:WHY selecting an already displayed fallback still records an explicit command
-	row.mode.get_popup().id_pressed.connect(_on_lane_mode_selected.bind(key))
-	_lane_modes[key] = row.mode
+	var walk: bool = lane.kind == "walk"
+	row.configure(walk, not walk and wait.x > JunctionDesign.WaitKind.NONE and wait_valid)
+	row.mode_selected.connect(_on_lane_mode_selected.bind(key))
+	_lane_rows[key] = row
 
 
 # @AI:FN <=_on_editor_changed ; phase selector rows are indexed directly by plan phases
@@ -314,44 +311,60 @@ func _fill_phase() -> void:
 func _fill_lane_modes() -> void:
 	for lane in _lanes:
 		var key := str(lane["key"])
-		var mode: OptionButton = _lane_modes[key]
-		var id := _draft.lane_mode(_phase_index, key, int(lane["arm"]))
-		var index := mode.get_item_index(id)
-		mode.select(maxi(index, 0))
+		_lane_rows[key].show_mode(_draft.lane_mode(_phase_index, key, int(lane["arm"])))
 
 
-# @AI:FN <=lane mode dropdown
+# @AI:FN <=lane command buttons
 func _on_lane_mode_selected(mode_id: int, key: String) -> void:
 	set_lane_mode(key, mode_id)
 
 
-# @AI:FN <=lane mode dropdown,map editor ; share the same commands as the inspector
+# @AI:FN <=lane command buttons,map editor ; share the same commands as the inspector
 func set_lane_mode(key: String, mode: int) -> void:
-	if current_phase() < 0 or not _lane_modes.has(key):
+	if current_phase() < 0 or not _lane_rows.has(key):
 		return
-	var option := _lane_modes[key]
-	var index := option.get_item_index(mode)
-	if index < 0:
+	var row := _lane_rows[key]
+	if not row.accepts(mode):
 		_error_label.text = "此车道无法使用该指令"
 		draft_changed.emit()
 		return
 	_draft.set_lane_mode(_phase_index, key, mode)
-	option.select(index)
+	row.show_mode(mode)
 	_mark_phase_changed()
 
 
+func set_group_mode(edge: int, kind: String, mode: int) -> void:
+	if current_phase() < 0 or kind not in ["motor", "bike"] or mode not in [SignalPlan.Mode.STOP, SignalPlan.Mode.GO]:
+		return
+	var count := 0
+	for lane in _lanes:
+		if lane.edge == edge and lane.kind == kind:
+			_draft.set_lane_mode(_phase_index, lane.key, mode)
+			_lane_rows[lane.key].show_mode(mode)
+			count += 1
+	if count > 0:
+		_mark_phase_changed("道路 #%d 的 %d 条%s已设为%s" % [
+			edge, count, "机动车道" if kind == "motor" else "非机动车道",
+			"放行" if mode == SignalPlan.Mode.GO else "停车"])
+
+
 # @AI:FN <=new phase button,map editor
-func add_phase() -> void:
+func add_phase(duplicate_current := false) -> void:
 	if _draft == null:
 		return
 	_phase_row.finish_input()
-	_draft.add_phase()
+	if duplicate_current and current_phase() >= 0:
+		_draft.phases.append(_draft.phases[_phase_index].duplicate(true))
+		_status_label.text = "已复制相位 %d 的配时和指令" % (_phase_index + 1)
+	else:
+		_draft.add_phase()
+		for lane in _lanes:
+			_draft.set_lane_mode(_draft.phases.size() - 1, lane.key, SignalPlan.Mode.STOP)
+		_status_label.text = "已新增相位，点击保存方案提交"
 	_phase_index = _draft.phases.size() - 1
-	for lane in _lanes:
-		_draft.set_lane_mode(_phase_index, lane.key, SignalPlan.Mode.STOP)
 	_phase_structure_dirty = true
+	_dirty_phases[_phase_index] = true
 	_error_label.text = ""
-	_status_label.text = "已新增相位，点击保存方案提交"
 	_refresh_phase_select()
 	_fill_phase()
 	draft_changed.emit()
@@ -382,15 +395,24 @@ func remove_phase() -> void:
 
 
 # @AI:FN <=copy timings button
-func _on_copy_pressed() -> void:
+func copy_timing() -> void:
+	if current_phase() < 0:
+		return
 	_phase_row.finish_input()
 	_clipboard = Vector3(_phase_row.red.get_value(), _phase_row.yellow.get_value(), _phase_row.green.get_value())
+	_phase_row.paste.disabled = false
+	_error_label.text = ""
 	_status_label.text = "已复制相位 %d 时长" % (_phase_index + 1)
+	draft_changed.emit()
+
+
+func can_paste_timing() -> bool:
+	return _clipboard.x >= 0.0
 
 
 # @AI:FN <=paste timings button
-func _on_paste_pressed() -> void:
-	if _clipboard.x < 0.0:
+func paste_timing() -> void:
+	if not can_paste_timing():
 		_error_label.text = "请先复制一个相位的时长"
 		draft_changed.emit()
 		return
@@ -422,10 +444,10 @@ func set_timing(green: float, yellow: float, red: float) -> void:
 
 
 # @AI:FN <=_on_time_changed,_on_lane_mode_selected
-func _mark_phase_changed() -> void:
+func _mark_phase_changed(status := "") -> void:
 	_sync_dirty_phase(_phase_index)
 	_error_label.text = ""
-	_status_label.text = ""
+	_status_label.text = status
 	_refresh_draft_actions()
 	draft_changed.emit()
 

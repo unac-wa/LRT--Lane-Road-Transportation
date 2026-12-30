@@ -85,7 +85,7 @@ func _ready() -> void:
 	get_window().focus_exited.connect(_cancel_pointer_gestures)
 	builder.mesh_rebuilt.connect(_sync_road_overlay)
 	builder.mesh_rebuilt.connect(_sync_ramp_results)
-	builder.set_signal_state_provider(sim_world.signal_state_for)
+	builder.set_signal_state_provider(sim_world.signal_state_for, sim_world.signal_deadline_for)
 	builder.mesh_rebuild_rejected.connect(func(reason: String) -> void: hud.set_info(reason))
 	_connect_hud()
 	hud.wait_controls_changed.connect(_on_wait_controls_changed)
@@ -225,9 +225,10 @@ func _process_frame(_delta: float) -> void:
 		if _walk_revision != sim_world.walking.revision:
 			_walk_revision = sim_world.walking.revision
 			_pedestrian_view.sync(sim_world.pedestrians)
+		builder.set_signal_clock(sim_world.signals.clock_seconds())
 		if _lamp_revision != sim_world.signals.lamp_revision:
+			builder.refresh_signal_states(sim_world.signals.lamp_changed_since.bind(_lamp_revision))
 			_lamp_revision = sim_world.signals.lamp_revision
-			builder.refresh_signal_states()
 		if perf_probe:
 			var sim_usec := Time.get_ticks_usec() - sim_start
 			_probe_sim_usec += sim_usec
@@ -372,12 +373,14 @@ func _refresh_build_ghost(hit: PointHit) -> void:
 		if edge >= 0:
 			hint = "路段 #%d · 落点时检查连接" % edge
 			level = BuildHint.Level.WARNING
+			if _snap_ramp_height and not origin.is_finite():
+				hint = "路段 #%d · 标高 %.2f m · 沿近侧车流选取另一端" % [edge, _preview_height_b]
 	if placement.ramp != null:
 		hint = _ramp_hint(placement, true)
 		level = BuildHint.Level.SNAP
 	if placement.start != null and placement.start.ramp != null:
 		var start_hint := _ramp_hint(placement.start, false)
-		hint = start_hint if hint.is_empty() else start_hint + " · " + hint
+		hint = start_hint if hint.is_empty() else start_hint + "\n" + hint
 		level = BuildHint.Level.SNAP
 	if not reason.is_empty():
 		var ramp_details := hint if placement.ramp != null or (placement.start != null and placement.start.ramp != null) else ""
@@ -392,7 +395,7 @@ func _refresh_build_ghost(hit: PointHit) -> void:
 	var snapped := placement.curb or placement.junction >= 0 or placement.node >= 0 or placement.edge >= 0
 	var caption := _build_step_caption(hit.point, snapped)
 	if not hint.is_empty():
-		caption += "  ·  " + hint
+		caption += ("\n" if hint.contains("\n") else "  ·  ") + hint
 	var camera := camera_rig.get_camera()
 	var labels: Array[Dictionary] = []
 	var centerline := PackedVector2Array()
@@ -470,10 +473,10 @@ func _ramp_hint(placement: BuildPlacement, at_b: bool) -> String:
 	if port.ramp_kind == RampPort.Kind.BIDIR:
 		method = "双向 · 近侧" + method
 	var end_name := "终点" if at_b else "起点"
-	var locked := "（已锁定）" if placement.ramp_locked else ""
-	var hint := "%s%s %s #%d · %.1f°" % [end_name, locked, method, port.main_edge, port.angle_deg]
+	var locked := " 已锁定" if placement.ramp_locked else ""
+	var hint := "%s #%d  %s  %.1f°%s" % [end_name, port.main_edge, method, port.angle_deg, locked]
 	if port.speed_lane:
-		hint += " · 目标 %.1f m / 可用 %.1f m" % [port.target_m, port.actual_m]
+		hint += "\n目标 %.1f m / 可用 %.1f m" % [port.target_m, port.actual_m]
 	return hint
 
 

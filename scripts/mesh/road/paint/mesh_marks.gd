@@ -1270,6 +1270,7 @@ func _traffic_specs_for(info: Dictionary[int, NodeInfo], nid: int) -> Array[Sign
 	if not node.is_junction() and (group == null or ctx.graph.junction_degree(rep) < 3):
 		return specs
 	var marked_crosswalk := node.is_junction() and ctx.graph.get_junction_crosswalk(nid)
+	var design := ctx.snap.design(rep) if ctx.snap != null else ctx.graph.get_junction_design(rep)
 	for arm in node.arms:
 		# @AI:WHY absorbed arms: a signal pole would stand inside the bridged hull mouth
 		if arm.absorbed:
@@ -1293,11 +1294,22 @@ func _traffic_specs_for(info: Dictionary[int, NodeInfo], nid: int) -> Array[Sign
 				continue
 			spec.lane_slots.append(slot)
 			spec.lane_kinds.append(lane.kind)
+			var turn := 0
+			var wait_kind := int(design.wait_for(arm.edge_id, slot).x) if design != null else JunctionDesign.WaitKind.NONE
+			if lane.kind == Lane.Kind.MOTOR and wait_kind == JunctionDesign.WaitKind.STRAIGHT:
+				spec.straight_wait_slots.append(slot)
+			var auto_left := lane.arrow == Lane.Arrow.AUTO and wait_kind == JunctionDesign.WaitKind.LEFT
+			if lane.arrow == Lane.Arrow.LEFT or auto_left:
+				turn = -1
+			elif lane.arrow == Lane.Arrow.RIGHT:
+				turn = 1
+			spec.lane_turns.append(turn)
 			spec.lane_offsets.append(JunctionDesignRules.right_offset(arm, centers[slot]))
 		var strips := edge.inbound_bike_strips(arm.at_a)
 		for strip in strips:
 			spec.lane_slots.append(strip)
 			spec.lane_kinds.append(Lane.Kind.BIKE)
+			spec.lane_turns.append(0)
 			spec.lane_offsets.append(JunctionDesignRules.right_offset(arm, strips[strip]))
 		if spec.lane_slots.is_empty() and not spec.has_crosswalk:
 			continue

@@ -1,6 +1,8 @@
 [gd_scene format=3]
 
 [sub_resource type="StyleBoxFlat" id="StyleBoxFlat_choice"]
+content_margin_left = 10.0
+content_margin_right = 10.0
 bg_color = Color(0.268941, 0.211153, 0.146765, 1)
 border_width_left = 1
 border_width_top = 1
@@ -14,7 +16,6 @@ corner_radius_bottom_left = 5
 
 [node name="SignalPhaseTab" type="Button"]
 custom_minimum_size = Vector2(0, 36)
-focus_mode = 0
 mouse_default_cursor_shape = 2
 theme_override_colors/font_pressed_color = Color(1, 0.64, 0.25, 1)
 theme_override_colors/font_hover_pressed_color = Color(1, 0.64, 0.25, 1)

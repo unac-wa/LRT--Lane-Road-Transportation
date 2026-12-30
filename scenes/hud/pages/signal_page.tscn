@@ -7,7 +7,18 @@
 script = ExtResource("1_page")
 theme_override_constants/separation = 8
 
-[node name="MapEdit" type="Button" parent="."]
+[node name="Padding" type="MarginContainer" parent="."]
+layout_mode = 2
+theme_override_constants/margin_left = 12
+theme_override_constants/margin_top = 10
+theme_override_constants/margin_right = 12
+theme_override_constants/margin_bottom = 10
+
+[node name="Content" type="VBoxContainer" parent="Padding"]
+layout_mode = 2
+theme_override_constants/separation = 8
+
+[node name="MapEdit" type="Button" parent="Padding/Content"]
 unique_name_in_owner = true
 custom_minimum_size = Vector2(0, 36)
 layout_mode = 2
@@ -15,9 +26,9 @@ disabled = true
 mouse_default_cursor_shape = 2
 theme_type_variation = &"PrimaryButton"
 tooltip_text = "打开路口平面图，按车道编辑信号相位和待行区"
-text = "在路口上编辑"
+text = "打开路口图  ·  J"
 
-[node name="Hint" type="Label" parent="."]
+[node name="Hint" type="Label" parent="Padding/Content"]
 unique_name_in_owner = true
 layout_mode = 2
 mouse_filter = 2
@@ -26,7 +37,7 @@ theme_override_font_sizes/font_size = 13
 text = "选择三岔及以上的路口"
 autowrap_mode = 3
 
-[node name="LivePhase" type="Label" parent="."]
+[node name="LivePhase" type="Label" parent="Padding/Content"]
 unique_name_in_owner = true
 visible = false
 layout_mode = 2
@@ -34,7 +45,7 @@ mouse_filter = 2
 theme_override_font_sizes/font_size = 13
 autowrap_mode = 3
 
-[node name="MonitorToggle" type="Button" parent="."]
+[node name="MonitorToggle" type="Button" parent="Padding/Content"]
 unique_name_in_owner = true
 custom_minimum_size = Vector2(0, 30)
 layout_mode = 2
@@ -44,18 +55,18 @@ toggle_mode = true
 text = "▸ 全部路口实时监控"
 alignment = 0
 
-[node name="MonitorBox" type="VBoxContainer" parent="."]
+[node name="MonitorBox" type="VBoxContainer" parent="Padding/Content"]
 unique_name_in_owner = true
 visible = false
 layout_mode = 2
 theme_override_constants/separation = 8
 
-[node name="MonitorList" type="VBoxContainer" parent="MonitorBox"]
+[node name="MonitorList" type="VBoxContainer" parent="Padding/Content/MonitorBox"]
 unique_name_in_owner = true
 layout_mode = 2
 theme_override_constants/separation = 8
 
-[node name="MonitorPlaceholder" type="Label" parent="MonitorBox"]
+[node name="MonitorPlaceholder" type="Label" parent="Padding/Content/MonitorBox"]
 unique_name_in_owner = true
 layout_mode = 2
 mouse_filter = 2
@@ -63,7 +74,7 @@ theme_override_colors/font_color = Color(0.52, 0.52, 0.55, 1)
 theme_override_font_sizes/font_size = 13
 text = "暂无已配置信号机的路口"
 
-[node name="DetailsToggle" type="Button" parent="."]
+[node name="DetailsToggle" type="Button" parent="Padding/Content"]
 unique_name_in_owner = true
 visible = false
 custom_minimum_size = Vector2(0, 30)
@@ -74,13 +85,13 @@ toggle_mode = true
 text = "▸ 详细配时与车道指令"
 alignment = 0
 
-[node name="Editor" type="VBoxContainer" parent="."]
+[node name="Editor" type="VBoxContainer" parent="Padding/Content"]
 unique_name_in_owner = true
 visible = false
 layout_mode = 2
 theme_override_constants/separation = 8
 
-[node name="CycleLabel" type="Label" parent="Editor"]
+[node name="CycleLabel" type="Label" parent="Padding/Content/Editor"]
 unique_name_in_owner = true
 layout_mode = 2
 mouse_filter = 2
@@ -89,18 +100,18 @@ theme_override_font_sizes/font_size = 16
 text = "周期 0.0 秒 · 0 个相位"
 autowrap_mode = 3
 
-[node name="PhaseTools" type="HBoxContainer" parent="Editor"]
+[node name="PhaseTools" type="HBoxContainer" parent="Padding/Content/Editor"]
 layout_mode = 2
 theme_override_constants/separation = 6
 
-[node name="PhaseSelect" type="OptionButton" parent="Editor/PhaseTools"]
+[node name="PhaseSelect" type="OptionButton" parent="Padding/Content/Editor/PhaseTools"]
 unique_name_in_owner = true
 custom_minimum_size = Vector2(0, 30)
 layout_mode = 2
 size_flags_horizontal = 3
 tooltip_text = "选择要编辑的相位"
 
-[node name="AddPhase" type="Button" parent="Editor/PhaseTools"]
+[node name="AddPhase" type="Button" parent="Padding/Content/Editor/PhaseTools"]
 unique_name_in_owner = true
 layout_mode = 2
 focus_mode = 0
@@ -108,7 +119,7 @@ theme_type_variation = &"GhostButton"
 theme_override_font_sizes/font_size = 13
 text = "新增相位"
 
-[node name="RemovePhase" type="Button" parent="Editor/PhaseTools"]
+[node name="RemovePhase" type="Button" parent="Padding/Content/Editor/PhaseTools"]
 unique_name_in_owner = true
 layout_mode = 2
 focus_mode = 0
@@ -116,11 +127,11 @@ theme_type_variation = &"GhostButton"
 theme_override_font_sizes/font_size = 13
 text = "删除相位"
 
-[node name="PhaseRow" parent="Editor" instance=ExtResource("2_phase")]
+[node name="PhaseRow" parent="Padding/Content/Editor" instance=ExtResource("2_phase")]
 unique_name_in_owner = true
 layout_mode = 2
 
-[node name="ErrorLabel" type="Label" parent="Editor"]
+[node name="ErrorLabel" type="Label" parent="Padding/Content/Editor"]
 unique_name_in_owner = true
 layout_mode = 2
 mouse_filter = 2
@@ -128,7 +139,7 @@ theme_override_colors/font_color = Color(1, 0.38, 0.3, 1)
 theme_override_font_sizes/font_size = 13
 autowrap_mode = 3
 
-[node name="Conflict" type="Label" parent="Editor"]
+[node name="Conflict" type="Label" parent="Padding/Content/Editor"]
 unique_name_in_owner = true
 visible = false
 layout_mode = 2
@@ -136,7 +147,7 @@ theme_override_colors/font_color = Color(1, 0.70, 0.25, 1)
 theme_override_font_sizes/font_size = 13
 autowrap_mode = 3
 
-[node name="StatusLabel" type="Label" parent="Editor"]
+[node name="StatusLabel" type="Label" parent="Padding/Content/Editor"]
 unique_name_in_owner = true
 layout_mode = 2
 mouse_filter = 2
@@ -144,36 +155,36 @@ theme_override_colors/font_color = Color(0.52, 0.52, 0.55, 1)
 theme_override_font_sizes/font_size = 13
 autowrap_mode = 3
 
-[node name="LaneSeparator" type="HSeparator" parent="Editor"]
+[node name="LaneSeparator" type="HSeparator" parent="Padding/Content/Editor"]
 layout_mode = 2
 
-[node name="LaneTitle" type="Label" parent="Editor"]
+[node name="LaneTitle" type="Label" parent="Padding/Content/Editor"]
 layout_mode = 2
 mouse_filter = 2
 theme_override_colors/font_color = Color(0.95, 0.55, 0.18, 1)
 theme_override_font_sizes/font_size = 14
 text = "车道信号"
 
-[node name="LaneHint" type="Label" parent="Editor"]
+[node name="LaneHint" type="Label" parent="Padding/Content/Editor"]
 layout_mode = 2
 mouse_filter = 2
 theme_override_colors/font_color = Color(0.52, 0.52, 0.55, 1)
 theme_override_font_sizes/font_size = 13
-text = "在交口页启用待行区后，用不同相位安排进区与放行。"
+text = "点击指令修改当前相位。待行区需分相位安排进区和放行。"
 autowrap_mode = 3
 
-[node name="LaneColumns" type="HBoxContainer" parent="Editor"]
+[node name="LaneColumns" type="HBoxContainer" parent="Padding/Content/Editor"]
 layout_mode = 2
 theme_override_constants/separation = 8
 
-[node name="LaneName" type="Label" parent="Editor/LaneColumns"]
+[node name="LaneName" type="Label" parent="Padding/Content/Editor/LaneColumns"]
 layout_mode = 2
 size_flags_horizontal = 3
 theme_override_colors/font_color = Color(0.70, 0.70, 0.73, 1)
 theme_override_font_sizes/font_size = 13
 text = "来向车道"
 
-[node name="LiveLamp" type="Label" parent="Editor/LaneColumns"]
+[node name="LiveLamp" type="Label" parent="Padding/Content/Editor/LaneColumns"]
 custom_minimum_size = Vector2(56, 0)
 layout_mode = 2
 theme_override_colors/font_color = Color(0.70, 0.70, 0.73, 1)
@@ -181,20 +192,20 @@ theme_override_font_sizes/font_size = 13
 text = "实时灯态"
 horizontal_alignment = 1
 
-[node name="PhaseMode" type="Label" parent="Editor/LaneColumns"]
-custom_minimum_size = Vector2(88, 0)
+[node name="PhaseMode" type="Label" parent="Padding/Content/Editor/LaneColumns"]
+custom_minimum_size = Vector2(182, 0)
 layout_mode = 2
 theme_override_colors/font_color = Color(0.70, 0.70, 0.73, 1)
 theme_override_font_sizes/font_size = 13
 text = "相位指令"
 horizontal_alignment = 1
 
-[node name="LaneList" type="VBoxContainer" parent="Editor"]
+[node name="LaneList" type="VBoxContainer" parent="Padding/Content/Editor"]
 unique_name_in_owner = true
 layout_mode = 2
 theme_override_constants/separation = 8
 
-[node name="LaneEmptyLabel" type="Label" parent="Editor/LaneList"]
+[node name="LaneEmptyLabel" type="Label" parent="Padding/Content/Editor/LaneList"]
 unique_name_in_owner = true
 visible = false
 layout_mode = 2

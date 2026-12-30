@@ -25,6 +25,7 @@ signal guide_toggled(node: int, pair: Vector4i)
 @onready var _hint: Label = %Hint
 @onready var _legend: HBoxContainer = %Legend
 @onready var _guide_toggle: Button = %GuideSwitch
+@onready var _quick_toggle: Button = %QuickToggle
 @onready var _guide_sidebar: VBoxContainer = %GuideSidebar
 @onready var _guide_status: Label = %GuideStatus
 @onready var _guide_instructions: Label = %GuideInstructions
@@ -94,6 +95,7 @@ func bind(page: HudSignalPage) -> void:
 	_enable.toggled.connect(_toggle_lights)
 	_crosswalks.toggled.connect(_toggle_crosswalks)
 	_guide_toggle.toggled.connect(_set_guide_mode)
+	_quick_toggle.toggled.connect(_set_quick_mode)
 	_guide_reset_source.pressed.connect(cancel_guide_selection)
 	%TracesSwitch.toggled.connect(canvas.set_traces)
 	%ZoomOutButton.pressed.connect(canvas.zoom.bind(false))
@@ -101,6 +103,11 @@ func bind(page: HudSignalPage) -> void:
 	%FitButton.pressed.connect(canvas.fit)
 	_add.pressed.connect(_change_phases.bind(true))
 	_remove.pressed.connect(_change_phases.bind(false))
+	%DuplicatePhase.pressed.connect(_change_phases.bind(true, true))
+	%CopyTiming.pressed.connect(_copy_timing)
+	%PasteTiming.pressed.connect(_paste_timing)
+	%GroupStop.pressed.connect(_set_group_mode.bind(SignalPlan.Mode.STOP))
+	%GroupGo.pressed.connect(_set_group_mode.bind(SignalPlan.Mode.GO))
 	_lane.item_selected.connect(_pick)
 	_modes[0].pressed.connect(_set_mode.bind(SignalPlan.Mode.STOP))
 	_modes[1].pressed.connect(_set_mode.bind(SignalPlan.Mode.GO))
@@ -113,7 +120,7 @@ func bind(page: HudSignalPage) -> void:
 	_reset.pressed.connect(_apply_controls.bind(PackedVector2Array()))
 	_road_field.value_changed.connect(_set_marking)
 	_channel_enabled.toggled.connect(_set_channel_enabled)
-	canvas.picked.connect(_pick)
+	canvas.picked.connect(_pick_on_map)
 	canvas.edit_curve.connect(_apply_controls)
 	canvas.edit_length.connect(_set_length)
 	canvas.hint_changed.connect(_hint_text)
@@ -176,6 +183,7 @@ func close(force := false) -> void:
 	if visible:
 		canvas.cancel_drag()
 		cancel_guide_selection()
+		_quick_toggle.set_pressed_no_signal(false)
 		hide()
 
 
@@ -194,8 +202,14 @@ func cancel_guide_selection() -> bool:
 
 func _set_guide_mode(enabled: bool) -> void:
 	_finish_input()
+	_quick_toggle.set_pressed_no_signal(false)
 	canvas.set_guide_mode(enabled)
 	_refresh()
+
+
+func _set_quick_mode(_enabled: bool) -> void:
+	_finish_input()
+	_hint_text("")
 
 
 func _toggle_guide(pair: Vector4i) -> void:
@@ -236,6 +250,17 @@ func _pick(index: int) -> void:
 	_refresh()
 
 
+func _pick_on_map(index: int) -> void:
+	if not _quick_toggle.button_pressed or canvas.draft == null or canvas.guide_mode:
+		_pick(index)
+		return
+	_finish_input()
+	canvas.selected = index
+	var row := _rows[index]
+	var mode := canvas.draft.lane_mode(canvas.phase, row.key, row.arm)
+	_page.set_lane_mode(row.key, SignalPlan.Mode.STOP if mode == SignalPlan.Mode.GO else SignalPlan.Mode.GO)
+
+
 func _change_kind(kind: int) -> void:
 	_finish_input()
 	var row := _rows[canvas.selected]
@@ -260,6 +285,35 @@ func _set_mode(mode: int) -> void:
 	_page.set_lane_mode(_rows[canvas.selected].key, mode)
 
 
+func _set_group_mode(mode: int) -> void:
+	_finish_input()
+	var row := _rows[canvas.selected]
+	_page.set_group_mode(row.edge, row.kind, mode)
+
+
+func _refresh_group(row: Dictionary) -> void:
+	var count := 0
+	for other in _rows:
+		if other.edge == row.edge and other.kind == row.kind:
+			count += 1
+	%GroupRow.visible = count > 1 and row.kind != "walk"
+	if %GroupRow.visible:
+		var scope := "%s · %d 条%s" % [row.edge_label, count, "机动车道" if row.kind == "motor" else "非机动车道"]
+		%GroupScope.text = scope
+		%GroupStop.tooltip_text = "仅将本相位的%s设为停车" % scope
+		%GroupGo.tooltip_text = "仅将本相位的%s设为放行" % scope
+
+
+func _copy_timing() -> void:
+	_finish_input()
+	_page.copy_timing()
+
+
+func _paste_timing() -> void:
+	_finish_input()
+	_page.paste_timing()
+
+
 func _set_time(_value: float) -> void:
 	_page.set_timing(_times[0].get_value(), _times[1].get_value(), _times[2].get_value())
 
@@ -270,10 +324,10 @@ func _save_plan() -> void:
 		_page.save_plan()
 
 
-func _change_phases(add: bool) -> void:
+func _change_phases(add: bool, duplicate_current := false) -> void:
 	_finish_input()
 	if add:
-		_page.add_phase()
+		_page.add_phase(duplicate_current)
 	else:
 		_page.remove_phase()
 
@@ -377,6 +431,9 @@ func _refresh() -> void:
 			_details.text = ""
 		_details.visible = not _details.text.is_empty()
 	var on := canvas.draft != null
+	_quick_toggle.visible = on and not guiding
+	if not on:
+		_quick_toggle.set_pressed_no_signal(false)
 	for control: Control in [_commands, _timing]:
 		control.visible = on
 	_save.visible = on and not guiding
@@ -393,6 +450,9 @@ func _refresh() -> void:
 		return
 	var plan := canvas.draft
 	var current := canvas.phase
+	%PasteTiming.disabled = not _page.can_paste_timing()
+	%CommandsTitle.text = "相位 %d · %s" % [current + 1, "行人指令" if walk else "车道指令"]
+	_refresh_group(row)
 	if not guiding:
 		_cycle.text = "周期 %.1f 秒" % plan.cycle_length()
 	_save.text = "保存方案 *" if _page.is_dirty() else "保存方案"
@@ -419,7 +479,7 @@ func _refresh() -> void:
 	_times[1].set_value(times.yellow)
 	_times[2].set_value(times.all_red)
 	var mode := plan.lane_mode(current, row.key, row.arm)
-	_modes[SignalPlan.Mode.ENTER_WAIT].visible = row.wait_valid
+	_modes[SignalPlan.Mode.ENTER_WAIT].visible = not walk and row.wait_valid and row.wait.x > JunctionDesign.WaitKind.NONE
 	for i in _modes.size():
 		_modes[i].set_pressed_no_signal(i == mode)
 	if row.kind == "walk":
@@ -475,6 +535,8 @@ func _hint_text(value: String) -> void:
 		_hint.text = value
 	elif canvas.guide_mode:
 		_hint.text = "点击进口车道" if canvas.guide_source_index() < 0 else "点击 ＋ / − 编辑出口  ·  Esc 取消进口选择"
+	elif _quick_toggle.button_pressed and canvas.draft != null:
+		_hint.text = "点击车道或斑马线切换停车与放行"
 	elif not _rows.is_empty() and _rows[canvas.selected].get("path") != null:
 		_hint.text = "蓝点调整曲线  ·  橙线调整待行长度"
 	else:

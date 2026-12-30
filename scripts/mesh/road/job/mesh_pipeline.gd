@@ -365,7 +365,7 @@ func _custom_links_touched() -> bool:
 
 
 # @AI:FN <=_step_rebuild DETAIL ; junction reps whose info this job refreshed
-# @AI:WHY scoped: paint, decal and delete jobs carry no junction change, the cached traffic stays
+# A lane arrow edit also updates its signal face, without rebuilding road geometry.
 func _traffic_scope() -> PackedInt32Array:
 	var scope := PackedInt32Array()
 	if job.all:
@@ -374,6 +374,12 @@ func _traffic_scope() -> PackedInt32Array:
 		_add_traffic_rep(scope, nid)
 	for nid in job.face_nodes:
 		_add_traffic_rep(scope, nid)
+	if job.decal:
+		for eid in _arrow_decal_scope():
+			var edge := ctx.snap_edge(eid)
+			if edge != null:
+				_add_traffic_rep(scope, edge.a)
+				_add_traffic_rep(scope, edge.b)
 	return scope
 
 

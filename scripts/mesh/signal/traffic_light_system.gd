@@ -3,12 +3,24 @@ extends Node3D
 
 const SIGNAL_VIEW_END := 900.0
 const SIGNAL_VIEW_END_MARGIN := 64.0
-const POLE_WIDTH := 0.16
 const ARM_HEIGHT := 5.55
-const POLE_HEIGHT := 5.72
-const CROSSWALK_POLE_HEIGHT := 2.45
+const LENS_FRONT := 0.135
+const LENS_VIEW_END := 320.0
+const CAR := preload("res://models/streets/signal_car.res")
+const BIKE := preload("res://models/streets/signal_bike.res")
+const WALK := preload("res://models/streets/signal_walk.res")
+const MAST := preload("res://models/streets/signal_mast.res")
+const POST := preload("res://models/streets/signal_post.res")
+const ARM := preload("res://models/streets/signal_arm.res")
+const WAIT_BOARD := preload("res://models/streets/signal_wait.res")
+const LED := preload("res://models/streets/signal_led.gdshader")
+const STOP_ICON := preload("res://models/streets/signal_stop.res")
+const STRIDE_ICON := preload("res://models/streets/signal_stride.res")
+const CYCLE_ICON := preload("res://models/streets/signal_cycle.res")
 const VEHICLE_HEAD_HEIGHT := 4.98
-const PEDESTRIAN_HEAD_HEIGHT := 1.98
+const PEDESTRIAN_HEAD_HEIGHT := 2.33
+const PEDESTRIAN_POST_HEIGHT := 2.80
+const PEDESTRIAN_POST_MESH_HEIGHT := 2.45
 
 
 class Approach:
@@ -18,24 +30,33 @@ class Approach:
 	var right_pole: MeshInstance3D
 	var left_pole: MeshInstance3D
 	var arm: MeshInstance3D
+	var other_arm: MeshInstance3D
 	var lanes: Array[SignalUnit] = []
 	var pedestrians: Array[SignalUnit] = []
 
 
 var _approaches: Dictionary[Vector2i, Approach] = {}
 var _state_provider: Callable
+var _deadline_provider: Callable
 var _box_mesh: BoxMesh
-var _lamp_mesh: CylinderMesh
-var _metal: StandardMaterial3D
-var _housing: StandardMaterial3D
+var _top_mesh: QuadMesh
+var _display_mesh: QuadMesh
+var _amber_mesh: QuadMesh
+var _display := ShaderMaterial.new()
+var _clock := 0.0
 var _lit: Array[StandardMaterial3D] = []
-var _dark: Array[StandardMaterial3D] = []
-var _off: StandardMaterial3D
 
 
-func set_signal_state_provider(provider: Callable) -> void:
+func set_signal_state_provider(provider: Callable, deadline: Callable = Callable()) -> void:
 	_state_provider = provider
+	_deadline_provider = deadline
 	refresh_states()
+
+
+func set_signal_clock(seconds: float) -> void:
+	if seconds != _clock:
+		_clock = seconds
+		_display.set_shader_parameter(&"sim_seconds", seconds)
 
 
 func rebuild(specs: Array[SignalSpec]) -> void:
@@ -64,34 +85,25 @@ func _ensure_resources() -> void:
 		return
 	_box_mesh = BoxMesh.new()
 	_box_mesh.size = Vector3.ONE
-	_lamp_mesh = CylinderMesh.new()
-	_lamp_mesh.top_radius = 0.5
-	_lamp_mesh.bottom_radius = 0.5
-	_lamp_mesh.height = 1.0
-	_lamp_mesh.radial_segments = 16
-	_metal = StandardMaterial3D.new()
-	_metal.albedo_color = Color(0.44, 0.46, 0.48)
-	_metal.metallic = 0.45
-	_metal.roughness = 0.4
-	_housing = StandardMaterial3D.new()
-	_housing.albedo_color = Color(0.11, 0.12, 0.13)
-	_housing.metallic = 0.2
-	_housing.roughness = 0.45
-	_off = _lamp_material(SignalUnit.color_for(SignalUnit.State.OFF), false)
+	_top_mesh = QuadMesh.new()
+	_top_mesh.size = Vector2(0.22, 0.061)
+	_display.shader = LED
+	_display.set_shader_parameter(&"sim_seconds", _clock)
+	_display_mesh = QuadMesh.new()
+	_display_mesh.size = Vector2(0.24, 0.51)
+	_display_mesh.material = _display
+	_amber_mesh = QuadMesh.new()
+	_amber_mesh.size = Vector2(0.24, 0.24)
+	_amber_mesh.material = _display
 	for state in SignalUnit.STATE_COUNT:
 		var color := SignalUnit.color_for(state)
-		_lit.append(_lamp_material(color, true))
-		_dark.append(_lamp_material(color.darkened(0.86), false))
-
-
-func _lamp_material(color: Color, glowing: bool) -> StandardMaterial3D:
-	var material := StandardMaterial3D.new()
-	material.albedo_color = color
-	material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	material.emission_enabled = glowing
-	material.emission = color
-	material.emission_energy_multiplier = 2.4 if glowing else 0.0
-	return material
+		var material := StandardMaterial3D.new()
+		material.albedo_color = color
+		material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		material.emission_enabled = true
+		material.emission = color
+		material.emission_energy_multiplier = 2.4
+		_lit.append(material)
 
 
 func _build_approach(spec: SignalSpec) -> Approach:
@@ -101,18 +113,24 @@ func _build_approach(spec: SignalSpec) -> Approach:
 	add_child(root)
 	approach.root = root
 	if not spec.lane_slots.is_empty():
-		var rig := Node3D.new()
+		var rig := _make_part(root, MAST)
 		rig.name = "VehicleSignals"
-		root.add_child(rig)
 		approach.vehicle_rig = rig
-		_make_box(rig, Vector3(POLE_WIDTH, POLE_HEIGHT, POLE_WIDTH), Vector3(0.0, POLE_HEIGHT * 0.5, 0.0), _metal)
-		approach.arm = _make_box(rig, Vector3(1.0, 0.12, 0.12), Vector3(0.0, ARM_HEIGHT, 0.0), _metal)
+		approach.arm = _make_part(rig, ARM)
+		approach.arm.position.y = ARM_HEIGHT
 		for i in spec.lane_slots.size():
 			var bike := spec.lane_kinds[i] == Lane.Kind.BIKE
-			approach.lanes.append(_build_head(rig, "Lane_%d" % spec.lane_slots[i], bike, false))
+			var unit := _build_head(rig, "Lane_%d" % spec.lane_slots[i], bike, false)
+			if not bike and spec.lane_slots[i] in spec.straight_wait_slots:
+				unit.wait_board = _make_part(unit.root, WAIT_BOARD)
+				unit.wait_board.name = "StraightWaitBoard"
+			approach.lanes.append(unit)
 	if spec.has_crosswalk:
-		approach.right_pole = _make_box(root, Vector3(POLE_WIDTH, CROSSWALK_POLE_HEIGHT, POLE_WIDTH), Vector3(0.0, CROSSWALK_POLE_HEIGHT * 0.5, 0.0), _metal)
-		approach.left_pole = _make_box(root, Vector3(POLE_WIDTH, CROSSWALK_POLE_HEIGHT, POLE_WIDTH), Vector3(0.0, CROSSWALK_POLE_HEIGHT * 0.5, 0.0), _metal)
+		approach.right_pole = _make_part(root, POST)
+		approach.left_pole = _make_part(root, POST)
+		var post_scale := PEDESTRIAN_POST_HEIGHT / PEDESTRIAN_POST_MESH_HEIGHT
+		approach.right_pole.scale.y = post_scale
+		approach.left_pole.scale.y = post_scale
 		approach.pedestrians.append(_build_head(root, "CrosswalkRight", false, true))
 		approach.pedestrians.append(_build_head(root, "CrosswalkLeft", false, true))
 	return approach
@@ -120,36 +138,34 @@ func _build_approach(spec: SignalSpec) -> Approach:
 
 func _build_head(parent: Node3D, head_name: String, bike: bool, pedestrian: bool) -> SignalUnit:
 	var unit := SignalUnit.new()
-	var head := Node3D.new()
+	var head := _make_part(parent, WALK if pedestrian else (BIKE if bike else CAR))
 	head.name = head_name
-	parent.add_child(head)
 	unit.root = head
-	var housing_size := Vector3(0.42, 1.02, 0.24)
-	if bike:
-		housing_size = Vector3(0.73, 0.32, 0.22)
-	elif pedestrian:
-		housing_size = Vector3(0.38, 0.68, 0.22)
-	_make_box(head, housing_size, Vector3.ZERO, _housing)
 	unit.lamps.resize(SignalUnit.STATE_COUNT)
-	var front := housing_size.z * 0.5
-	var lens_size := 0.17 if bike else 0.23
-	var red := Vector3(0.0, 0.27, front)
-	var yellow := Vector3(0.0, 0.0, front)
-	var green := Vector3(0.0, -0.27, front)
-	if bike:
-		red = Vector3(-0.22, 0.0, front)
-		green = Vector3(0.22, 0.0, front)
-	elif pedestrian:
-		red.y = 0.16
-		green.y = -0.16
-	unit.lamps[SignalUnit.State.RED] = _make_lens(head, red, lens_size, SignalUnit.State.RED, pedestrian)
-	unit.lamps[SignalUnit.State.GREEN] = _make_lens(head, green, lens_size, SignalUnit.State.GREEN, pedestrian)
-	if not pedestrian:
-		unit.lamps[SignalUnit.State.YELLOW] = _make_lens(head, yellow, lens_size, SignalUnit.State.YELLOW, false)
-		var entry_state := SignalUnit.State.ENTER_WAIT_AREA
-		var entry_y := -0.12 if bike else -0.455
-		unit.lamps[entry_state] = _make_box(head, Vector3(0.29, 0.055, 0.025), Vector3(0.0, entry_y, front), _dark[entry_state], false)
-	unit.top = _make_part(head, _lamp_mesh, Vector3(0.25, 0.035, 0.25), Vector3(0.0, housing_size.y * 0.5 + 0.016, 0.0), _off, false)
+	var height := 0.51
+	if pedestrian:
+		height = 0.34
+		unit.lamps[SignalUnit.State.RED] = _make_light(head, STOP_ICON, Vector3(0.0, 0.16, LENS_FRONT))
+		unit.lamps[SignalUnit.State.GREEN] = _make_light(head, STRIDE_ICON, Vector3(0.0, -0.16, LENS_FRONT))
+	else:
+		var offset := Vector3(-0.22, 0.0, 0.0) if bike else Vector3(0.0, 0.27, 0.0)
+		if bike:
+			height = 0.16
+		for state in [SignalUnit.State.RED, SignalUnit.State.YELLOW, SignalUnit.State.GREEN]:
+			var pos := Vector3(0.0, 0.0, LENS_FRONT) + offset * (int(state) - SignalUnit.State.YELLOW)
+			var face := _amber_mesh if state == SignalUnit.State.YELLOW else _display_mesh
+			var lens := _make_light(head, CYCLE_ICON if bike else face, pos)
+			if not bike:
+				lens.position.y *= 0.5
+				lens.set_instance_shader_parameter(&"band", float(state - SignalUnit.State.YELLOW))
+			unit.lamps[state] = lens
+		var entry := _make_light(head, _box_mesh, Vector3(0.0, -0.118 if bike else -0.455, LENS_FRONT))
+		entry.scale = Vector3(0.28, 0.037, 0.006)
+		unit.lamps[SignalUnit.State.ENTER_WAIT_AREA] = entry
+	# Keep the top-down state indicator clear of the crossbar.
+	unit.top = _make_light(head, _top_mesh, Vector3(0.0, height + 0.005, 0.098))
+	unit.top.rotation.x = -PI * 0.5
+	unit.top.visibility_range_end = SIGNAL_VIEW_END
 	return unit
 
 
@@ -166,12 +182,29 @@ func _place_approach(approach: Approach, spec: SignalSpec) -> void:
 		for i in approach.lanes.size():
 			var x := spec.lane_offsets[i] - approach.vehicle_rig.position.x
 			var lane := approach.lanes[i]
+			var turn := spec.lane_turns[i] if i < spec.lane_turns.size() else 0
+			if lane.turn != turn and spec.lane_kinds[i] != Lane.Kind.BIKE:
+				lane.turn = turn
+				for state in 3:
+					lane.lamps[state].set_instance_shader_parameter(&"turn", float(turn))
 			var y := ARM_HEIGHT - 0.19 if spec.lane_kinds[i] == Lane.Kind.BIKE else VEHICLE_HEAD_HEIGHT
 			lane.root.position = Vector3(x, y, 0.0)
+			if lane.wait_board != null:
+				# Prefer the right side, but clear the mast on short cantilevers.
+				var offset := -0.99 if x < 0.0 and x > -1.75 else 0.99
+				lane.wait_board.position.x = offset
+				arm_min = minf(arm_min, x + offset - 0.36)
+				arm_max = maxf(arm_max, x + offset + 0.36)
 			arm_min = minf(arm_min, x - 0.2)
 			arm_max = maxf(arm_max, x + 0.2)
-		approach.arm.position.x = (arm_min + arm_max) * 0.5
-		approach.arm.scale.x = arm_max - arm_min
+		_place_arm(approach.arm, arm_min if arm_min < 0.0 else arm_max)
+		if arm_min < 0.0 and arm_max > 0.0:
+			if approach.other_arm == null:
+				approach.other_arm = _make_part(approach.vehicle_rig, ARM)
+			_place_arm(approach.other_arm, arm_max)
+		elif approach.other_arm != null:
+			approach.other_arm.queue_free()
+			approach.other_arm = null
 	if spec.has_crosswalk:
 		approach.right_pole.position.x = spec.right_pole
 		approach.left_pole.position.x = spec.left_pole
@@ -183,45 +216,55 @@ func _place_approach(approach: Approach, spec: SignalSpec) -> void:
 		left.rotation.y = PI * 0.5
 
 
+func _place_arm(arm: MeshInstance3D, reach: float) -> void:
+	arm.position = Vector3(reach * 0.5, ARM_HEIGHT, -0.25)
+	arm.rotation.y = PI if reach < 0.0 else 0.0
+	arm.scale.x = absf(reach)
+
+
 func _remove_approach(approach: Approach) -> void:
 	remove_child(approach.root)
 	approach.root.queue_free()
 
 
-func _make_lens(root: Node3D, pos: Vector3, size: float, color: int, square: bool) -> MeshInstance3D:
-	if square:
-		return _make_box(root, Vector3(size, size, 0.032), pos, _dark[color], false)
-	var lens := _make_part(root, _lamp_mesh, Vector3(size, 0.04, size), pos, _dark[color], false)
-	lens.rotation.x = PI * 0.5
-	return lens
+func _make_light(root: Node3D, mesh: Mesh, pos: Vector3) -> MeshInstance3D:
+	var light := _make_part(root, mesh)
+	light.visible = false
+	light.position = pos
+	light.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	light.visibility_range_end = LENS_VIEW_END
+	return light
 
 
-func _make_box(root: Node3D, size: Vector3, pos: Vector3, material: Material, shadow := true) -> MeshInstance3D:
-	return _make_part(root, _box_mesh, size, pos, material, shadow)
-
-
-func _make_part(root: Node3D, mesh: Mesh, size: Vector3, pos: Vector3, material: Material, shadow: bool) -> MeshInstance3D:
+func _make_part(root: Node3D, mesh: Mesh) -> MeshInstance3D:
 	var instance := MeshInstance3D.new()
 	instance.mesh = mesh
-	instance.scale = size
-	instance.position = pos
-	instance.material_override = material
-	if not shadow:
-		instance.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	instance.visibility_range_end = SIGNAL_VIEW_END
 	instance.visibility_range_end_margin = SIGNAL_VIEW_END_MARGIN
 	root.add_child(instance)
 	return instance
 
 
-func refresh_states() -> void:
+func refresh_states(changed: Callable = Callable()) -> void:
 	var has_provider := _state_provider.is_valid()
 	for key in _approaches:
+		if changed.is_valid() and not changed.call(key.x):
+			continue
 		var approach := _approaches[key]
 		var spec := approach.spec
 		for i in approach.lanes.size():
 			var state := int(_state_provider.call(spec.node_id, spec.edge_id, spec.lane_slots[i])) if has_provider else SignalUnit.State.OFF
-			_apply_state(approach.lanes[i], state)
+			var unit := approach.lanes[i]
+			_apply_state(unit, state)
+			if spec.lane_kinds[i] == Lane.Kind.BIKE:
+				continue
+			var deadline := -1.0
+			if _deadline_provider.is_valid() and state in [SignalUnit.State.RED, SignalUnit.State.GREEN]:
+				deadline = _deadline_provider.call(spec.node_id, spec.edge_id, spec.lane_slots[i])
+			if unit.deadline != deadline:
+				unit.deadline = deadline
+				unit.lamps[SignalUnit.State.RED].set_instance_shader_parameter(&"deadline", deadline)
+				unit.lamps[SignalUnit.State.GREEN].set_instance_shader_parameter(&"deadline", deadline)
 		if spec.has_crosswalk:
 			var state := int(_state_provider.call(spec.node_id, spec.edge_id, -1)) if has_provider else SignalUnit.State.OFF
 			for unit in approach.pedestrians:
@@ -232,13 +275,25 @@ func _apply_state(unit: SignalUnit, state: int) -> void:
 	if unit.state == state:
 		return
 	unit.state = state
+	if unit.wait_board != null:
+		var permission := 0.0
+		if state == SignalUnit.State.ENTER_WAIT_AREA:
+			permission = 1.0
+		elif state in [SignalUnit.State.RED, SignalUnit.State.YELLOW]:
+			permission = -1.0
+		unit.wait_board.set_instance_shader_parameter(&"permission", permission)
 	for color in SignalUnit.STATE_COUNT:
 		var lamp := unit.lamps[color]
 		if lamp == null:
 			continue
-		if color == SignalUnit.State.RED and state == SignalUnit.State.YELLOW and unit.lamps[state] == null:
-			lamp.material_override = _lit[state]
-			continue
-		var lit := color == state or (state == SignalUnit.State.ENTER_WAIT_AREA and color == SignalUnit.State.RED)
-		lamp.material_override = _lit[color] if lit else _dark[color]
-	unit.top.material_override = _lit[state] if state >= 0 and state < SignalUnit.STATE_COUNT else _off
+		# The static housing already includes the dark glass behind each light.
+		var walk_yellow := color == SignalUnit.State.RED and state == SignalUnit.State.YELLOW and unit.lamps[state] == null
+		var wait_red := color == SignalUnit.State.RED and state == SignalUnit.State.ENTER_WAIT_AREA
+		lamp.visible = color == state or wait_red or walk_yellow
+		if unit.wait_board != null and color == SignalUnit.State.ENTER_WAIT_AREA:
+			lamp.visible = false
+		if lamp.visible and lamp.mesh != _display_mesh and lamp.mesh != _amber_mesh:
+			lamp.material_override = _lit[state] if walk_yellow else _lit[color]
+	unit.top.visible = state >= 0 and state < SignalUnit.STATE_COUNT
+	if unit.top.visible:
+		unit.top.material_override = _lit[state]

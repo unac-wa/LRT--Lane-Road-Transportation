@@ -5,6 +5,10 @@
 [ext_resource type="Script" path="res://scripts/hud/widget/junction_canvas.gd" id="3_canvas"]
 [ext_resource type="Script" path="res://scripts/hud/widget/collapse_arrow.gd" id="4_arrow"]
 
+[ext_resource type="StyleBox" path="res://scenes/hud/rows/signal_stop.tres" id="choice_stop"]
+[ext_resource type="StyleBox" path="res://scenes/hud/rows/signal_go.tres" id="choice_go"]
+[ext_resource type="StyleBox" path="res://scenes/hud/rows/signal_wait.tres" id="choice_wait"]
+
 [sub_resource type="StyleBoxFlat" id="StyleBoxFlat_card"]
 content_margin_left = 12.0
 content_margin_top = 12.0
@@ -23,42 +27,6 @@ corner_radius_bottom_left = 6
 shadow_color = Color(0, 0, 0, 0.5)
 shadow_size = 12
 shadow_offset = Vector2(0, 4)
-
-[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_choice_stop"]
-bg_color = Color(0.268941, 0.174745, 0.191843, 1)
-border_width_left = 1
-border_width_top = 1
-border_width_right = 1
-border_width_bottom = 1
-border_color = Color(1, 0.47451, 0.454902, 1)
-corner_radius_top_left = 5
-corner_radius_top_right = 5
-corner_radius_bottom_right = 5
-corner_radius_bottom_left = 5
-
-[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_choice_wait"]
-bg_color = Color(0.131765, 0.253255, 0.311765, 1)
-border_width_left = 1
-border_width_top = 1
-border_width_right = 1
-border_width_bottom = 1
-border_color = Color(0.376471, 0.831373, 1, 1)
-corner_radius_top_left = 5
-corner_radius_top_right = 5
-corner_radius_bottom_right = 5
-corner_radius_bottom_left = 5
-
-[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_choice_go"]
-bg_color = Color(0.132627, 0.26102, 0.22549, 1)
-border_width_left = 1
-border_width_top = 1
-border_width_right = 1
-border_width_bottom = 1
-border_color = Color(0.380392, 0.866667, 0.607843, 1)
-corner_radius_top_left = 5
-corner_radius_top_right = 5
-corner_radius_bottom_right = 5
-corner_radius_bottom_left = 5
 
 [sub_resource type="StyleBoxFlat" id="StyleBoxFlat_choice_value"]
 bg_color = Color(0.268941, 0.211153, 0.146765, 1)
@@ -103,7 +71,7 @@ theme_override_constants/separation = 12
 
 [node name="Header" type="HBoxContainer" parent="Card/Stack"]
 layout_mode = 2
-theme_override_constants/separation = 16
+theme_override_constants/separation = 10
 
 [node name="Title" type="Label" parent="Card/Stack/Header"]
 unique_name_in_owner = true
@@ -122,6 +90,7 @@ vertical_alignment = 1
 mouse_filter = 2
 theme_override_colors/font_color = Color(0.627451, 0.627451, 0.627451, 1)
 theme_override_font_sizes/font_size = 15
+text_overrun_behavior = 3
 
 [node name="Live" type="Label" parent="Card/Stack/Header"]
 unique_name_in_owner = true
@@ -160,6 +129,7 @@ theme_override_constants/separation = 8
 unique_name_in_owner = true
 layout_mode = 2
 size_flags_horizontal = 3
+follow_focus = true
 vertical_scroll_mode = 0
 
 [node name="PhaseList" type="HBoxContainer" parent="Card/Stack/Phases/PhaseScroll"]
@@ -175,6 +145,15 @@ focus_mode = 0
 mouse_default_cursor_shape = 2
 theme_override_font_sizes/font_size = 15
 text = "新增相位"
+
+[node name="DuplicatePhase" type="Button" parent="Card/Stack/Phases"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 36)
+layout_mode = 2
+tooltip_text = "将当前相位的时长和全部车道指令复制到周期末尾"
+mouse_default_cursor_shape = 2
+theme_override_font_sizes/font_size = 15
+text = "复制相位"
 
 [node name="RemovePhase" type="Button" parent="Card/Stack/Phases"]
 unique_name_in_owner = true
@@ -198,6 +177,19 @@ size_flags_horizontal = 3
 layout_mode = 2
 theme_override_constants/h_separation = 8
 theme_override_constants/v_separation = 4
+
+[node name="QuickToggle" type="Button" parent="Card/Stack/Work/MapBox/Tools"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 36)
+layout_mode = 2
+mouse_default_cursor_shape = 2
+tooltip_text = "开启后，点击车道或斑马线直接切换当前相位的停车与放行。只进区请用右侧指令。"
+theme_override_colors/font_pressed_color = Color(1, 0.64, 0.25, 1)
+theme_override_colors/font_hover_pressed_color = Color(1, 0.64, 0.25, 1)
+theme_override_styles/pressed = SubResource("StyleBoxFlat_choice_value")
+theme_override_styles/hover_pressed = SubResource("StyleBoxFlat_choice_value")
+toggle_mode = true
+text = "点按切灯"
 
 [node name="GuideSwitch" type="Button" parent="Card/Stack/Work/MapBox/Tools"]
 unique_name_in_owner = true
@@ -313,7 +305,7 @@ vertical_alignment = 1
 mouse_filter = 2
 theme_override_colors/font_color = Color(1, 0.47451, 0.454902, 1)
 theme_override_font_sizes/font_size = 13
-text = "● 停车"
+text = "■ 停车"
 
 [node name="LegendWait" type="Label" parent="Card/Stack/Work/MapBox/Footer/Legend"]
 layout_mode = 2
@@ -321,7 +313,7 @@ vertical_alignment = 1
 mouse_filter = 2
 theme_override_colors/font_color = Color(0.376471, 0.831373, 1, 1)
 theme_override_font_sizes/font_size = 13
-text = "● 进入待行区"
+text = "◆ 进入待行区"
 
 [node name="LegendGo" type="Label" parent="Card/Stack/Work/MapBox/Footer/Legend"]
 layout_mode = 2
@@ -336,6 +328,7 @@ unique_name_in_owner = true
 custom_minimum_size = Vector2(354, 0)
 layout_mode = 2
 horizontal_scroll_mode = 0
+follow_focus = true
 
 [node name="Sidebar" type="VBoxContainer" parent="Card/Stack/Work/SidebarScroll"]
 layout_mode = 2
@@ -369,6 +362,7 @@ custom_minimum_size = Vector2(0, 39)
 layout_mode = 2
 tooltip_text = "也可直接点选图中的车道或斑马线"
 fit_to_longest_item = false
+clip_text = true
 
 [node name="Route" type="Label" parent="Card/Stack/Work/SidebarScroll/Sidebar"]
 unique_name_in_owner = true
@@ -388,6 +382,7 @@ theme_override_constants/separation = 7
 layout_mode = 2
 
 [node name="CommandsTitle" type="Label" parent="Card/Stack/Work/SidebarScroll/Sidebar/Commands"]
+unique_name_in_owner = true
 layout_mode = 2
 vertical_alignment = 1
 mouse_filter = 2
@@ -410,8 +405,8 @@ mouse_default_cursor_shape = 2
 theme_override_colors/font_pressed_color = Color(1, 0.47451, 0.454902, 1)
 theme_override_colors/font_hover_pressed_color = Color(1, 0.47451, 0.454902, 1)
 theme_override_font_sizes/font_size = 15
-theme_override_styles/pressed = SubResource("StyleBoxFlat_choice_stop")
-theme_override_styles/hover_pressed = SubResource("StyleBoxFlat_choice_stop")
+theme_override_styles/pressed = ExtResource("choice_stop")
+theme_override_styles/hover_pressed = ExtResource("choice_stop")
 toggle_mode = true
 text = "停车"
 
@@ -426,8 +421,8 @@ mouse_default_cursor_shape = 2
 theme_override_colors/font_pressed_color = Color(0.376471, 0.831373, 1, 1)
 theme_override_colors/font_hover_pressed_color = Color(0.376471, 0.831373, 1, 1)
 theme_override_font_sizes/font_size = 15
-theme_override_styles/pressed = SubResource("StyleBoxFlat_choice_wait")
-theme_override_styles/hover_pressed = SubResource("StyleBoxFlat_choice_wait")
+theme_override_styles/pressed = ExtResource("choice_wait")
+theme_override_styles/hover_pressed = ExtResource("choice_wait")
 toggle_mode = true
 text = "进入待行区"
 
@@ -442,10 +437,39 @@ mouse_default_cursor_shape = 2
 theme_override_colors/font_pressed_color = Color(0.380392, 0.866667, 0.607843, 1)
 theme_override_colors/font_hover_pressed_color = Color(0.380392, 0.866667, 0.607843, 1)
 theme_override_font_sizes/font_size = 15
-theme_override_styles/pressed = SubResource("StyleBoxFlat_choice_go")
-theme_override_styles/hover_pressed = SubResource("StyleBoxFlat_choice_go")
+theme_override_styles/pressed = ExtResource("choice_go")
+theme_override_styles/hover_pressed = ExtResource("choice_go")
 toggle_mode = true
 text = "放行"
+
+[node name="GroupRow" type="HBoxContainer" parent="Card/Stack/Work/SidebarScroll/Sidebar/Commands"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_constants/separation = 5
+
+[node name="GroupScope" type="Label" parent="Card/Stack/Work/SidebarScroll/Sidebar/Commands/GroupRow"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_colors/font_color = Color(0.74, 0.74, 0.76, 1)
+theme_override_font_sizes/font_size = 14
+autowrap_mode = 3
+
+[node name="GroupStop" type="Button" parent="Card/Stack/Work/SidebarScroll/Sidebar/Commands/GroupRow"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 32)
+layout_mode = 2
+mouse_default_cursor_shape = 2
+theme_override_font_sizes/font_size = 14
+text = "全停"
+
+[node name="GroupGo" type="Button" parent="Card/Stack/Work/SidebarScroll/Sidebar/Commands/GroupRow"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 32)
+layout_mode = 2
+mouse_default_cursor_shape = 2
+theme_override_font_sizes/font_size = 14
+text = "全放"
 
 [node name="Feedback" type="Label" parent="Card/Stack/Work/SidebarScroll/Sidebar"]
 unique_name_in_owner = true
@@ -464,13 +488,33 @@ theme_override_constants/separation = 7
 [node name="TimingSep" type="HSeparator" parent="Card/Stack/Work/SidebarScroll/Sidebar/Timing"]
 layout_mode = 2
 
-[node name="TimingTitle" type="Label" parent="Card/Stack/Work/SidebarScroll/Sidebar/Timing"]
+[node name="TimingHeader" type="HBoxContainer" parent="Card/Stack/Work/SidebarScroll/Sidebar/Timing"]
 layout_mode = 2
+
+[node name="TimingTitle" type="Label" parent="Card/Stack/Work/SidebarScroll/Sidebar/Timing/TimingHeader"]
+layout_mode = 2
+size_flags_horizontal = 3
 vertical_alignment = 1
 mouse_filter = 2
 theme_override_colors/font_color = Color(0.95, 0.95, 0.95, 1)
 theme_override_font_sizes/font_size = 16
 text = "相位时长（秒）"
+
+[node name="CopyTiming" type="Button" parent="Card/Stack/Work/SidebarScroll/Sidebar/Timing/TimingHeader"]
+unique_name_in_owner = true
+layout_mode = 2
+mouse_default_cursor_shape = 2
+theme_type_variation = &"GhostButton"
+theme_override_font_sizes/font_size = 14
+text = "复制时长"
+
+[node name="PasteTiming" type="Button" parent="Card/Stack/Work/SidebarScroll/Sidebar/Timing/TimingHeader"]
+unique_name_in_owner = true
+layout_mode = 2
+mouse_default_cursor_shape = 2
+theme_type_variation = &"GhostButton"
+theme_override_font_sizes/font_size = 14
+text = "粘贴时长"
 
 [node name="TimingRow" type="HBoxContainer" parent="Card/Stack/Work/SidebarScroll/Sidebar/Timing"]
 layout_mode = 2
@@ -626,7 +670,7 @@ text = "长度（米）"
 
 [node name="LengthField" type="LineEdit" parent="Card/Stack/Work/SidebarScroll/Sidebar/Waiting/LengthRow"]
 unique_name_in_owner = true
-custom_minimum_size = Vector2(108, 30)
+custom_minimum_size = Vector2(98, 30)
 layout_mode = 2
 tooltip_text = "直接输入数值\n按住左键左右拖动可调整"
 script = ExtResource("2_number")
@@ -708,7 +752,7 @@ theme_override_font_sizes/font_size = 15
 
 [node name="RoadField" type="LineEdit" parent="Card/Stack/Work/SidebarScroll/Sidebar/RoadBody/RoadRow"]
 unique_name_in_owner = true
-custom_minimum_size = Vector2(108, 30)
+custom_minimum_size = Vector2(98, 30)
 layout_mode = 2
 tooltip_text = "直接输入数值\n按住左键左右拖动可调整"
 script = ExtResource("2_number")
@@ -747,7 +791,7 @@ text = "宽度（米）"
 
 [node name="ChannelWidth" type="LineEdit" parent="Card/Stack/Work/SidebarScroll/Sidebar/RoadBody/Channel/ChannelRow/WidthColumn"]
 unique_name_in_owner = true
-custom_minimum_size = Vector2(108, 30)
+custom_minimum_size = Vector2(98, 30)
 layout_mode = 2
 tooltip_text = "直接输入数值\n按住左键左右拖动可调整"
 script = ExtResource("2_number")
@@ -770,7 +814,7 @@ text = "渐变长度（米）"
 
 [node name="ChannelTaper" type="LineEdit" parent="Card/Stack/Work/SidebarScroll/Sidebar/RoadBody/Channel/ChannelRow/TaperColumn"]
 unique_name_in_owner = true
-custom_minimum_size = Vector2(108, 30)
+custom_minimum_size = Vector2(98, 30)
 layout_mode = 2
 tooltip_text = "直接输入数值\n按住左键左右拖动可调整"
 script = ExtResource("2_number")
@@ -793,7 +837,7 @@ text = "安全岛（米）"
 
 [node name="ChannelIsland" type="LineEdit" parent="Card/Stack/Work/SidebarScroll/Sidebar/RoadBody/Channel/ChannelRow/IslandColumn"]
 unique_name_in_owner = true
-custom_minimum_size = Vector2(108, 30)
+custom_minimum_size = Vector2(98, 30)
 layout_mode = 2
 tooltip_text = "直接输入数值\n按住左键左右拖动可调整"
 script = ExtResource("2_number")

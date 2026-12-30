@@ -13,8 +13,11 @@ const STATE_COUNT := 4
 
 var root: Node3D
 var lamps: Array[MeshInstance3D] = []
+var wait_board: MeshInstance3D
 var top: MeshInstance3D
 var state: int = State.OFF
+var deadline := -1.0
+var turn := 0
 
 
 static func color_for(state_id: int) -> Color:

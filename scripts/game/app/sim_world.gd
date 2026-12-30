@@ -238,6 +238,14 @@ func save_signal_plan(node: int, plan: SignalPlan) -> bool:
 
 # Shared by the physical lamps and the selected-lane monitor.
 func signal_state_for(node: int, edge_id: int, slot: int) -> int:
+	return int(_read_signal(node, edge_id, slot, false))
+
+
+func signal_deadline_for(node: int, edge_id: int, slot: int) -> float:
+	return _read_signal(node, edge_id, slot, true)
+
+
+func _read_signal(node: int, edge_id: int, slot: int, deadline: bool) -> float:
 	if lanes == null or not signals.has_plan(node):
 		return SignalController.STATE_NONE
 	var arm := lanes._arm_of(node, edge_id)
@@ -249,7 +257,10 @@ func signal_state_for(node: int, edge_id: int, slot: int) -> int:
 		if lane_id < 0 or lanes.exit_node[lane_id] != node:
 			return SignalController.STATE_NONE
 		has_wait = lanes.wait_stop_of(lane_id) >= 0.0
-	return signals.lane_state(node, arm, SignalPlan.lane_key(edge_id, slot), has_wait)
+	var key := SignalPlan.lane_key(edge_id, slot)
+	if deadline:
+		return signals.lane_deadline(node, arm, key, has_wait)
+	return signals.lane_state(node, arm, key, has_wait)
 
 
 # @AI:FN <=HUD signal panel ; per junction lamp snapshot, ordered like _signal_nodes

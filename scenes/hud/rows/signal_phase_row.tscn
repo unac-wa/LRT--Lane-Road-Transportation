@@ -11,22 +11,22 @@ script = ExtResource("1_row")
 layout_mode = 2
 theme_override_constants/separation = 6
 
-[node name="RedField" type="VBoxContainer" parent="Timing"]
+[node name="GreenField" type="VBoxContainer" parent="Timing"]
 layout_mode = 2
 size_flags_horizontal = 3
 
-[node name="Label" type="Label" parent="Timing/RedField"]
+[node name="Label" type="Label" parent="Timing/GreenField"]
 layout_mode = 2
 mouse_filter = 2
-theme_override_colors/font_color = Color(1, 0.39, 0.34, 1)
+theme_override_colors/font_color = Color(0.3, 0.85, 0.4, 1)
 theme_override_font_sizes/font_size = 13
-text = "全红 / 秒"
+text = "绿灯 / 秒"
 
-[node name="Red" type="LineEdit" parent="Timing/RedField"]
+[node name="Green" type="LineEdit" parent="Timing/GreenField"]
 unique_name_in_owner = true
 custom_minimum_size = Vector2(58, 30)
 layout_mode = 2
-tooltip_text = "本相位结束后的全红时长，0–600 秒"
+tooltip_text = "绿灯时长，0–600 秒"
 script = ExtResource("2_number")
 min_value = 0.0
 max_value = 600.0
@@ -55,22 +55,22 @@ max_value = 600.0
 step = 1.0
 decimals = 1
 
-[node name="GreenField" type="VBoxContainer" parent="Timing"]
+[node name="RedField" type="VBoxContainer" parent="Timing"]
 layout_mode = 2
 size_flags_horizontal = 3
 
-[node name="Label" type="Label" parent="Timing/GreenField"]
+[node name="Label" type="Label" parent="Timing/RedField"]
 layout_mode = 2
 mouse_filter = 2
-theme_override_colors/font_color = Color(0.3, 0.85, 0.4, 1)
+theme_override_colors/font_color = Color(1, 0.39, 0.34, 1)
 theme_override_font_sizes/font_size = 13
-text = "绿灯 / 秒"
+text = "全红 / 秒"
 
-[node name="Green" type="LineEdit" parent="Timing/GreenField"]
+[node name="Red" type="LineEdit" parent="Timing/RedField"]
 unique_name_in_owner = true
 custom_minimum_size = Vector2(58, 30)
 layout_mode = 2
-tooltip_text = "绿灯时长，0–600 秒"
+tooltip_text = "本相位结束后的全红时长，0–600 秒"
 script = ExtResource("2_number")
 min_value = 0.0
 max_value = 600.0

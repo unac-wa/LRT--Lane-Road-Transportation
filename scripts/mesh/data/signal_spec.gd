@@ -12,15 +12,18 @@ var left_pole := 0.0
 var has_crosswalk := false
 var lane_slots := PackedInt32Array()
 var lane_kinds := PackedInt32Array()
+var straight_wait_slots := PackedInt32Array()
+var lane_turns := PackedInt32Array()
 var lane_offsets := PackedFloat32Array()
 
 
 func same_layout(other: SignalSpec) -> bool:
-	return has_crosswalk == other.has_crosswalk and lane_slots == other.lane_slots and lane_kinds == other.lane_kinds
+	return has_crosswalk == other.has_crosswalk and lane_slots == other.lane_slots and lane_kinds == other.lane_kinds \
+		and straight_wait_slots == other.straight_wait_slots
 
 
 func same_placement(other: SignalSpec) -> bool:
 	return pos.is_equal_approx(other.pos) and dir.is_equal_approx(other.dir) \
 		and vehicle_pole_pos.is_equal_approx(other.vehicle_pole_pos) \
 		and is_equal_approx(right_pole, other.right_pole) and is_equal_approx(left_pole, other.left_pole) \
-		and lane_offsets == other.lane_offsets
+		and lane_offsets == other.lane_offsets and lane_turns == other.lane_turns

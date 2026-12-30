@@ -1039,7 +1039,16 @@ func _on_inspector_footer_pressed(view: int) -> void:
 				HudSessionBus.info_changed.emit("请先选择一个道路预设")
 		Tab.ELEVATION:
 			show_tab(Tab.SURFACE)
-		Tab.JUNCTION, Tab.SIGNAL:
+		Tab.SIGNAL:
+			var draft := _signal_page.get_draft()
+			if draft != null and draft.node_id == _selected_junction:
+				_signal_page.save_plan()
+				HudSessionBus.info_changed.emit(_signal_page.feedback())
+			elif draft == null and has_junction_map():
+				open_junction_editor()
+			else:
+				HudSessionBus.info_changed.emit("请选择三岔及以上的路口")
+		Tab.JUNCTION:
 			HudJunctionBus.junction_apply_requested.emit()
 
 

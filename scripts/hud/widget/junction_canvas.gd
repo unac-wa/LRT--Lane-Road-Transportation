@@ -236,7 +236,7 @@ func _draw() -> void:
 		if Rect2(Vector2.ZERO, size).has_point(label_pos):
 			var active_edge: int = _guide_source.x if guide_mode else rows[selected].edge
 			var tint := ORANGE if row.edge == active_edge else HudStyle.COLOR_ROW_LABEL
-			_text(label_pos.clamp(Vector2(50, 10), size - Vector2(50, 10)), row.edge_label, tint, 15)
+			_text(label_pos.clamp(Vector2(55, 12), size - Vector2(55, 12)), row.edge_label, tint, 17)
 	if mouths.size() >= 3:
 		var hull := Geometry2D.convex_hull(mouths)
 		if hull.size() > 3:
@@ -463,16 +463,32 @@ func _draw_badge(i: int) -> void:
 	var row := rows[i]
 	var p := _badge(row)
 	var color := _color(row)
-	var radius := clampf(_scale() * row.width * 0.40, 10, 19)
+	var radius := clampf(_scale() * row.width * 0.40, 11, 19)
+	var mode := draft.lane_mode(phase, row.key, row.arm) if draft != null else -1
 	if i == selected or i == _hover:
-		draw_circle(p, radius + 4, Color.WHITE if selected == i else HudStyle.COLOR_MUTED, false, 2.0, true)
-	draw_circle(p, radius, color, true, -1, true)
+		_badge_shape(p, radius + 4, mode, Color.WHITE if selected == i else HudStyle.COLOR_MUTED)
+		_badge_shape(p, radius + 2, mode, INK)
+	_badge_shape(p, radius, mode, color)
 	var label := str(int(row.slot) + 1)
 	if row.kind == "walk":
 		label = "行"
 	elif row.kind == "bike":
 		label = "骑"
-	_text(p, label, INK, 14)
+	_text(p, label, INK, 16 if radius >= 14.0 else 13)
+
+
+# Repeat the legend's shapes so red and green are distinguishable without hue.
+func _badge_shape(p: Vector2, radius: float, mode: int, color: Color) -> void:
+	match mode:
+		SignalPlan.Mode.STOP:
+			var half := Vector2.ONE * radius * 0.86
+			draw_rect(Rect2(p - half, 2.0 * half), color)
+		SignalPlan.Mode.ENTER_WAIT:
+			var x := Vector2.RIGHT * radius * 1.12
+			var y := Vector2.DOWN * radius * 1.12
+			draw_colored_polygon(PackedVector2Array([p - x, p - y, p + x, p + y]), color)
+		_:
+			draw_circle(p, radius, color, true, -1, true)
 
 
 # Keep two independently draggable handles even when the control points coincide.

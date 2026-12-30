@@ -19,6 +19,7 @@ var _time := 0.0
 var revision := 0
 var lamp_revision := 0
 var _signatures: Dictionary[int, int] = {}
+var _lamp_updates: Dictionary[int, int] = {}
 
 
 # @AI:FN =>state_for ; advances the shared clock
@@ -29,6 +30,13 @@ func tick(delta: float) -> void:
 		if signature != _signatures[node_id]:
 			_signatures[node_id] = signature
 			lamp_revision += 1
+			_lamp_updates[node_id] = lamp_revision
+
+
+# Multiple simulation steps can run between two frames. An absent plan must
+# still be published so previously illuminated heads switch off.
+func lamp_changed_since(node_id: int, previous: int) -> bool:
+	return _lamp_updates.get(node_id, lamp_revision) > previous
 
 
 # @AI:FN <=FollowSystem ; phase timeline lookup, no per-frame allocation
@@ -40,15 +48,53 @@ func lane_state(node_id: int, arm_index: int, key: String, has_wait: bool) -> in
 	var signature := phase_signature(node_id)
 	if signature == SIG_NO_PLAN:
 		return STATE_NONE
-	var window := signature & 3
+	return _lane_window(_plans[node_id], signature >> 2, signature & 3, arm_index, key, has_wait)
+
+
+func _lane_window(plan: SignalPlan, phase: int, window: int, arm_index: int, key: String, has_wait: bool) -> int:
 	if window >= SignalPlan.State.RED:
 		return SignalPlan.State.RED
-	var mode := _plans[node_id].lane_mode(signature >> 2, key, arm_index)
+	var mode := plan.lane_mode(phase, key, arm_index)
 	if mode == SignalPlan.Mode.GO:
 		return window
 	if mode == SignalPlan.Mode.ENTER_WAIT and has_wait and window == SignalPlan.State.GREEN:
 		return SignalPlan.State.ENTER_WAIT
 	return SignalPlan.State.RED
+
+
+func clock_seconds() -> float:
+	return _time
+
+
+# A stopped lane can stay red across several other arms' green/yellow windows.
+# Return an absolute simulation deadline, or -1 for a steady light.
+func lane_deadline(node_id: int, arm_index: int, key: String, has_wait: bool) -> float:
+	var plan := plan_for(node_id)
+	if plan == null:
+		return -1.0
+	var current := plan.window_at(_time + plan.offset, plan.cycle_length())
+	if current.x < 0:
+		return -1.0
+	var state := _lane_window(plan, int(current.x), int(current.y), arm_index, key, has_wait)
+	var deadline := _time + current.z
+	var first := int(current.x) * 3 + int(current.y)
+	var windows := plan.phases.size() * 3
+	for step in range(1, windows):
+		var index := (first + step) % windows
+		var phase := index / 3
+		var window := index % 3
+		var row := plan.phases[phase]
+		var duration: float
+		match window:
+			SignalPlan.State.GREEN: duration = row.get("green", SignalPlan.DEFAULT_GREEN)
+			SignalPlan.State.YELLOW: duration = row.get("yellow", SignalPlan.DEFAULT_YELLOW)
+			_: duration = row.get("all_red", SignalPlan.DEFAULT_ALL_RED)
+		if duration <= 0.0:
+			continue
+		if _lane_window(plan, phase, window, arm_index, key, has_wait) != state:
+			return deadline
+		deadline += duration
+	return -1.0
 
 
 # @AI:FN <=crossing_system tick ; one int per junction, an equal value means every arm keeps its lamp
@@ -72,6 +118,7 @@ func set_plan(plan: SignalPlan) -> void:
 	_plans[plan.node_id] = plan
 	_signatures[plan.node_id] = _read_signature(plan)
 	lamp_revision += 1
+	_lamp_updates[plan.node_id] = lamp_revision
 	revision += 1
 
 
@@ -79,6 +126,7 @@ func set_plan(plan: SignalPlan) -> void:
 func remove_plan(node_id: int) -> void:
 	_plans.erase(node_id)
 	_signatures.erase(node_id)
+	_lamp_updates.erase(node_id)
 	lamp_revision += 1
 	revision += 1
 
@@ -121,6 +169,7 @@ func to_dict() -> Dictionary:
 func from_dict(data: Dictionary) -> void:
 	_plans.clear()
 	_signatures.clear()
+	_lamp_updates.clear()
 	lamp_revision += 1
 	revision += 1
 	_time = float(data.get("time", 0.0))

@@ -137,6 +137,7 @@ var _selection: MeshLayer
 var _highlight: MeshLayer
 var _traffic: TrafficLightSystem
 var _signal_state_provider: Callable
+var _signal_deadline_provider: Callable
 
 # @AI:VAR composition root: one context, one job record, one flow part per stage and three paint parts
 var _ctx := MeshContext.new()
@@ -282,7 +283,7 @@ func setup(g: RoadGraph) -> void:
 	_traffic = TrafficLightSystem.new()
 	_traffic.name = "TrafficLights"
 	add_child(_traffic)
-	_traffic.set_signal_state_provider(_signal_state_provider)
+	_traffic.set_signal_state_provider(_signal_state_provider, _signal_deadline_provider)
 	_pipeline.selection = _selection
 	_marks.highlight_layer = _highlight
 	_marks.traffic = _traffic
@@ -364,15 +365,21 @@ func geometry_settled() -> bool:
 		and not _job.restart_pending and _job.pending_delay < 0.0
 
 
-func set_signal_state_provider(provider: Callable) -> void:
+func set_signal_state_provider(provider: Callable, deadline: Callable = Callable()) -> void:
 	_signal_state_provider = provider
+	_signal_deadline_provider = deadline
 	if _traffic != null:
-		_traffic.set_signal_state_provider(provider)
+		_traffic.set_signal_state_provider(provider, deadline)
 
 
-func refresh_signal_states() -> void:
+func set_signal_clock(seconds: float) -> void:
 	if _traffic != null:
-		_traffic.refresh_states()
+		_traffic.set_signal_clock(seconds)
+
+
+func refresh_signal_states(changed: Callable = Callable()) -> void:
+	if _traffic != null:
+		_traffic.refresh_states(changed)
 
 
 # @AI:FN <=selection_presenter.gd:_update_markers ; selection ribbon only: no full mesh pass
