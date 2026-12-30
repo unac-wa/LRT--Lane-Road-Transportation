@@ -36,6 +36,7 @@ signal values_changed(width: float, sidewalk_left: float, sidewalk_right: float)
 signal elevation_changed(height_a: float, height_b: float, ramp_a: float, ramp_b: float)  # @AI:SIG emit=hud.gd:set_elevation ; connect=surface_page.gd,lane_panel.gd:_connect_buses,elevation_panel.gd:build
 signal edge_metrics_changed(length: float)  # @AI:SIG emit=hud.gd:set_edge_metrics ; connect=elevation_panel.gd:_on_edge_metrics,lane_panel.gd:_on_edge_metrics
 signal alignment_changed(points: PackedVector3Array, stations: PackedFloat32Array, manual: bool)
+signal selected_road_count_changed(count: int)
 signal stop_solid_state_changed(value: float)  # @AI:SIG emit=hud.gd:set_stop_solid_length ; connect=surface_page.gd,lane_panel.gd:_connect_buses
 signal lane_offset_state_changed(value: float)  # @AI:SIG emit=hud.gd:set_lane_offset ; connect=surface_page.gd,lane_panel.gd:_connect_buses
 signal road_width_state_changed(value: float)  # @AI:SIG emit=hud.gd:set_road_width ; connect=surface_page.gd,lane_page.gd,lane_panel.gd:_connect_buses

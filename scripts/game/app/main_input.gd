@@ -42,6 +42,8 @@ func _on_tool_changed(tool: int) -> void:
 	if _topology != null:
 		_topology.build_kind = _build_kind() if tool == RoadHUD.Tool.BUILD else -1
 	if tool == RoadHUD.Tool.BUILD:
+		_sync_ramp_draft()
+		HudBuildBus.heights_updated.emit(_build_height_a, _build_height_b)
 		if (graph.edges.has(_selected_edge) and graph.edges[_selected_edge].kind != _build_kind()) \
 				or (graph.nodes.has(_selected_node) and not graph.node_accepts_kind(_selected_node, _build_kind())):
 			_clear_selection()
@@ -615,6 +617,8 @@ func _toggle_guide_edit() -> void:
 
 # @AI:BLOCK tags=pick,eyedropper,template
 func _copy_road_params() -> void:
+	if _batch.targets(_selected_edge).size() > 1:
+		return
 	if not _eyedropper.pick_road(_selected_edge):
 		_set_tool(RoadHUD.Tool.EYEDROPPER)
 		return
@@ -627,7 +631,7 @@ func _eyedropper_click(point: Vector3) -> void:
 	if _eyedropper == null:
 		return
 	if not _eyedropper.pick_at(point):
-		hud.set_info("吸管: 此处没有可吸取的物体\n点击一条道路吸收它的全部参数")
+		hud.set_info("此处没有可吸取的路段\n点击道路或人行道以复用建造参数")
 		return
 	_build_from_snapshot()
 
@@ -644,7 +648,27 @@ func _build_from_snapshot() -> void:
 		_update_info()
 	else:
 		_set_tool(RoadHUD.Tool.BUILD)
-	hud.set_info("%s\n已载入建造参数,左键放置同参数道路" % _eyedropper.snapshot_label())
+	var source: RoadEdge = graph.edges.get(_eyedropper.snapshot.source_id)
+	var copied := false
+	if source != null and not source.is_sidewalk():
+		for i in 2:
+			var port := graph.ramp_at_branch(source.a if i == 0 else source.b)
+			if port == null:
+				continue
+			var draft := _ramp_drafts[i]
+			draft.required = true
+			draft.speed_lane = port.ramp_speed_lane
+			draft.run_m = port.ramp_run_m
+			draft.gore_m = port.ramp_gore_m
+			draft.parallel_percent = port.ramp_parallel_percent
+			draft.legacy = port.ramp_mode == JunctionGroup.RampMode.LEGACY
+			copied = true
+	if copied:
+		_snap_ramp_height = true
+		HudBuildBus.ramp_options_requested.emit()
+	_sync_ramp_draft()
+	var note := "已复用断面和匝道接法，请按原绘制方向选取路侧" if copied else "已载入建造配置，点击放置起点"
+	hud.set_info("%s\n%s" % [_eyedropper.snapshot_label(), note])
 
 
 # @AI:FN <=_on_tool_changed, _handle_left_click ; stable tool label for log rows

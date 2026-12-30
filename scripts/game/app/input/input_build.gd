@@ -15,6 +15,7 @@ func _setup_build_assist() -> void:
 	HudBuildBus.tangent_toggled.connect(_set_tangent_enabled)
 	HudBuildBus.relaxed_build_toggled.connect(_set_relaxed_build)
 	HudBuildBus.ramp_draft_edited.connect(_edit_ramp_draft)
+	HudBuildBus.ramp_quick_requested.connect(_quick_build)
 
 
 func _edit_ramp_draft(at_b: bool, field: StringName, value: float) -> void:
@@ -22,13 +23,79 @@ func _edit_ramp_draft(at_b: bool, field: StringName, value: float) -> void:
 		return
 	var draft := _ramp_drafts[int(at_b)]
 	match field:
+		&"snap_height":
+			_snap_ramp_height = value > 0.0
+		&"remember":
+			_remember_ramp = value > 0.0
 		&"required":
 			draft.required = value > 0.0
 		&"speed_lane":
+			draft.legacy = false
 			draft.speed_lane = value > 0.0
 		&"run_m":
 			draft.run_m = clampf(value, 0.0, JunctionGroup.MAX_RUN_M)
 	_hover_dirty = true
+
+
+func _quick_build(action: StringName) -> void:
+	if _tool != RoadHUD.Tool.BUILD or _build_mode == BuildMode.Kind.TRANSITION:
+		return
+	_hover_dirty = true
+	if action in [&"swap_height", &"flat_height", &"zero_height"]:
+		var start := _draft_start_height()
+		if action == &"swap_height":
+			_build_height_a = _build_height_b
+			_build_height_b = start
+		elif action == &"flat_height":
+			_build_height_b = start
+		else:
+			_build_height_a = 0.0
+			_build_height_b = 0.0
+		HudBuildBus.heights_updated.emit(_build_height_a, _build_height_b)
+		_use_manual_height()
+		return
+	if _build_kind() == RoadEdge.Kind.SIDEWALK:
+		return
+	match action:
+		&"reset":
+			_clear_ramp_options()
+		&"reverse":
+			if _ramp_kind(true) not in [RampPort.Kind.MERGE, RampPort.Kind.DIVERGE]:
+				hud.set_info("反向适用于单向机动车道，请先选择单行道或高速匝道")
+				return
+			# 只改变下一笔的模板。端点和长度留在原位，沿途控制点不动。
+			var edge := _preset_edge if _preset_edge != null else _road_template
+			edge.lane_group.reverse_order()
+			hud.set_info("已反向，车流从终点驶向起点" if _ramp_kind(true) == RampPort.Kind.MERGE else "已反向，车流从起点驶向终点")
+		&"entry", &"exit", &"direct":
+			var remember := _remember_ramp
+			if _ramp_kind(true) < 0 or (action != &"direct" and _ramp_kind(true) == RampPort.Kind.BIDIR):
+				var preset := _find_preset("builtin.ramp")
+				if preset == null:
+					hud.set_info("请选择单向机动车道，再套用匝道方案")
+					return
+				_set_build_preset(preset)
+				_update_info()
+			# 旧版高速匝道预设可能从 B 驶往 A。快捷方案统一按行车顺序落点，
+			# 仅翻转本次模板，不改写玩家保存的预设。
+			if action != &"direct" and _ramp_kind(true) == RampPort.Kind.MERGE:
+				var template := _preset_edge if _preset_edge != null else _road_template
+				template.lane_group.reverse_order()
+			_remember_ramp = remember
+			_snap_ramp_height = true
+			_ramp_drafts.assign([RampDraft.new(), RampDraft.new()])
+			for i in 2:
+				var draft := _ramp_drafts[i]
+				draft.required = true
+				var merge := _ramp_kind(i == 0) == RampPort.Kind.MERGE
+				draft.speed_lane = (action == &"entry" and merge) or (action == &"exit" and not merge)
+			if not auto_junction:
+				_on_auto_junction_toggled(true)
+				hud.set_auto_junction(true)
+			hud.set_info("两端已锁定，选取两条道路的近侧边缘即可接入。标高随路面自动调整。")
+		_:
+			return
+	_sync_ramp_draft()
 
 
 func _set_relaxed_build(on: bool) -> void:
@@ -58,7 +125,7 @@ func _build_step_caption(point: Vector3, snapped: bool) -> String:
 	elif _chain_origin().is_finite():
 		step = "选择终点"
 	var display := "%s · %s" % [BuildMode.LABELS[_build_mode], step]
-	if _build_mode != BuildMode.Kind.TRANSITION and _build_preset != null and _build_preset.id == "builtin.ramp":
+	if _build_mode != BuildMode.Kind.TRANSITION and (_snap_ramp_height or _ramp_drafts[0].required or _ramp_drafts[1].required or (_build_preset != null and _build_preset.id == "builtin.ramp")):
 		match _ramp_kind(true):
 			RampPort.Kind.MERGE:
 				display += " · 逆车流绘制（终点驶向起点）"
@@ -151,7 +218,7 @@ func _resolve_build_point(point: Vector3) -> BuildPlacement:
 		placement.requested = point
 		placement.position = placement.arm.get("point", point)
 		return placement
-	var height := _build_step_height()
+	var height := point.y if _can_snap_ramp() else _build_step_height()
 	placement.requested = _settle_build_point(point)
 	placement.requested.y = height
 	placement.position = placement.requested
@@ -259,22 +326,6 @@ func _resolve_ramp_start(placement: BuildPlacement) -> void:
 			placement.position += _snap_point(start.position) - origin
 
 
-func _ramp_kind(at_a: bool) -> int:
-	# 默认道路双向通行。预设和吸管模板按实际车道方向判定，正向车道从 b 驶向 a。
-	var template := _preset_edge if _preset_edge != null else _road_template
-	if template == null:
-		return RampPort.Kind.BIDIR
-	var role := -1
-	for lane in template.lane_group.lanes:
-		if lane.kind != Lane.Kind.MOTOR and lane.kind != Lane.Kind.BUS:
-			continue
-		var flow := RampPort.Kind.MERGE if lane.forward == at_a else RampPort.Kind.DIVERGE
-		if role >= 0 and role != flow:
-			return RampPort.Kind.BIDIR
-		role = flow
-	return role
-
-
 func _resolve_ramp(placement: BuildPlacement, control: Vector3, at_a: bool) -> void:
 	var draft := _ramp_drafts[0 if at_a else 1]
 	placement.ramp_locked = draft.required
@@ -300,6 +351,8 @@ func _resolve_ramp(placement: BuildPlacement, control: Vector3, at_a: bool) -> v
 		if draft.required or (not graph.relaxed_build and (result.reason == "ambiguous"
 				or (result.reason == "side_conflict" and kind != RampPort.Kind.BIDIR))):
 			placement.ramp_error = RampProbe.reason_text(result.reason)
+			if result.reason == "side_conflict" and kind != RampPort.Kind.BIDIR:
+				placement.ramp_error = "近侧车流方向不符，可在匝道接入中点「反向」或改接另一侧"
 		return
 	var port := result.port
 	if not _topology.junction_split_point(port.main_edge, port.split_point).is_hit():
@@ -307,8 +360,11 @@ func _resolve_ramp(placement: BuildPlacement, control: Vector3, at_a: bool) -> v
 			placement.ramp_error = "匝道接入点距路段端面过近"
 		return
 	port.branch_edge_end = 0 if at_a else 1
-	port.speed_lane = draft.speed_lane
-	port.run_m = draft.run_m
+	if not draft.legacy:
+		port.speed_lane = draft.speed_lane
+	port.run_m = draft.run_m if draft.speed_lane or draft.legacy else 0.0
+	port.gore_m = draft.gore_m
+	port.parallel_percent = draft.parallel_percent
 	placement.node = -1
 	placement.edge = port.main_edge
 	placement.position = port.port_point
@@ -550,7 +606,7 @@ func _begin_anchor(placement: BuildPlacement) -> void:
 	elif node_id >= 0 and builder != null:
 		axis = ArmPick.build_axis_at_node(graph, builder, node_id, _selected_edge)
 	elif auto_junction and builder != null:
-		var picked := ArmPick.build_road_start(graph, builder, point, edge_pick, _build_height_a, _selected_edge)
+		var picked := ArmPick.build_road_start(graph, builder, point, edge_pick, placement.requested.y, _selected_edge)
 		if picked.edge >= 0 and graph.edges[picked.edge].kind != _build_kind():
 			_stage_start(point, -1, axis)
 			return
@@ -558,7 +614,7 @@ func _begin_anchor(placement: BuildPlacement) -> void:
 		_chain_pending_point = point
 		axis = picked.tangent
 		if _chain_pending_edge >= 0:
-			junction = _build_junction_at(point, _build_height_a)
+			junction = _build_junction_at(point, placement.requested.y)
 			if junction < 0:
 				var split := _topology.junction_split_point(_chain_pending_edge, point)
 				if split.is_hit():

@@ -29,6 +29,7 @@ const ICON_GAP := 8
 var _elevation_active := false
 var _tool := RoadHUD.Tool.SELECT
 var _junction_map_available := false
+var _selected_road_count := -1
 
 
 # @AI:FN <=scene ready ; skin the bar, wire the buttons and mirror replace state
@@ -39,7 +40,6 @@ func _ready() -> void:
 	panel.content_margin_top = 9.0
 	panel.content_margin_bottom = 9.0
 	add_theme_stylebox_override(&"panel", panel)
-	_apply_skin(_copy_button, "copy", HudChromeStyle.COLOR_TEXT, false)
 	_apply_skin(_replace_button, "swap", HudChromeStyle.COLOR_TEXT, false)
 	_apply_skin(_elevation_button, "curve", HudChromeStyle.COLOR_TEXT, false)
 	_apply_skin(_junction_map_button, "cross", HudChromeStyle.COLOR_ACCENT_HOVER, true)
@@ -49,7 +49,7 @@ func _ready() -> void:
 	_elevation_button.pressed.connect(_on_elevation_pressed)
 	_junction_map_button.pressed.connect(HudSignalBus.map_edit_requested.emit)
 	_delete_button.pressed.connect(_on_delete_pressed)
-	_copy_button.tooltip_text = "复制所选路段的参数并建造，未选路段时使用吸管"
+	_on_selected_road_count_changed(0)
 	_replace_button.tooltip_text = "单击替换一条路，或拖框批量替换"
 	_delete_button.tooltip_text = "切换到拆除工具"
 	_junction_map_button.tooltip_text = "打开俯视图，编辑导向连线、信号灯、斑马线和待行区 (J)"
@@ -58,6 +58,7 @@ func _ready() -> void:
 	HudSessionBus.tool_state_changed.connect(_on_tool_state_changed)
 	HudSessionBus.selection_mode_changed.connect(_on_selection_mode_changed)
 	HudSessionBus.inspector_tab_selected.connect(_on_inspector_tab_selected)
+	HudSurfaceBus.selected_road_count_changed.connect(_on_selected_road_count_changed)
 
 
 # @AI:BLOCK tags=skin,button
@@ -86,6 +87,20 @@ func _apply_skin(button: Button, icon_name: String, color: Color, is_active: boo
 func _on_copy_pressed() -> void:
 	set_elevation_active(false)
 	HudBuildBus.copy_params_requested.emit()
+
+
+func _on_selected_road_count_changed(count: int) -> void:
+	if count == _selected_road_count:
+		return
+	_selected_road_count = count
+	var single_road := count == 1
+	_copy_button.text = "照此建造" if single_road else "吸取参数"
+	_copy_button.disabled = count > 1
+	_copy_button.tooltip_text = "复用所选路段的断面与路侧设施，开始建造" if single_road else "点击道路或人行道以复用建造参数"
+	if _copy_button.disabled:
+		_copy_button.tooltip_text = "请选择一条道路或人行道"
+	var color := HudChromeStyle.COLOR_ACCENT_HOVER if single_road else HudChromeStyle.COLOR_TEXT
+	_apply_skin(_copy_button, "copy", color, single_road)
 
 
 # @AI:FN <=ReplaceButton.pressed ; arm line tool in replace sub-mode

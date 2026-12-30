@@ -361,6 +361,8 @@ func attach_ramp_port(port: RampPort, branch_node: int) -> Dictionary:
 	if port.mode_selected:
 		group.ramp_speed_lane = port.speed_lane
 	group.set_ramp_setting(&"run_m", port.run_m)
+	group.set_ramp_setting(&"gore_m", port.gore_m)
+	group.set_ramp_setting(&"parallel_percent", port.parallel_percent)
 	group.panel_members = PackedInt32Array()
 	graph.refresh_junction(jid)
 	Log.info("group=%d rep=%d members=%d edge=%d station=%.2f angle=%.1f side=%d ramp_kind=%d reason=attached split=%d branch=%d" % [

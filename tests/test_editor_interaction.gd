@@ -53,6 +53,7 @@ func _ready() -> void:
 
 	_app._selected_edge = _app._batch.add(a, b)
 	_app._show_batch()
+	_check(chrome.action_bar._copy_button.disabled, "building from a road requires a single selection")
 	_check(_app._batch.mixed_fields(graph, b).width, "mixed width")
 	var extra_lane := graph.add_lane(b)
 	var mixed := _app._batch.mixed_fields(graph, b)
@@ -118,6 +119,7 @@ func _ready() -> void:
 	_check(_app.get_node("%SimWorld").speed_scale() == 0.0, "pause")
 	await _test_junction_buttons(graph)
 	_test_drag_rebuild_interval()
+	_test_copy_sidewalk()
 	# Let the rebuild workers finish after the final undo before tearing down the scene.
 	var job := _app.builder._pipeline.job
 	var deadline := Time.get_ticks_msec() + 2000
@@ -146,6 +148,8 @@ func _test_toolbar(edge: int) -> void:
 	view._fit.pressed.emit()
 	_check(rig._focus_active and rig._focus_point.is_equal_approx(Vector3(80, 0, 0)), "fit frames both roads")
 	_app._selected_edge = edge
+	_app._update_info()
+	_check(chrome.action_bar._copy_button.text == "照此建造", "selected road offers build from this road")
 	view._view_menu.id_pressed.emit(HudViewBar.ViewAction.FOCUS_SELECTED)
 	_check(rig._focus_point.is_equal_approx(Vector3(40, 0, 0)), "focus uses the selected road")
 	original.apply_to(rig)
@@ -162,6 +166,42 @@ func _test_toolbar(edge: int) -> void:
 		"copy starts building from an independent template")
 	chrome.action_bar._copy_button.pressed.emit()
 	_check(_app._tool == RoadHUD.Tool.EYEDROPPER, "copy without a selection arms the eyedropper")
+
+
+func _test_copy_sidewalk() -> void:
+	var graph := _app.graph
+	var first := graph.add_node(Vector3(0, 0, 80))
+	var second := graph.add_node(Vector3(40, 0, 80))
+	var sidewalk := RoadEdge.new()
+	RoadPreset.sidewalk().write_to(sidewalk)
+	sidewalk.width = 4.0
+	sidewalk.prop_override = SidewalkPropSettings.new()
+	sidewalk.prop_override.spacing_m = 11.0
+	var source := graph.add_edge_from_template(first, second, sidewalk)
+	_app._set_tool(RoadHUD.Tool.SELECT)
+	_app._selected_edge = source
+	_app._update_info()
+	var copy_button := _app.hud._chrome.action_bar._copy_button
+	_check(copy_button.text == "照此建造" and not copy_button.disabled, "selected sidewalk offers build from this road")
+	copy_button.pressed.emit()
+	var template := _app._road_template
+	_check(_app._tool == RoadHUD.Tool.BUILD and template != null and template.is_sidewalk()
+		and _app._topology.build_kind == RoadEdge.Kind.SIDEWALK and _app._build_width() == 4.0,
+		"copy enters sidewalk placement with the original width")
+	if template != null and template.prop_override != null:
+		_check(template.prop_override.spacing_m == 11.0 and template.prop_override != graph.edges[source].prop_override,
+			"copy keeps independent roadside facility settings")
+	else:
+		_check(false, "copy keeps roadside facility settings")
+	_app._switch_build_mode(BuildMode.Kind.STRAIGHT)
+	var edge_count := graph.edges.size()
+	_app._handle_left_click(Vector3(0, 0, 160))
+	_app._handle_left_click(Vector3(40, 0, 160))
+	_check(graph.edges.size() == edge_count + 1, "copied sidewalk can be placed")
+	if graph.edges.size() == edge_count + 1:
+		var built := graph.edges[graph.edges.keys()[-1]]
+		_check(built.is_sidewalk() and built.width == 4.0 and built.prop_override != null
+			and built.prop_override.spacing_m == 11.0, "placed sidewalk retains copied configuration")
 
 
 func _test_replace_input(a: int, b: int) -> void:

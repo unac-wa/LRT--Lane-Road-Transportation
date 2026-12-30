@@ -29,7 +29,7 @@ size_flags_horizontal = 3
 size_flags_vertical = 4
 focus_mode = 0
 mouse_default_cursor_shape = 2
-text = "复制参数"
+text = "吸取参数"
 
 [node name="ReplaceButton" type="Button" parent="Box"]
 unique_name_in_owner = true

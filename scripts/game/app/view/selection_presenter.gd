@@ -905,7 +905,7 @@ func _update_info(reload_lanes: bool = true) -> void:
 			if _eyedropper != null and _eyedropper.has_snapshot():
 				hud.set_info("%s\n点击任意道路重新吸取" % _eyedropper.snapshot_label())
 			else:
-				hud.set_info("吸管: 点击一条道路吸取其全部参数\n吸取后自动进入建造模式,新道路与原道路完全一致")
+				hud.set_info("点击道路或人行道，复用配置并进入建造模式")
 		else:
 			hud.set_info("点击节点或路段将其删除")
 	if _tool == RoadHUD.Tool.BUILD and (_selected_edge != -1 or _selected_node != -1):
@@ -921,6 +921,10 @@ func _update_info(reload_lanes: bool = true) -> void:
 	# 首次选择道路时 set_selection_mode 才会实例化检查器。
 	_sync_bridge_settings()
 	_sync_ramp_settings()
+	var road_count := 0
+	if graph.edges.has(_selected_edge):
+		road_count = _batch.ids.size() if _batch.ids.has(_selected_edge) else 1
+	HudSurfaceBus.selected_road_count_changed.emit(road_count)
 	HudSurfaceBus.mixed_fields_changed.emit(_batch.mixed_fields(graph, _selected_edge))
 	_refresh_network_stats()
 

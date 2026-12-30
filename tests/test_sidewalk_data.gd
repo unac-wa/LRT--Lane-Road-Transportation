@@ -14,6 +14,7 @@ func _ready() -> void:
 	_check(template.copy().is_sidewalk(), "deep copy")
 	_check(not RoadEdge.from_dict({}).is_sidewalk(), "legacy edge")
 	_check(RoadPreset.from_dict(preset.to_dict()).id == "builtin:sidewalk", "preset round trip")
+	_test_road_pick_template()
 
 	var graph := RoadGraph.new()
 	add_child(graph)
@@ -53,6 +54,29 @@ func _ready() -> void:
 		_check(not graph.can_apply_road_preset(halves["lower"], RoadPreset.new()), "connected edge conversion rejected")
 	print("sidewalk data: %d failures" % _failures)
 	get_tree().quit(1 if _failures else 0)
+
+
+func _test_road_pick_template() -> void:
+	var source := RoadEdge.new(1, 2)
+	source.lane_group = LaneGroup.make_default()
+	source.lane_group.lanes[0].setback = 5.0
+	source.manual_curve = true
+	source.ctrl_a = Vector3(8, 0, 4)
+	source.tangent_start = Vector3.FORWARD
+	source.slide_a = 3.0
+	source.vertical_curve_b = 12.0
+	source.bridge_piers = PackedFloat32Array([15.0])
+	source.marking_forms[RoadEdge.SLOT_LANE_LEFT] = RoadEdge.MarkingForm.SOLID
+	source.marking_forms[RoadEdge.SLOT_CROSSWALK_A] = RoadEdge.MarkingForm.NONE
+	var snapshot := RoadPickSnapshot.from_edge(42, source, Vector3.ZERO, Vector3(40, 0, 0))
+	var template := snapshot.template()
+	_check(not template.manual_curve and template.ctrl_a == Vector3.ZERO
+		and template.tangent_start == Vector3.ZERO and template.slide_a == 0.0
+		and template.vertical_curve_b == 0.0 and template.bridge_piers.is_empty()
+		and template.lane_group.lanes[0].setback == 0.0, "pick template starts with fresh geometry")
+	_check(template.marking_forms.has(RoadEdge.SLOT_LANE_LEFT)
+		and not template.marking_forms.has(RoadEdge.SLOT_CROSSWALK_A), "pick template keeps longitudinal marking style")
+	_check(source.manual_curve and source.lane_group.lanes[0].setback == 5.0, "pick leaves original road intact")
 
 
 func _curve(eid: int, graph: RoadGraph) -> CurveSample:

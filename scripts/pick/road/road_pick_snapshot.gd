@@ -31,9 +31,29 @@ static func from_edge(edge_id: int, source: RoadEdge, pos_a: Vector3, pos_b: Vec
 	return result
 
 
-# @AI:FN =>main_base.gd:_add_edge ; fresh deep copy so every new road stays isolated
+# @AI:FN =>main_base.gd:_add_edge ; reusable parameters, with default alignment and endpoint geometry
 func template() -> RoadEdge:
-	return edge.copy() if edge != null else null
+	if edge == null:
+		return null
+	var result := RoadEdge.new()
+	result.kind = edge.kind
+	result.width = edge.width
+	result.sidewalk_left = edge.sidewalk_left
+	result.sidewalk_right = edge.sidewalk_right
+	result.stop_solid = edge.stop_solid
+	result.lane_group = edge.lane_group.copy()
+	for lane in result.lane_group.lanes:
+		lane.setback = 0.0
+	result.marking_forms = edge.marking_forms.duplicate()
+	result.marking_colors = edge.marking_colors.duplicate()
+	result.marking_patterns = edge.marking_patterns.duplicate()
+	for slot in [RoadEdge.SLOT_STOP_LINE, RoadEdge.SLOT_CROSSWALK_A, RoadEdge.SLOT_CROSSWALK_B]:
+		result.marking_forms.erase(slot)
+		result.marking_colors.erase(slot)
+		result.marking_patterns.erase(slot)
+	result.prop_override = edge.prop_override.copy() if edge.prop_override != null else null
+	result.enforce_kind()
+	return result
 
 
 # @AI:FN <=eyedropper_tool.snapshot_label ; core counts of the absorbed road

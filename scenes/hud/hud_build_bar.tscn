@@ -105,111 +105,219 @@ focus_mode = 0
 button_pressed = true
 text = "曲线保护"
 
-[node name="HeightRow" type="HBoxContainer" parent="Box" unique_id=128429485]
+[node name="HeightFlow" type="HFlowContainer" parent="Box"]
 layout_mode = 2
-theme_override_constants/separation = 6
+theme_override_constants/h_separation = 10
 
-[node name="HeightTitle" type="Label" parent="Box/HeightRow" unique_id=440041825]
+[node name="HeightRow" type="HBoxContainer" parent="Box/HeightFlow" unique_id=128429485]
+layout_mode = 2
+theme_override_constants/separation = 4
+
+[node name="HeightTitle" type="Label" parent="Box/HeightFlow/HeightRow" unique_id=440041825]
 layout_mode = 2
 theme_override_colors/font_color = Color(0.95, 0.55, 0.18, 1)
 theme_override_font_sizes/font_size = 14
-text = "建造高度"
+text = "标高"
 
-[node name="HeightA" type="LineEdit" parent="Box/HeightRow" unique_id=1715305168]
+[node name="HeightALabel" type="Label" parent="Box/HeightFlow/HeightRow"]
+layout_mode = 2
+text = "起"
+
+[node name="HeightA" type="LineEdit" parent="Box/HeightFlow/HeightRow" unique_id=1715305168]
 unique_name_in_owner = true
 custom_minimum_size = Vector2(86, 0)
 layout_mode = 2
 tooltip_text = "起点高度: 左键拖动调整, 单击输入, 自动对齐 0.25 米"
 script = ExtResource("2_drag")
 
-[node name="HeightAZero" type="Button" parent="Box/HeightRow" unique_id=155526104]
+[node name="HeightAZero" type="Button" parent="Box/HeightFlow/HeightRow" unique_id=155526104]
 unique_name_in_owner = true
 layout_mode = 2
 tooltip_text = "起点高度归零"
 focus_mode = 0
 text = "0"
 
-[node name="HeightB" type="LineEdit" parent="Box/HeightRow" unique_id=1084463714]
+[node name="HeightBLabel" type="Label" parent="Box/HeightFlow/HeightRow"]
+layout_mode = 2
+text = "终"
+
+[node name="HeightB" type="LineEdit" parent="Box/HeightFlow/HeightRow" unique_id=1084463714]
 unique_name_in_owner = true
 custom_minimum_size = Vector2(86, 0)
 layout_mode = 2
 tooltip_text = "终点高度: 左键拖动调整, 单击输入, 自动对齐 0.25 米"
 script = ExtResource("2_drag")
 
-[node name="HeightBZero" type="Button" parent="Box/HeightRow" unique_id=564973719]
+[node name="HeightBZero" type="Button" parent="Box/HeightFlow/HeightRow" unique_id=564973719]
 unique_name_in_owner = true
 layout_mode = 2
 tooltip_text = "终点高度归零"
 focus_mode = 0
 text = "0"
 
-[node name="RelaxedBuild" type="CheckButton" parent="Box/HeightRow" unique_id=698868663]
+[node name="HeightActions" type="HBoxContainer" parent="Box/HeightFlow"]
+layout_mode = 2
+
+[node name="HeightSwap" type="Button" parent="Box/HeightFlow/HeightActions"]
+unique_name_in_owner = true
+layout_mode = 2
+tooltip_text = "交换起点和终点的建造标高"
+focus_mode = 0
+text = "互换"
+
+[node name="HeightFlat" type="Button" parent="Box/HeightFlow/HeightActions"]
+unique_name_in_owner = true
+layout_mode = 2
+tooltip_text = "将终点建造标高设为与起点相同"
+focus_mode = 0
+text = "等高"
+
+[node name="HeightZero" type="Button" parent="Box/HeightFlow/HeightActions"]
+unique_name_in_owner = true
+layout_mode = 2
+tooltip_text = "将起点和终点的建造标高同时归零"
+focus_mode = 0
+text = "两端归零"
+
+[node name="RelaxedBuild" type="CheckButton" parent="Box/HeightFlow" unique_id=698868663]
 unique_name_in_owner = true
 layout_mode = 2
 tooltip_text = "关闭道路物理碰撞和建造校验，发布可生成的网格。"
 focus_mode = 0
 text = "宽松建造"
 
-[node name="RampOptions" type="Button" parent="Box/HeightRow" unique_id=1338319829]
+[node name="RampOptions" type="Button" parent="Box/HeightFlow" unique_id=1338319829]
 unique_name_in_owner = true
 layout_mode = 2
+tooltip_text = "展开或收起匝道接入设置"
 focus_mode = 0
 toggle_mode = true
-text = "匝道接入"
+text = "匝道接入 ▾"
 
-[node name="RampRows" type="HFlowContainer" parent="Box" unique_id=1181838635]
+[node name="RampPanel" type="VBoxContainer" parent="Box"]
 unique_name_in_owner = true
 visible = false
 layout_mode = 2
-theme_override_constants/h_separation = 16
+theme_override_constants/separation = 4
 
-[node name="Start" type="HBoxContainer" parent="Box/RampRows" unique_id=1687729628]
+[node name="RampActions" type="HFlowContainer" parent="Box/RampPanel"]
+layout_mode = 2
+theme_override_constants/h_separation = 12
+
+[node name="Plans" type="HBoxContainer" parent="Box/RampPanel/RampActions"]
 layout_mode = 2
 
-[node name="Title" type="Label" parent="Box/RampRows/Start" unique_id=1798426292]
+[node name="RampEntry" type="Button" parent="Box/RampPanel/RampActions/Plans"]
+unique_name_in_owner = true
+layout_mode = 2
+tooltip_text = "起点直接驶出，终点经加速车道汇入主路。锁定两端接入，开启贴路取高。"
+focus_mode = 0
+text = "上匝道"
+
+[node name="RampExit" type="Button" parent="Box/RampPanel/RampActions/Plans"]
+unique_name_in_owner = true
+layout_mode = 2
+tooltip_text = "起点经减速车道驶出主路，终点直接驶入。锁定两端接入，开启贴路取高。"
+focus_mode = 0
+text = "下匝道"
+
+[node name="RampDirect" type="Button" parent="Box/RampPanel/RampActions/Plans"]
+unique_name_in_owner = true
+layout_mode = 2
+tooltip_text = "起点直接驶出，终点直接驶入。锁定两端接入，开启贴路取高，保留当前道路断面。"
+focus_mode = 0
+text = "两端直连"
+
+[node name="RampReverse" type="Button" parent="Box/RampPanel/RampActions/Plans"]
+unique_name_in_owner = true
+layout_mode = 2
+tooltip_text = "反转当前单向道路的车流方向。"
+focus_mode = 0
+text = "反向"
+
+[node name="RampReset" type="Button" parent="Box/RampPanel/RampActions/Plans"]
+unique_name_in_owner = true
+layout_mode = 2
+tooltip_text = "恢复两端默认接入设置，同时关闭贴路取高和记住设置。"
+focus_mode = 0
+text = "重置"
+
+[node name="RampSnapHeight" type="CheckButton" parent="Box/RampPanel/RampActions"]
+unique_name_in_owner = true
+layout_mode = 2
+tooltip_text = "鼠标靠近可接入路侧时，端点预览跟随该处路面标高。"
+focus_mode = 0
+text = "贴路取高"
+
+[node name="RampRemember" type="CheckButton" parent="Box/RampPanel/RampActions"]
+unique_name_in_owner = true
+layout_mode = 2
+tooltip_text = "下一笔沿用两端的接入锁定、接法和变速车道长度。"
+focus_mode = 0
+text = "记住设置"
+
+[node name="RampRows" type="HFlowContainer" parent="Box/RampPanel" unique_id=1181838635]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_constants/h_separation = 16
+
+[node name="Start" type="HBoxContainer" parent="Box/RampPanel/RampRows" unique_id=1687729628]
+layout_mode = 2
+
+[node name="Title" type="Label" parent="Box/RampPanel/RampRows/Start" unique_id=1798426292]
 layout_mode = 2
 text = "起点"
 
-[node name="Required" type="CheckBox" parent="Box/RampRows/Start" unique_id=875863501]
+[node name="Required" type="CheckBox" parent="Box/RampPanel/RampRows/Start" unique_id=875863501]
 layout_mode = 2
 tooltip_text = "要求起点始终以匝道接入。条件不满足时保留草稿。"
 focus_mode = 0
 text = "锁定接入"
 
-[node name="Method" type="OptionButton" parent="Box/RampRows/Start" unique_id=1129668655]
+[node name="Method" type="OptionButton" parent="Box/RampPanel/RampRows/Start" unique_id=1129668655]
 layout_mode = 2
 focus_mode = 0
 
-[node name="Length" type="LineEdit" parent="Box/RampRows/Start" unique_id=2141421268]
+[node name="Length" type="LineEdit" parent="Box/RampPanel/RampRows/Start" unique_id=2141421268]
 visible = false
 custom_minimum_size = Vector2(74, 0)
 layout_mode = 2
 tooltip_text = "变速车道目标长度（m），0 = 自动"
 script = ExtResource("2_drag")
 
-[node name="End" type="HBoxContainer" parent="Box/RampRows" unique_id=1340871072]
+[node name="Unit" type="Label" parent="Box/RampPanel/RampRows/Start"]
+visible = false
+layout_mode = 2
+text = "自动"
+
+[node name="End" type="HBoxContainer" parent="Box/RampPanel/RampRows" unique_id=1340871072]
 layout_mode = 2
 
-[node name="Title" type="Label" parent="Box/RampRows/End" unique_id=1758646139]
+[node name="Title" type="Label" parent="Box/RampPanel/RampRows/End" unique_id=1758646139]
 layout_mode = 2
 text = "终点"
 
-[node name="Required" type="CheckBox" parent="Box/RampRows/End" unique_id=1541221992]
+[node name="Required" type="CheckBox" parent="Box/RampPanel/RampRows/End" unique_id=1541221992]
 layout_mode = 2
 tooltip_text = "要求终点始终以匝道接入。条件不满足时保留草稿。"
 focus_mode = 0
 text = "锁定接入"
 
-[node name="Method" type="OptionButton" parent="Box/RampRows/End" unique_id=169274365]
+[node name="Method" type="OptionButton" parent="Box/RampPanel/RampRows/End" unique_id=169274365]
 layout_mode = 2
 focus_mode = 0
 
-[node name="Length" type="LineEdit" parent="Box/RampRows/End" unique_id=732020233]
+[node name="Length" type="LineEdit" parent="Box/RampPanel/RampRows/End" unique_id=732020233]
 visible = false
 custom_minimum_size = Vector2(74, 0)
 layout_mode = 2
 tooltip_text = "变速车道目标长度（m），0 = 自动"
 script = ExtResource("2_drag")
+
+[node name="Unit" type="Label" parent="Box/RampPanel/RampRows/End"]
+visible = false
+layout_mode = 2
+text = "自动"
 
 [node name="ConstraintRow" type="HBoxContainer" parent="Box" unique_id=826358387]
 layout_mode = 2

@@ -24,6 +24,7 @@ const HEIGHT_MIN := -50.0
 const HEIGHT_MAX := 200.0
 const HEIGHT_STEP := 0.25
 const HEIGHT_DECIMALS := 2
+const RAMP_PRESET_ID := "builtin.ramp"
 
 # @AI:VAR card template: one toggle button per visible preset; size and focus live in the scene
 const PRESET_CARD_SCENE: PackedScene = preload("res://scenes/hud/widgets/preset_card.tscn")
@@ -102,6 +103,15 @@ func _wire_bus() -> void:
 func _bind_ramp_draft() -> void:
 	%RampOptions.toggled.connect(_show_ramp_options)
 	HudBuildBus.ramp_draft_reset.connect(_reset_ramp_options)
+	HudBuildBus.ramp_draft_updated.connect(_set_ramp_options)
+	HudBuildBus.ramp_options_requested.connect(_open_ramp_options)
+	%RampEntry.pressed.connect(HudBuildBus.ramp_quick_requested.emit.bind(&"entry"))
+	%RampExit.pressed.connect(HudBuildBus.ramp_quick_requested.emit.bind(&"exit"))
+	%RampDirect.pressed.connect(HudBuildBus.ramp_quick_requested.emit.bind(&"direct"))
+	%RampReverse.pressed.connect(HudBuildBus.ramp_quick_requested.emit.bind(&"reverse"))
+	%RampReset.pressed.connect(HudBuildBus.ramp_quick_requested.emit.bind(&"reset"))
+	%RampSnapHeight.toggled.connect(_emit_ramp_toggle.bind(&"snap_height"))
+	%RampRemember.toggled.connect(_emit_ramp_toggle.bind(&"remember"))
 	for at_b: bool in [false, true]:
 		var row := _ramp_row(at_b)
 		var required: CheckBox = row.get_node("Required")
@@ -120,21 +130,67 @@ func _ramp_row(at_b: bool) -> HBoxContainer:
 
 
 func _show_ramp_options(on: bool) -> void:
-	%RampRows.visible = on and not %RampOptions.disabled and not _sidewalk_mode
+	%RampPanel.visible = on and %RampOptions.visible
+	%RampOptions.text = "匝道接入 ▴" if %RampPanel.visible else "匝道接入 ▾"
 	_relayout_deferred.call_deferred()
 
 
+func _open_ramp_options() -> void:
+	%RampOptions.set_pressed_no_signal(true)
+	_show_ramp_options(true)
+
+
 func _reset_ramp_options() -> void:
-	for at_b: bool in [false, true]:
-		var row := _ramp_row(at_b)
-		(row.get_node("Required") as CheckBox).set_pressed_no_signal(false)
-		(row.get_node("Method") as OptionButton).select(0)
-		var length: DragNumber = row.get_node("Length")
-		length.set_value(0.0)
-		length.hide()
+	_set_ramp_row(false, {})
+	_set_ramp_row(true, {})
+	_relayout_deferred.call_deferred()
+
+
+func _set_ramp_options(start: Dictionary, end: Dictionary, snap_height: bool, remember: bool) -> void:
+	_set_ramp_row(false, start)
+	_set_ramp_row(true, end)
+	%RampReverse.disabled = start.get("role", -1) not in [RampPort.Kind.MERGE, RampPort.Kind.DIVERGE]
+	%RampSnapHeight.set_pressed_no_signal(snap_height)
+	%RampRemember.set_pressed_no_signal(remember)
+	_relayout_deferred.call_deferred()
+
+
+func _set_ramp_row(at_b: bool, options: Dictionary) -> void:
+	var row := _ramp_row(at_b)
+	var speed_lane := bool(options.get("speed_lane", false))
+	(row.get_node("Required") as CheckBox).set_pressed_no_signal(bool(options.get("required", false)))
+	var method := row.get_node("Method") as OptionButton
+	match options.get("role", RampPort.Kind.BIDIR):
+		RampPort.Kind.MERGE:
+			method.set_item_text(0, "直接驶入")
+			method.set_item_text(1, "加速汇入")
+		RampPort.Kind.DIVERGE:
+			method.set_item_text(0, "直接驶出")
+			method.set_item_text(1, "减速驶出")
+		_:
+			method.set_item_text(0, "直接接入")
+			method.set_item_text(1, "变速车道")
+	if options.get("legacy", false):
+		if method.item_count == 2:
+			method.add_item("原有接法")
+		method.select(2)
+	else:
+		method.select(int(speed_lane))
+		if method.item_count > 2:
+			method.remove_item(2)
+	var length: DragNumber = row.get_node("Length")
+	length.set_value(float(options.get("run_m", 0.0)))
+	length.visible = speed_lane
+	row.get_node("Unit").visible = speed_lane
+	row.get_node("Unit").text = "自动" if is_zero_approx(length.get_value()) else "m"
+
+
+func _emit_ramp_toggle(on: bool, field: StringName) -> void:
+	HudBuildBus.ramp_draft_edited.emit(false, field, float(on))
 
 
 func _emit_ramp_length(value: float, at_b: bool) -> void:
+	_ramp_row(at_b).get_node("Unit").text = "自动" if is_zero_approx(value) else "m"
 	HudBuildBus.ramp_draft_edited.emit(at_b, &"run_m", value)
 
 
@@ -143,7 +199,14 @@ func _emit_ramp_required(on: bool, at_b: bool) -> void:
 
 
 func _emit_ramp_method(index: int, at_b: bool) -> void:
-	(_ramp_row(at_b).get_node("Length") as DragNumber).visible = index == 1
+	if index == 2:
+		return
+	var row := _ramp_row(at_b)
+	row.get_node("Length").visible = index == 1
+	row.get_node("Unit").visible = index == 1
+	var method := row.get_node("Method") as OptionButton
+	if method.item_count > 2:
+		method.remove_item(2)
 	HudBuildBus.ramp_draft_edited.emit(at_b, &"speed_lane", float(index))
 	_relayout_deferred.call_deferred()
 
@@ -186,6 +249,9 @@ func _wire_rows() -> void:
 	_preserve_check.toggled.connect(_on_preserve_toggled)
 	_zero_a_button.pressed.connect(func() -> void: _height_a_field.set_value(0.0, true))
 	_zero_b_button.pressed.connect(func() -> void: _height_b_field.set_value(0.0, true))
+	%HeightSwap.pressed.connect(HudBuildBus.ramp_quick_requested.emit.bind(&"swap_height"))
+	%HeightFlat.pressed.connect(HudBuildBus.ramp_quick_requested.emit.bind(&"flat_height"))
+	%HeightZero.pressed.connect(HudBuildBus.ramp_quick_requested.emit.bind(&"zero_height"))
 	_rename_button.pressed.connect(_on_rename_pressed)
 	_delete_button.set_enabled(false)
 	_delete_button.confirmed.connect(_on_delete_confirmed)
@@ -262,8 +328,18 @@ func add_preset(preset: RoadPreset) -> void:
 # @AI:FN <=hud.gd:_ensure_build_bar ; adopt the shell rows when the placeholder was already live
 func set_active_preset(id: String) -> void:
 	if id != _selected_id:
-		_selected_id = id
+		_select_preset(id)
 		_refresh_cards()
+
+
+func _select_preset(id: String) -> void:
+	if id == _selected_id:
+		return
+	if id == RAMP_PRESET_ID:
+		%RampOptions.set_pressed_no_signal(true)
+	elif _selected_id == RAMP_PRESET_ID:
+		%RampOptions.set_pressed_no_signal(false)
+	_selected_id = id
 
 
 func adopt_presets(presets: Array[RoadPreset]) -> void:
@@ -362,7 +438,7 @@ func _on_height_b_changed(value: float) -> void:
 
 # @AI:FN <=preset card ; the toggled card stays lit as the current road type
 func _on_card_pressed(preset_id: String) -> void:
-	_selected_id = preset_id
+	_select_preset(preset_id)
 	_sync_preset_actions()
 	_sync_ramp_visibility()
 	preset_selected.emit(preset_id)
@@ -410,7 +486,7 @@ func _on_delete_confirmed() -> void:
 	var picked := _find_preset(_selected_id)
 	if picked == null:
 		return
-	_selected_id = ""
+	_select_preset("")
 	HudBuildBus.road_preset_delete_requested.emit(picked.id)
 
 
@@ -451,11 +527,8 @@ func _on_preserve_toggled(on: bool) -> void:
 func _sync_ramp_visibility() -> void:
 	var picked := _find_preset(_selected_id)
 	var is_walk := _sidewalk_mode or (picked != null and picked.kind == RoadEdge.Kind.SIDEWALK)
-	%RampOptions.visible = not is_walk
-	if is_walk:
-		%RampRows.hide()
-	else:
-		_show_ramp_options(%RampOptions.button_pressed)
+	%RampOptions.visible = not is_walk and not %RampOptions.disabled
+	_show_ramp_options(%RampOptions.button_pressed)
 
 
 func set_sidewalk_mode(on: bool) -> void:

@@ -1,6 +1,8 @@
 class_name RoadBuilderBase
 extends MarkerFactory
 
+const RampSnap := preload("res://scripts/game/app/build/ramp_snap.gd")
+
 # @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
 #@ai:role=scene_part2_foundation|extends=marker_factory.gd|deps=marker_factory.gd,ground_probe.gd,build_snap.gd,build_preview.gd,arm_pick.gd,chain_builder.gd,road_graph.gd,road_defaults.gd,road_edge.gd,lane.gd,road_mesh_builder.gd,road_topology.gd,hud.gd,build_bus.gd,camera_rig.gd,point_hit.gd,arm_handle_data.gd,model/junction_arm_entry.gd,paint_mark.gd,undo_history.gd,sidewalk_prop_builder.gd|callers=view/selection_presenter.gd,view/marking_popup.gd,main_ui.gd,main_input.gd,main.gd|risk=4
 #@ai:split=part2/7|next=view/selection_presenter.gd
@@ -904,6 +906,10 @@ func _resolve_arm_node(arm: Dictionary) -> int:
 # @AI:FN <=hud.road_preset_selected ; cache one template edge copied by every new road
 func _set_build_preset(preset: RoadPreset) -> void:
 	var next_kind := preset.kind if preset != null else RoadEdge.Kind.ROAD
+	# 接入锁随道路模板一起切换，不能带到普通支路或独立人行道。
+	if preset != _build_preset or preset == null:
+		_clear_ramp_options()
+		_snap_ramp_height = preset != null and preset.id == "builtin.ramp"
 	if _topology != null and _tool == RoadHUD.Tool.BUILD:
 		_topology.build_kind = next_kind
 	if next_kind != _build_kind():
@@ -914,11 +920,13 @@ func _set_build_preset(preset: RoadPreset) -> void:
 	_preset_edge = null
 	hud.set_active_build_preset(preset.id if preset != null else "")
 	if preset == null:
+		_sync_ramp_draft()
 		return
 	_road_template = null
 	var template := RoadEdge.new(0, 0)
 	preset.write_to(template)
 	_preset_edge = template
+	_sync_ramp_draft()
 
 
 # @AI:FN <=main.gd:_process ; sampled ghost points of the active mode, empty = straight
@@ -1103,9 +1111,17 @@ class RampDraft:
 	var required := false
 	var speed_lane := false
 	var run_m := 0.0
+	var gore_m := 0.0
+	var parallel_percent := JunctionGroup.DEFAULT_PARALLEL_PERCENT
+	var legacy := false
+
+	func options(role: int) -> Dictionary:
+		return {"required": required, "speed_lane": speed_lane, "run_m": run_m, "role": role, "legacy": legacy}
 
 
 var _ramp_drafts: Array[RampDraft] = [RampDraft.new(), RampDraft.new()]
+var _remember_ramp := false
+var _snap_ramp_height := false
 var _draft_ramp_start_point := Vector3.INF
 var _readout_visible := false
 var _dimensions := preload("res://scripts/game/app/build/build_dimensions.gd").new()
@@ -1128,11 +1144,41 @@ func _has_build_draft() -> bool:
 	return _preview_origin().is_finite() or _dimensions.active >= 0
 
 
-func _reset_build_draft() -> void:
-	_dimensions.clear()
+func _ramp_kind(at_a: bool) -> int:
+	# 默认道路双向通行。预设和吸管模板按实际车道方向判定，正向车道从 b 驶向 a。
+	var template := _preset_edge if _preset_edge != null else _road_template
+	if template == null:
+		return RampPort.Kind.BIDIR
+	var role := -1
+	for lane in template.lane_group.lanes:
+		if lane.kind != Lane.Kind.MOTOR and lane.kind != Lane.Kind.BUS:
+			continue
+		var flow := RampPort.Kind.MERGE if lane.forward == at_a else RampPort.Kind.DIVERGE
+		if role >= 0 and role != flow:
+			return RampPort.Kind.BIDIR
+		role = flow
+	return role
+
+
+func _sync_ramp_draft() -> void:
+	var start := _ramp_drafts[0].options(_ramp_kind(true))
+	var end := _ramp_drafts[1].options(_ramp_kind(false))
+	HudBuildBus.ramp_draft_updated.emit(start, end, _snap_ramp_height, _remember_ramp)
+
+
+func _clear_ramp_options() -> void:
+	_remember_ramp = false
+	_snap_ramp_height = false
 	_ramp_drafts.assign([RampDraft.new(), RampDraft.new()])
+
+
+func _reset_build_draft(keep_options := false) -> void:
+	_dimensions.clear()
+	if not keep_options and not _remember_ramp:
+		_ramp_drafts.assign([RampDraft.new(), RampDraft.new()])
+		HudBuildBus.ramp_draft_reset.emit()
+		_sync_ramp_draft()
 	_draft_ramp_start_point = Vector3.INF
-	HudBuildBus.ramp_draft_reset.emit()
 	_draft_start = Vector3.INF
 	_draft_start_node = -1
 	_draft_start_junction = -1
@@ -1163,8 +1209,8 @@ func _switch_build_mode(mode: int) -> void:
 	var pending_edge := _chain_pending_edge
 	var pending_point := _chain_pending_point
 	var ramp_start_point := _draft_ramp_start_point
-	var keep_start := _continuous_build and origin.is_finite() and next != BuildMode.Kind.TRANSITION
-	_reset_build_draft()
+	var keep_start := origin.is_finite() and _build_mode != BuildMode.Kind.TRANSITION and next != BuildMode.Kind.TRANSITION
+	_reset_build_draft(true)
 	_build_mode = next
 	if keep_start:
 		_chain_pending_edge = pending_edge
@@ -1210,7 +1256,22 @@ func _build_hit_at(screen_pos: Vector2) -> PointHit:
 	var origin := _constraint_origin()
 	if origin.is_finite() and _dimensions.is_position_fixed():
 		return PointHit.hit(origin)
-	return _ground_point_at(screen_pos, _build_aim_height())
+	var height := _build_aim_height()
+	if _can_snap_ramp() and camera_rig != null:
+		var hit := RampSnap.pick(builder, camera_rig.get_camera(), screen_pos, height)
+		if hit.is_hit():
+			return hit
+	return _ground_point_at(screen_pos, height)
+
+
+func _can_snap_ramp() -> bool:
+	if not _snap_ramp_height or not auto_junction or _build_kind() != RoadEdge.Kind.ROAD:
+		return false
+	if _build_mode == BuildMode.Kind.TRANSITION or _is_curve_control_step():
+		return false
+	# 键入的尺寸、对齐约束和 Shift 角度吸附始终优先。
+	return not _constraint_origin().is_finite() or (_dimensions.active < 0 and not _dimensions.has_rise() \
+			and not _build_constraints.enabled.has(1) and not Input.is_key_pressed(KEY_SHIFT))
 
 
 func _draft_start_height() -> float:

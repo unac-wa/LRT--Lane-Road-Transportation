@@ -283,8 +283,18 @@ func _on_build_height_changed(at_b: bool, value: float) -> void:
 		_build_height_b = value
 	else:
 		_build_height_a = value
+	_use_manual_height()
+
+
+func _use_manual_height() -> void:
 	_hover_dirty = true
-	hud.set_info("建造高度: 起点 %.1f m · 终点 %.1f m" % [_build_height_a, _build_height_b])
+	if _snap_ramp_height:
+		_snap_ramp_height = false
+		_sync_ramp_draft()
+	var note := "手动标高 · 起点 %.1f m · 终点 %.1f m" % [_draft_start_height(), _draft_end_height()]
+	if _has_build_draft() and not is_equal_approx(_draft_start_height(), _build_height_a):
+		note += " · 已吸附的起点保持原标高"
+	hud.set_info(note)
 
 
 # @AI:FN <=hud.preserve_curves_toggled ; off restores the legacy nearby-node weld only
