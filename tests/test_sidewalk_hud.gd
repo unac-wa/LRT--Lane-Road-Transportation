@@ -4,7 +4,7 @@ var failures := 0
 
 
 func _ready() -> void:
-	var editor = load("res://scenes/main.tscn").instantiate()
+	var editor = load("res://tests/editor_fixture.tscn").instantiate()
 	editor.spawn_demo_network = false
 	editor.log_enabled = false
 	add_child(editor)
@@ -35,10 +35,33 @@ func _ready() -> void:
 	_check(panel._width_field.min_value == HudStyle.WIDTH_MIN, "road width minimum restored")
 	_check(not panel._width_field.editable, "road lane width lock restored")
 	_check(hud._tab_bar._buttons[RoadHUD.Tab.MARKINGS].visible, "road markings restored")
+	var facilities := hud._props_page
+	facilities._on_kind_pressed(FacilitySettings.Kind.LAMP)
+	facilities._on_pole_height_changed(6.0)
+	facilities._on_facility_spacing_changed(16.0)
+	facilities._on_facility_side_pressed(FacilitySettings.Side.RIGHT)
+	facilities._on_facility_apply_requested()
+	var override := graph.edges[road].get_prop_override()
+	_check(override != null and override.lamps != null and override.lamps.spacing_m == 16.0, "lamp settings applied to road")
 	editor._selected_edge = -1
 	editor._selected_node = a
 	editor._update_info()
 	_check(not hud._tab_bar._buttons[RoadHUD.Tab.SIGNAL].visible, "sidewalk node signals hidden")
+	# Finish the pending mesh work before tearing down the editor.
+	var props: SidewalkPropBuilder = editor.get_node("%SidewalkPropBuilder")
+	for frame in 600:
+		await get_tree().process_frame
+		if editor.builder.geometry_settled() and not props._dirty and not props._placing and props._pending_cells.is_empty():
+			break
+	_check(props._street_parts.has(road) and not props._street_parts.has(walk), "fixtures only on attached sidewalks")
+	var lamps := 0
+	if props._street_parts.has(road):
+		for bucket: PropBucket in props._street_parts[road].buckets:
+			if bucket.species == SidewalkPropBuilder.StreetProps.Model.LOCAL:
+				lamps += bucket.instance_count()
+				for i in bucket.instance_count():
+					_check(bucket.transform_at(i).origin.z < 40.0, "right side only")
+	_check(lamps == 3, "three lamps on the selected side, got %d" % lamps)
 	print("sidewalk HUD: %d failures" % failures)
 	get_tree().quit(1 if failures else 0)
 

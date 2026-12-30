@@ -1,0 +1,74 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 1500 960" width="1500" height="960">
+<title>浦江街区 · 交通信号灯具设计手稿</title>
+<defs>
+  <pattern id="grid" width="24" height="24" patternUnits="userSpaceOnUse"><path d="M24 0H0V24" stroke="#d5ddda" stroke-width=".7" fill="none"/></pattern>
+  <pattern id="diode" width="4" height="4" patternUnits="userSpaceOnUse"><circle cx="2" cy="2" r="1.3" fill="#10161b" opacity=".35"/></pattern>
+  <linearGradient id="metal"><stop stop-color="#485560"/><stop offset=".3" stop-color="#87949a"/><stop offset=".55" stop-color="#596773"/><stop offset="1" stop-color="#23303a"/></linearGradient>
+  <linearGradient id="case" x2=".45" y2="1"><stop stop-color="#394452"/><stop offset="1" stop-color="#141a20"/></linearGradient>
+  <radialGradient id="led" fx=".3" fy=".2"><stop stop-color="#ff8061"/><stop offset="1" stop-color="#f53320"/></radialGradient>
+  <g id="eye">
+    <circle r="65" fill="#0b1016" stroke="#525b62" stroke-width="3"/><circle r="57.5" fill="currentColor"/>
+    <circle r="57.5" fill="url(#diode)"/><path d="M-66 13A67 67 0 1 1 66 13" fill="none" stroke="#0a0f14" stroke-width="6"/>
+    <path d="M-68 13A69 69 0 1 1 68 13" fill="none" stroke="#70808c" stroke-width="1.7"/>
+  </g>
+  <g id="hood"><path d="M0 -69L-78 -63L-45 14H0Z" fill="url(#case)" stroke="#101a22" stroke-width="2"/><path d="M-77 -62L-45 13" stroke="#77848c" stroke-width="2.5"/></g>
+  <g id="car">
+    <rect x="-105" y="-255" width="210" height="510" rx="21" fill="url(#case)" stroke="#1b232c" stroke-width="3"/>
+    <rect x="-96" y="-246" width="192" height="492" rx="16" fill="none" stroke="#a1acb4" stroke-width="3"/>
+    <use xlink:href="#eye" y="-135" color="url(#led)"/><circle cy="-135" r="57.5" fill="url(#led)"/><circle cy="-135" r="57.5" fill="url(#diode)"/>
+    <use xlink:href="#eye" color="#332b1d"/><use xlink:href="#eye" y="135" color="#132f29"/>
+    <rect x="-77" y="210" width="154" height="33" rx="7" fill="#090d11"/><rect x="-72" y="214" width="144" height="26" rx="4" fill="#19414e"/>
+    <path d="M-84 -207V-219H84V-207" fill="none" stroke="#5d6e77" stroke-width="3"/>
+  </g>
+  <g id="wheel" stroke="currentColor" stroke-width="4" fill="none"><circle cx="-22" cy="8" r="12"/><circle cx="22" cy="8" r="12"/><path d="M-22 8L-10 -10L0 8H-22L-12 -10H14L0 8M22 8L12 -19H22M-18 -12H-6"/></g>
+  <g id="pole"><path d="M-11 0L-7 -569H7L11 0" fill="url(#metal)"/><rect x="-14" y="-59" width="28" height="56" rx="3" fill="url(#metal)"/><rect x="-14" y="-59" width="28" height="5" fill="#269d9d"/><rect x="-20" y="-6" width="40" height="6" fill="#404e5b"/><rect x="-10" y="-572" width="20" height="7" rx="3" fill="#42535e"/></g>
+</defs>
+<rect width="1500" height="960" fill="#eff2ef"/><rect x="48" y="151" width="1404" height="650" fill="url(#grid)"/>
+<g font-family="Microsoft YaHei, sans-serif" fill="#1a2d38">
+  <text x="55" y="62" font-size="16" letter-spacing="6" fill="#147c7a">ROADBUILDER   /   SHANGHAI   ·   STREET FURNITURE</text>
+  <text x="53" y="117" font-size="41" font-weight="700">浦江街区　交通信号灯具</text>
+  <text x="1448" y="112" font-size="19" text-anchor="end" letter-spacing="2">S 01　/　原创概念图　　尺寸 mm</text>
+  <path d="M48 151H1452M48 801H1452" stroke="#223a47" stroke-width="2"/>
+  <g transform="translate(218 466)"><use xlink:href="#car"/><rect x="-45" y="-272" width="90" height="16" rx="4" fill="url(#metal)"/></g>
+  <g transform="translate(475 466)">
+    <rect x="0" y="-255" width="120" height="510" rx="13" fill="url(#metal)"/>
+    <rect x="0" y="-255" width="23" height="510" rx="7" fill="#15212c"/>
+    <use xlink:href="#hood" y="-135"/><use xlink:href="#hood"/><use xlink:href="#hood" y="135"/>
+    <path d="M25 -67H116M25 67H116" stroke="#1c2e38" stroke-width="4"/>
+    <circle cx="60" cy="-285" r="31" fill="url(#metal)" stroke="#19262e" stroke-width="4"/>
+    <rect x="23" y="-259" width="74" height="12" rx="4" fill="#182732"/>
+  </g>
+  <g fill="none" stroke="#3a8783"><path d="M104 211H67M104 721H67M76 211V721M396 321H350V279H317M113 732V749H323V732M624 185V767M1024 185V767" stroke-width="1.2"/></g>
+  <g font-size="15" fill="#287872"><text transform="translate(69 492)rotate(-90)">1020</text><text x="204" y="745">420</text><text x="341" y="269">斜切遮光罩</text></g>
+  <g transform="translate(826 380)">
+    <rect x="-95" y="-170" width="190" height="340" rx="18" fill="url(#case)"/>
+    <rect x="-87" y="-162" width="174" height="324" rx="15" stroke="#9aa4ac" stroke-width="3" fill="none"/>
+    <use xlink:href="#eye" y="-80" color="#231919"/><use xlink:href="#eye" y="80" color="#112922"/>
+    <circle r="10" cy="-115" fill="#8d4037"/><path d="M-14 -61V-95H14V-61M0 -101V-65M-6 -78V-36M6 -78V-36" fill="none" stroke="#8d4037" stroke-width="9"/>
+    <circle r="10" cx="7" cy="45" fill="#43efb4"/><path d="M-27 87L-16 66L4 60L16 78L28 81M3 62L-4 88L-15 110L-29 118M-4 88L13 99L20 123" stroke="#43efb4" stroke-linejoin="round" stroke-width="10" fill="none"/>
+  </g>
+  <g transform="translate(826 660)">
+    <rect x="-182.5" y="-80" width="365" height="160" rx="18" fill="url(#case)"/>
+    <rect x="-175" y="-73" width="350" height="146" rx="12" fill="none" stroke="#a1acb4" stroke-width="2.5"/>
+    <g transform="scale(.73)"><use xlink:href="#eye" x="-151" color="#241719"/><use xlink:href="#eye" color="#332b1d"/><use xlink:href="#eye" x="151" color="#132f29"/></g>
+    <use xlink:href="#wheel" color="#91362f" x="-110"/><use xlink:href="#wheel" color="#8e6320"/><use xlink:href="#wheel" color="#39efb3" x="110"/>
+    <rect x="-72" y="49" width="144" height="19" rx="3" fill="#19414e"/>
+  </g>
+  <g transform="translate(1394 758)"><use xlink:href="#pole"/><path d="M0 -555H-302" stroke="#364653" stroke-width="13"/>
+    <path d="M0 -559H-302" stroke="#83909b" stroke-width="2"/>
+    <g transform="translate(-259 -498)scale(.2)"><use xlink:href="#car"/></g>
+    <g transform="translate(-102 -498)scale(.2)"><use xlink:href="#car"/></g>
+    <g transform="translate(-240)scale(.66 .428)"><use xlink:href="#pole"/></g>
+    <rect x="-229" y="-232" width="22" height="68" rx="3" fill="url(#case)"/><path d="M-231 -218H-239M-231 -175H-239" stroke="#3a4754" stroke-width="6"/>
+    <path d="M-333 0H35M-323 0V-555H-306M-306 -245H-265" fill="none" stroke="#317d78"/>
+    <g fill="#237c77" font-size="15"><text x="-315" y="-532">5550</text><text x="-320" y="-252">2450</text></g>
+  </g>
+  <g font-size="16" letter-spacing="2" text-anchor="middle"><text x="218" y="783">01　机动车正视</text><text x="500" y="783">侧视</text><text x="826" y="783">02　人行与非机动车</text><text x="1234" y="783">03　悬臂与短柱</text></g>
+  <g transform="translate(55 844)" font-size="17">
+    <rect width="83" height="52" fill="#25303b"/><text x="96" y="34">石墨灰烤漆</text>
+    <rect x="235" width="83" height="52" fill="#10151a"/><text x="331" y="34">消光黑</text>
+    <rect x="432" width="83" height="52" fill="url(#metal)"/><text x="528" y="34">拉丝铝</text>
+    <rect x="640" width="83" height="52" fill="#269d9d"/><text x="736" y="34">蓝绿识别环</text>
+    <text x="1388" y="34" text-anchor="end" font-size="15" fill="#496570">一体式圆角衬板　/　锥形钢管　/　独立发光面</text>
+  </g>
+</g></svg>

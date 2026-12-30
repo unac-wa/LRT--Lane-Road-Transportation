@@ -1,0 +1,93 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1440" height="1040" viewBox="0 0 1440 1040">
+  <title>上海街道照明设计 · 弧形单挑臂与短挑臂</title>
+  <defs>
+    <linearGradient id="zinc"><stop stop-color="#596774"/><stop offset=".28" stop-color="#b0bdc5"/><stop offset=".48" stop-color="#dee3e5"/><stop offset="1" stop-color="#73818b"/></linearGradient>
+    <linearGradient id="carbon"><stop stop-color="#202932"/><stop offset=".32" stop-color="#495662"/><stop offset=".65" stop-color="#36444d"/><stop offset="1" stop-color="#1e262e"/></linearGradient>
+    <linearGradient id="wing" x2="0" y2="1"><stop stop-color="#d2dce1"/><stop offset="1" stop-color="#778692"/></linearGradient>
+    <pattern id="grille" patternUnits="userSpaceOnUse" width="8" height="16"><path d="M2 0V16" stroke="#56646e" stroke-width="3"/></pattern>
+    <pattern id="lens" patternUnits="userSpaceOnUse" width="15" height="15"><rect width="15" height="15" fill="#d9dfdc"/><circle cx="7" cy="7" r="5.5" fill="#fffdf0"/><circle cx="7" cy="7" r="2.5" fill="#ffdb91"/></pattern>
+    <style>
+      text{font-family:'Microsoft YaHei UI','Noto Sans CJK SC',sans-serif;fill:#233843;font-size:18px}
+      .title{font-size:37px;font-weight:700}.sub{font-size:23px;font-weight:600}
+      .number{font:16px Consolas,monospace;letter-spacing:1px;fill:#196f71}
+      .guide{fill:none;stroke:#9eafb1;stroke-width:1}.small{font-size:16px;fill:#51646d}
+    </style>
+    <g id="foot">
+      <path fill="url(#carbon)" d="M-16 0v-3h4l3-8v-99l2-8H7l2 8v99l3 8h4v3Z"/>
+      <path fill="#2c9d98" d="M-9-110H9v4H-9z"/>
+      <path fill="#c5d2d6" d="M-9-104H9v1H-9z"/>
+      <rect x="-5" y="-73" width="10" height="38" rx="2" fill="#4c5c67" stroke="#162631"/>
+      <circle cy="-68" r="1.3" fill="#bed0d6"/>
+    </g>
+  </defs>
+  <rect width="1440" height="1040" fill="#f6f6f0"/>
+  <path d="M66 115H1374M66 969H1374" class="guide"/>
+  <text x="66" y="62" class="title">上海街道照明</text><text x="68" y="94" class="number">SHANGHAI  /  STREET LIGHTING</text>
+  <text x="1374" y="64" text-anchor="end" class="sub">单挑臂 LED 路灯</text>
+  <text x="1374" y="94" text-anchor="end" class="number">DESIGN STUDY   /   01</text>
+  <path d="M66 890H766M208 151V899M580 393V899" stroke="#c6cdcd" stroke-dasharray="7 6" fill="none"/>
+  <g class="guide">
+    <path d="M88 170H427M88 890H766M100 170V890M94 176l12-12M94 896l12-12M478 410H675M488 410V890M482 416l12-12M482 896l12-12"/>
+  </g>
+  <text transform="translate(88 540) rotate(-90)" class="number">9 000</text>
+  <text transform="translate(476 672) rotate(-90)" class="number">6 000</text>
+  <path d="M201 788L203 295H213L215 788Z" fill="url(#zinc)"/>
+  <path d="M208 298C208 222 275 191 400 177" fill="none" stroke="#5c6d79" stroke-width="10"/>
+  <path d="M208 298C208 222 275 191 400 177" fill="none" stroke="#b5c4cd" stroke-width="6"/>
+  <rect x="202" y="291" width="12" height="14" fill="url(#carbon)"/>
+  <rect x="202" y="300" width="12" height="3" fill="#2c9d98"/>
+  <path d="M391 173Q409 166 446 170L463 174L459 179L401 184L391 182Z" fill="#293b47"/>
+  <path d="M391 173Q409 166 446 170L463 174L398 179Z" fill="url(#wing)"/>
+  <path d="M418 183L458 179" stroke="#ffedbd" stroke-width="3"/>
+  <use href="#foot" x="208" y="890"/>
+  <path d="M574 786L576 412H584L586 786Z" fill="url(#zinc)"/>
+  <path d="M580 439L655 421" stroke="#3f515c" stroke-width="8"/>
+  <rect x="574" y="410" width="12" height="38" rx="2" fill="url(#carbon)"/>
+  <path d="M574 417H586" stroke="#2c9d98" stroke-width="3"/>
+  <path d="M634 415L681 410L689 415V423L640 427L634 424Z" fill="#293b47"/>
+  <path d="M635 416L681 411L688 415L635 421Z" fill="url(#wing)"/>
+  <path d="M654 427L685 424" stroke="#ffedbd" stroke-width="3"/>
+  <use href="#foot" transform="translate(580 890) scale(.9 .85)"/>
+  <text x="208" y="934" text-anchor="middle" class="sub">A　主干路</text>
+  <text x="580" y="934" text-anchor="middle" class="sub">B　支路</text>
+  <path class="guide" d="M368 181l-40 65h-47M348 302h-85l-42-4M607 434l18 49h110M218 779l39-42h93"/>
+  <text x="272" y="270" class="small">变截面弯臂</text>
+  <text x="263" y="327" class="small">抱箍接头</text>
+  <text x="625" y="508" class="small">短直挑臂</text>
+  <text x="256" y="724" class="small">双色识别环</text>
+  <rect x="806" y="150" width="568" height="655" rx="7" fill="#e7ebea"/>
+  <text x="838" y="196" class="sub">A　灯头与灯座</text>
+  <g transform="translate(850 245)">
+    <path d="M0 35H83V60H0Z" fill="url(#wing)"/>
+    <path d="M54 22L150 0H389L476 23L462 50L161 68L54 61Z" fill="#35434d"/>
+    <path d="M54 22L150 0H389L476 23L462 35L157 51L54 44Z" fill="url(#wing)"/>
+    <path fill="url(#grille)" d="M168 6H379L397 23L170 36Z"/>
+    <path d="M186 66L446 50L436 60L199 74Z" fill="#ffedbd" stroke="#778692"/>
+    <path d="M307 11L361-22H472" class="guide"/>
+    <text x="472" y="-30" class="small" text-anchor="end">压铸铝散热筋</text>
+    <path d="M54 141L160 103H418L474 130V212L418 239H160L54 201Z" fill="#34434d" stroke="#72848e" stroke-width="4"/>
+    <path d="M82 147L153 122V220L82 196Z" fill="#51616b"/>
+    <rect x="186" y="126" width="116" height="90" rx="9" fill="url(#lens)"/>
+    <rect x="314" y="126" width="116" height="90" rx="9" fill="url(#lens)"/>
+    <path d="M438 170H485V255H390" class="guide"/>
+    <text x="472" y="280" text-anchor="end" class="small">双组透镜阵列</text>
+  </g>
+  <g transform="translate(980 772)">
+    <path d="M-39-225H39V-175H-39Z" fill="url(#zinc)"/>
+    <path d="M-77 0v-14h23l8-20v-155l7-13h78l7 13v155l8 20h23V0Z" fill="url(#carbon)"/>
+    <rect x="-46" y="-187" width="92" height="11" fill="#298d89"/>
+    <rect x="-46" y="-173" width="92" height="3" fill="#b6c2cb"/>
+    <rect x="-28" y="-148" width="56" height="111" rx="6" fill="#465560" stroke="#172632" stroke-width="3"/>
+    <circle cy="-137" r="4" fill="#a1afb7"/><circle cy="-48" r="4" fill="#a1afb7"/>
+    <path d="M-70-14v-8h11v8M59-14v-8h11v8" fill="#7e8d95"/>
+    <path class="guide" d="M50-181h91M30-95h111M78-10h63"/>
+    <text x="155" y="-175" class="small">蓝绿烤漆细环</text><text x="155" y="-89" class="small">背街侧检修门</text><text x="155" y="-5" class="small">四栓法兰</text>
+  </g>
+  <path d="M806 864h131" stroke="#35434d" stroke-width="45"/>
+  <path d="M952 864h131" stroke="#adbcc6" stroke-width="45"/>
+  <path d="M1098 864h131" stroke="#298d89" stroke-width="45"/>
+  <path d="M1244 864h130" stroke="#ffedbd" stroke-width="45"/>
+  <text x="806" y="922">石墨灰</text><text x="952" y="922">银灰</text><text x="1098" y="922">蓝绿</text><text x="1244" y="922">暖白</text>
+  <text x="66" y="1007" class="small">造型概念图　／　标注单位 mm　／　灯臂朝车行道</text>
+  <text x="1374" y="1007" class="number" text-anchor="end">ROADBUILDER   /   LIGHTING</text>
+</svg>

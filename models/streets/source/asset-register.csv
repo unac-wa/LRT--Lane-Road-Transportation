@@ -1,0 +1,5 @@
+asset_id,file_path,source_type,source_url_or_prompt,license,attribution,derivatives,verified
+lamp,lamps/06_shaded.blend,AI-assisted original Blender,lamps/01_concept.svg,未指定,原创弯臂灯与短臂灯,lamp / lamp_local 及各自 mid,Godot Forward+ 实景
+signal,signals/06_shaded.blend,AI-assisted original Blender,signals/01_concept.svg,未指定,原创机动车与非机动车及行人灯,signal_car / bike / walk / mast / post / arm / cycle / stride / stop,动态灯色和网格 LOD 测试
+street_sign,signs/06_shaded.blend,AI-assisted original Blender,https://jtw.sh.gov.cn/jyjabljg/20231112/3594339dec46497e9dbe695946e6ed0a.html,未指定,原创建模与图集 路名和门牌号为示例,street_sign / street_plate 及三种贴图变体,Blender 与 Godot 合杆实景
+street_furniture,furniture/06_shaded.blend,AI-assisted original Blender,furniture/asset-register.csv,未指定,分项依据参见同目录台账,bin / cabinet / bollard 及中距简模,Blender 与 Godot 实景

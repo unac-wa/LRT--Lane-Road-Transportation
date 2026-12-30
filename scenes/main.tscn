@@ -103,6 +103,8 @@ script = ExtResource("4_area")
 [node name="SidewalkPropBuilder" type="Node3D" parent="Builder" unique_id=493862745]
 unique_name_in_owner = true
 script = ExtResource("5_prop")
+street_facilities = true
+vegetation = false
 
 [node name="SimSystem" type="Node" parent="." unique_id=1574371989]
 

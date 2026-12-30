@@ -64,6 +64,7 @@ var _prop_edge_has_override := false
 
 # @AI:VAR facility draft: live copy of the generic facility parameters
 var _facility: FacilityModel = FacilityModel.new()
+var _road_width := RoadEdge.DEFAULT_WIDTH
 
 # @AI:VAR preview widget: clickable roadside sketch, a click picks the placement side
 var _preview: PreviewScript
@@ -105,6 +106,8 @@ func build() -> void:
 	_build_kind_group()
 	_build_facility_section()
 	_build_tree_section()
+	HudSurfaceBus.values_changed.connect(func(width: float, _left: float, _right: float) -> void:
+		_road_width = width)
 	HudPropBus.prop_context_changed.connect(set_prop_context)
 	HudPropBus.facility_apply_requested.connect(_on_facility_apply_requested)
 	_refresh_facility_controls()
@@ -405,6 +408,8 @@ func _on_kind_pressed(kind: int) -> void:
 		_refresh_facility_controls()
 		return
 	_facility.kind = kind
+	if kind == FacilityModel.Kind.LAMP:
+		_restore_lamps()
 	_refresh_facility_controls()
 	_publish_facility()
 
@@ -594,8 +599,16 @@ func set_prop_context(override: SidewalkPropSettings, has_edge: bool) -> void:
 	else:
 		_prop_edge_settings = prop_settings.copy()
 		_prop_edge_has_override = false
+	if _facility.kind == FacilityModel.Kind.LAMP:
+		_restore_lamps()
+		_refresh_facility_controls()
 	_refresh_prop_controls()
 	_refresh_preview()
+
+
+func _restore_lamps() -> void:
+	var saved := _prop_target().lamps
+	_facility = saved.copy() if saved != null else FacilityModel.lamps_for_width(_road_width)
 
 
 # @AI:FN <=facility handlers, _on_facility_apply_requested ; emit the live facility draft copy
@@ -618,6 +631,9 @@ func _on_facility_apply_requested() -> void:
 		_refresh_preview()
 		HudPropBus.prop_settings_changed.emit(settings.copy())
 	else:
+		if _facility.kind == FacilityModel.Kind.LAMP and _prop_edge_settings != null:
+			_prop_edge_settings.lamps = _facility.copy()
+			_commit_prop_change()
 		_publish_facility()
 	HudSessionBus.info_changed.emit(APPLIED_INFO)
 

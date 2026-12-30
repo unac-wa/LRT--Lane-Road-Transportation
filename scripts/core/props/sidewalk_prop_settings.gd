@@ -34,6 +34,8 @@ const LATERAL_RANGE_DEFAULT := 0.0
 const SNAP_STEP := 0.25
 
 # @AI:VAR global switch + longitudinal/lateral layout
+# A missing lamp override selects the road-width preset.
+var lamps: FacilitySettings
 var enabled := true
 var spacing_m := SPACING_DEFAULT
 var margin_start_m := MARGIN_DEFAULT
@@ -70,6 +72,7 @@ func _sanitize_value(value: float, fallback: float, low: float, high: float) -> 
 # @AI:FN <=sidewalk_prop_builder.set_settings, <=HUD mirror ; deep copy, sides never shared
 func copy() -> SidewalkPropSettings:
 	var result := SidewalkPropSettings.new()
+	result.lamps = lamps.copy() if lamps != null else null
 	result.enabled = enabled
 	result.spacing_m = spacing_m
 	result.margin_start_m = margin_start_m
@@ -85,7 +88,7 @@ func copy() -> SidewalkPropSettings:
 # @AI:FN <=RoadEdge.to_dict ; frozen save schema, keep the keys stable
 # @AI:SCHEMA sidewalk_props: enabled:bool ; spacing:float ; margin_start:float ; margin_end:float ; lateral_offset:float ; lateral_range:float ; left:Dictionary ; right:Dictionary
 func to_dict() -> Dictionary:
-	return {
+	var data := {
 		"enabled": enabled,
 		"spacing": spacing_m,
 		"margin_start": margin_start_m,
@@ -95,6 +98,12 @@ func to_dict() -> Dictionary:
 		"left": left.to_dict(),
 		"right": right.to_dict(),
 	}
+	if lamps != null:
+		data["lamps"] = {
+			"side": lamps.side, "height": lamps.pole_height_m, "spacing": lamps.spacing_m,
+			"align": lamps.align, "avoid": lamps.avoid_junction,
+		}
+	return data
 
 
 # @AI:FN <=RoadEdge.from_dict ; any missing or mistyped key falls back to the default
@@ -114,6 +123,15 @@ static func from_dict(data: Dictionary) -> SidewalkPropSettings:
 	var raw_right: Variant = data.get("right", null)
 	var right_data: Dictionary = raw_right if raw_right is Dictionary else {}
 	result.right = PropSideSettings.from_dict(right_data)
+	if data.get("lamps") is Dictionary:
+		var values: Dictionary = data["lamps"]
+		var fixture := FacilitySettings.new()
+		fixture.side = clampi(int(_read_float(values, "side", 1)), 0, 2)
+		fixture.align = clampi(int(_read_float(values, "align", 0)), 0, 1)
+		fixture.pole_height_m = clampf(_read_float(values, "height", 9), 0.5, 30.0)
+		fixture.spacing_m = clampf(_read_float(values, "spacing", 30), 2.0, 100.0)
+		fixture.avoid_junction = bool(values.avoid) if values.get("avoid") is bool else true
+		result.lamps = fixture
 	result.sanitize()
 	return result
 

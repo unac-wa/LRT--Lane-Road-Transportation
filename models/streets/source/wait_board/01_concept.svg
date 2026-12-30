@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="400" viewBox="0 0 820 400">
+<defs><g id="case"><path stroke="#78808a" stroke-width="24" d="M0 44H410"/><path stroke="#b5bdc2" stroke-width="22" d="M125 35v70M285 35v70"/><rect x="55" y="69" width="300" height="300" rx="9" fill="#101619" stroke="#bcc6ce" stroke-width="12"/></g></defs>
+<g font-family="Microsoft YaHei" font-size="63" font-weight="bold" text-anchor="middle">
+<use href="#case"/><text fill="#47ff87"><tspan x="205" y="152">直行车辆</tspan><tspan x="205" y="242">允许进入</tspan><tspan x="205" y="332">待行区</tspan></text>
+<use href="#case" x="410"/><text fill="#ff382f"><tspan x="615" y="152">直行车辆</tspan><tspan x="615" y="242">禁止进入</tspan><tspan x="615" y="332">待行区</tspan></text></g></svg>

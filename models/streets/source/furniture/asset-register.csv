@@ -1,0 +1,4 @@
+asset_id,file_path,source_type,source_url_or_prompt,license,attribution,derivatives,verified
+bin,06_shaded.blend#bin,AI-assisted original,https://www.shanghai.gov.cn/gwk/search/content/8ed278f4-e75c-45bf-b33c-663df742a1b7,未指定,沪绿容〔2023〕175号；简易投口箱尺寸及分类标志参考，箱体和标识自行建模,build.py + 05_coating.png → bin.mesh.json / bin_mid.mesh.json,Blender 5.3.1 导出 2207 / 312 三角面
+cabinet,06_shaded.blend#cabinet,AI-assisted original,01_concept.svg 市政综合配电箱,未指定,无第三方素材,build.py + 05_coating.png → cabinet.mesh.json,Blender 5.3.1 渲染和三角面检查通过
+bollard,06_shaded.blend#bollard,AI-assisted original,https://www.shanghai.gov.cn/gwk/search/content/f13615b206864935bef0bea364d8c9b6,未指定,沪道运设养〔2023〕112号；参考一般区域禁车柱的直径和色彩，沿用模型原地上高度,build.py + 05_coating.png → bollard.mesh.json / bollard_mid.mesh.json,Blender 5.3.1 导出 380 / 92 三角面

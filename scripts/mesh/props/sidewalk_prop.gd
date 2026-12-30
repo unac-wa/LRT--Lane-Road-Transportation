@@ -10,6 +10,7 @@ extends RefCounted
 # @AI:VAR prop families: more kinds arrive as new generators
 enum Kind {
 	TREE,
+	STREET,
 }
 
 # @AI:VAR kind id, species of PropSideSettings.Species, world placement

@@ -1,0 +1,122 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="1440" height="980" viewBox="0 0 1440 980">
+  <title>上海街道家具 · 人行道设施立面设计</title>
+  <defs>
+    <linearGradient id="steel">
+      <stop stop-color="#687580"/><stop offset=".18" stop-color="#d9e0e0"/>
+      <stop offset=".52" stop-color="#a0adb3"/><stop offset=".85" stop-color="#717f89"/><stop offset="1" stop-color="#acbbc1"/>
+    </linearGradient>
+    <linearGradient id="paint" x2=".2" y2="1">
+      <stop stop-color="#56626a"/><stop offset=".17" stop-color="#49545c"/><stop offset="1" stop-color="#354149"/>
+    </linearGradient>
+    <linearGradient id="cap" x2="0" y2="1">
+      <stop stop-color="#b6c4c9"/><stop offset="1" stop-color="#78868f"/>
+    </linearGradient>
+    <linearGradient id="tube">
+      <stop stop-color="#777e82"/><stop offset=".22" stop-color="#acb2b6"/>
+      <stop offset=".65" stop-color="#9da3a6"/><stop offset="1" stop-color="#737a7e"/>
+    </linearGradient>
+    <pattern id="grid" width="40" height="40" patternUnits="userSpaceOnUse" y="25">
+      <path d="M40 0H0V40" stroke="#e0e4df" fill="none"/>
+    </pattern>
+    <pattern id="vent" width="128" height="11" patternUnits="userSpaceOnUse">
+      <rect width="128" height="11" fill="#172229"/><path d="M0 0h128v7H0Z" fill="#526069"/><path d="M0 0h128" stroke="#b6c4c9" stroke-width="2"/>
+    </pattern>
+    <g id="door">
+      <rect x="0" y="0" width="208" height="467" rx="4" fill="url(#paint)" stroke="#111c23" stroke-width="3"/>
+      <path d="M1 466V2H207" stroke="#78858b" fill="none"/>
+      <rect x="40" y="33" width="128" height="55" fill="url(#vent)"/>
+      <rect x="40" y="341" width="128" height="99" fill="url(#vent)"/>
+      <g fill="url(#steel)"><rect x="-5" y="56" width="9" height="32"/><rect x="-5" y="379" width="9" height="32"/></g>
+    </g>
+    <g id="slot">
+      <rect x="-84" y="0" width="168" height="274" rx="4" fill="url(#paint)" stroke="#111c23" stroke-width="2"/>
+      <rect x="-82" y="3" width="164" height="16" rx="1" fill="currentColor"/>
+      <rect x="-45" y="52" width="90" height="101" rx="3" fill="currentColor"/>
+      <circle cy="28" r="5" fill="url(#steel)"/><path d="M0 26v4" stroke="#111"/>
+    </g>
+    <path id="arrow" d="M-13-11L-5-21 1-22 10-10 14-13 13-2 2-4 6-7 0-15-7-7Z"/>
+    <path id="downArrow" d="M-1.2-3.2H1.2V.4H2.8L0 4-2.8.4H-1.2Z"/>
+    <style>
+      text{font-family:'Microsoft YaHei',sans-serif;fill:#25343b}
+      .en{font:600 14px 'Segoe UI',sans-serif;letter-spacing:2px}
+      .dim{font:14px Consolas,monospace;fill:#607479}
+      .tag{font-size:21px;font-weight:600}
+      .note{font-size:15px;fill:#5c6f73}
+    </style>
+  </defs>
+  <rect width="1440" height="980" fill="#f5f6f1"/>
+  <rect y="145" width="1440" height="640" fill="url(#grid)"/>
+  <rect x="70" y="52" width="8" height="60" fill="#128777"/>
+  <text x="99" y="81" font-size="34" font-weight="700">上海街道家具　人行道设施</text>
+  <text x="100" y="111" class="en">SHANGHAI　 /　 STREET FURNITURE　　01 — FRONT ELEVATIONS</text>
+  <g transform="translate(947 52)">
+    <path stroke="#303c44" stroke-width="40" d="M0 20h65"/><path stroke="#9fadb5" stroke-width="40" d="M71 20h65"/>
+    <path stroke="#173b6b" stroke-width="40" d="M142 20h65"/><path stroke="#2c2b28" stroke-width="40" d="M213 20h65"/>
+    <path stroke="#e8f233" stroke-width="40" d="M284 20h65"/><path stroke="#9da3a6" stroke-width="40" d="M355 20h65"/>
+    <text y="62" class="note">石墨灰　 /　 拉丝钢　 /　 分色标识　 /　 反光膜</text>
+  </g>
+  <path d="M70 145H1370M70 785H1370M70 907H1370" stroke="#839396"/>
+  <g fill="#15242a" opacity=".14">
+    <ellipse cx="305" cy="785" rx="229" ry="9"/><ellipse cx="850" cy="785" rx="243" ry="9"/><ellipse cx="1250" cy="785" rx="65" ry="7"/>
+  </g>
+  <g fill="none" stroke="#708b8d" stroke-width="1">
+    <path d="M115 368V350M495 368V350M115 359H276M334 359H495M620 192V174M1080 192V174M620 183H823M877 183H1080M1227.2 450V432M1272.8 450V432M1227.2 441H1272.8"/>
+    <path d="M100 385H82M100 785H82M91 385V552M91 618V785M605 205H587M605 785H587M596 205V462M596 528V785M1208 465H1190M1208 785H1190M1199 465V598M1199 652V785"/>
+  </g>
+  <g class="dim" text-anchor="middle">
+    <text class="dim" x="305" y="364">950</text><text class="dim" x="850" y="188">1150</text><text class="dim" x="1250" y="429">Ø 114</text>
+    <text class="dim" transform="translate(96 585) rotate(-90)">1000</text><text class="dim" transform="translate(601 495) rotate(-90)">1450</text><text class="dim" transform="translate(1204 625) rotate(-90)">800</text>
+  </g>
+  <!-- 双投口箱体 -->
+  <rect x="125.6" y="762.6" width="358.8" height="22.4" rx="2" fill="#202b32"/>
+  <rect x="121" y="405" width="368" height="358" rx="5" fill="url(#paint)"/>
+  <path d="M132.6 409h163.2v69H132.6ZM314.2 409h163.2v69H314.2Z" fill="#10181d"/>
+  <path d="M132.6 475h163.2v9H132.6ZM314.2 475h163.2v9H314.2Z" fill="url(#cap)"/>
+  <rect x="115" y="385" width="380" height="21" rx="6" fill="url(#cap)"/>
+  <rect x="115" y="401.4" width="380" height="8" rx="3" fill="#2b373e"/>
+  <use xlink:href="#slot" x="214.2" y="485.4" color="#173b6b"/><use xlink:href="#slot" x="395.8" y="485.4" color="#2c2b28"/>
+  <g transform="translate(214.2 558.6) scale(.8)" fill="white">
+    <use xlink:href="#arrow"/><use xlink:href="#arrow" transform="rotate(120)"/><use xlink:href="#arrow" transform="rotate(240)"/>
+  </g>
+  <g transform="translate(395.8 558.6) scale(.8)" fill="white">
+    <use xlink:href="#arrow"/><use xlink:href="#arrow" transform="rotate(120)"/><use xlink:href="#arrow" transform="rotate(240)"/>
+  </g>
+  <g fill="white">
+    <use xlink:href="#downArrow" x="391.4" y="575.8"/><use xlink:href="#downArrow" x="400.2" y="575.8"/>
+    <path d="M190 626H198V614L196 611V607H192V611L190 614ZM229 626H238V614L234 609H229Z"/>
+    <rect x="209.4" y="612" width="9.6" height="14" rx="1.5"/>
+    <path d="M370 623L380 624 382 618 380 613 375 615 371 612ZM412 626H420L421 614H411ZM409 611H423V613H409Z"/>
+    <rect x="390.4" y="615" width="10.8" height="7" rx="1.2"/>
+  </g>
+  <g text-anchor="middle" style="font-weight:600">
+    <text x="214.2" y="593" font-size="13" style="fill:#ebf2f1">可回收物</text><text x="395.8" y="593" font-size="13" style="fill:#ebf2f1">干垃圾</text>
+    <text x="214.2" y="601" font-size="5" style="fill:#ebf2f1">RECYCLABLE WASTE</text><text x="395.8" y="601" font-size="5" style="fill:#ebf2f1">RESIDUAL WASTE</text>
+  </g>
+  <path d="M184.2 606h60m121.6 0h60" stroke="#ebf2f1" stroke-width=".5"/>
+  <!-- 配电柜 -->
+  <rect x="645" y="728" width="410" height="57" fill="url(#cap)"/>
+  <rect x="633" y="232" width="434" height="512" rx="4" fill="#253037"/>
+  <use xlink:href="#door" x="639" y="255"/><use xlink:href="#door" transform="translate(1061 255) scale(-1 1)"/>
+  <path d="M620 224L637 205H1063L1080 224V240H620Z" fill="url(#cap)"/>
+  <rect x="620" y="224" width="460" height="16" fill="#36434a"/>
+  <rect x="639" y="242" width="422" height="4" fill="#158573"/>
+  <rect x="865" y="455" width="17" height="64" rx="4" fill="#111c23"/>
+  <rect x="868" y="460" width="11" height="43" rx="3" fill="url(#steel)"/>
+  <circle cx="873.5" cy="511" r="4" fill="#a3adb0"/>
+  <path d="M743 408L705 475H781Z" fill="#ffbe24" stroke="#10191b" stroke-width="5" stroke-linejoin="round"/>
+  <path d="M744 424L730 451H743L736 470L757 444H743L752 424Z" fill="#111c23"/>
+  <rect x="939" y="382" width="67" height="28" fill="#9fadb5"/>
+  <path d="M944 388h57M944 394h22m5 0h26M944 402h28" stroke="#3a464d" stroke-width="3"/>
+  <!-- 柱 -->
+  <path d="M1227.2 785V474L1228.4 468.2L1232.4 465H1267.6L1271.6 468.2L1272.8 474V785Z" fill="url(#tube)"/>
+  <path d="M1227.2 487.4h45.6v12h-45.6ZM1227.2 514.6h45.6v12h-45.6Z" fill="#e8f233"/>
+  <path d="M1234.2 469v6m15.8-9v10m15.8-7v6" fill="none" stroke="#717a80" stroke-width=".8" stroke-linecap="round"/>
+  <path d="M1228 475.6h44" stroke="#858e91" stroke-width=".6" fill="none"/>
+  <g text-anchor="middle">
+    <text class="tag" x="305" y="842">01　双分类废物箱</text><text class="note" x="305" y="872">深 380　·　简易投口　/　蓝黑分类标志</text>
+    <text class="tag" x="850" y="842">02　市政综合配电箱</text><text class="note" x="850" y="872">深 480　·　双开检修门　/　折边雨帽</text>
+    <text class="tag" x="1250" y="842">03　道路禁车柱</text><text class="note" x="1250" y="872">RAL 7040　·　30 毫米荧光黄反光膜</text>
+  </g>
+  <text x="70" y="946" class="en">ROADBUILDER　　 /　　 PUBLIC WORKS</text>
+  <text x="1370" y="946" text-anchor="end" class="note">立面尺寸以毫米计　　｜　　概念方案</text>
+</svg>

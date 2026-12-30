@@ -1,0 +1,12 @@
+asset_id,file_path,source_type,source_url_or_prompt,license,attribution,derivatives,verified
+signal_concept,01_concept.svg,original,项目原设计和用户的两张路口参考照片，仅取造型特征，未嵌入照片,project,项目原稿与本次 AI 辅助绘制,02_block.blend / 03_high.blend / 04_low.blend,XML checked
+signal_coating,05_coating.png,procedural,../finish.py,project,项目通用涂层,05_textured.blend / 06_shaded.blend,Blender packed
+signal_car,06_shaded.blend#signal_car,procedural,build.py,project,项目模型与本次 AI 辅助建模,../../signal_car.res,Cycles + Godot + LOD
+signal_bike,06_shaded.blend#signal_bike,procedural,build.py,project,项目模型与本次 AI 辅助建模,../../signal_bike.res,Godot + LOD
+signal_walk,06_shaded.blend#signal_walk,procedural,build.py,project,项目模型与本次 AI 辅助建模,../../signal_walk.res,Godot + LOD
+signal_arm,06_shaded.blend#signal_arm,procedural,build.py,project,项目模型与本次 AI 辅助建模,../../signal_arm.res,Godot + LOD
+signal_mast,06_shaded.blend#signal_mast,procedural,build.py,project,项目模型与本次 AI 辅助建模,../../signal_mast.res,Godot + LOD
+signal_post,06_shaded.blend#signal_post,procedural,build.py,project,项目模型与本次 AI 辅助建模,../../signal_post.res,Godot + LOD
+signal_cycle,06_shaded.blend#signal_cycle,procedural,v1/build.py,project,原有图形,../../signal_cycle.res,Godot
+signal_stop,06_shaded.blend#signal_stop,procedural,v1/build.py,project,原有图形,../../signal_stop.res,Godot
+signal_stride,06_shaded.blend#signal_stride,procedural,v1/build.py,project,原有图形,../../signal_stride.res,Godot

@@ -22,3 +22,7 @@ var bands: Array[PackedVector3Array] = []
 
 # Only actual transitions end with two ordered sidewalk pairs. Corners have no side.
 var has_transition := false
+
+# Exclude split points and dead ends from crosswalk furniture placement.
+var crossing_a := false
+var crossing_b := false

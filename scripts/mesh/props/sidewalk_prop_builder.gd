@@ -23,7 +23,11 @@ const CELL_SIZE := 128.0
 # @AI:VAR rebuild throttle: one drag emits graph.changed dozens of times
 const REBUILD_MIN_INTERVAL_MSEC := 80
 # @AI:VAR hard cap on uploaded props: guards a pathological spacing value
-const MAX_PROPS := 0
+const MAX_PROPS := 12000
+const StreetProps := preload("res://scripts/mesh/props/street_prop_generator.gd")
+const MODEL_STRIDE := 16
+@export var street_facilities := false
+@export var vegetation := true
 # @AI:VAR culling: props follow the road plan (frustum + 1500m) and the engine range test
 const PROP_VIEW_RADIUS := 1500.0
 var view_radius := PROP_VIEW_RADIUS
@@ -59,7 +63,7 @@ var _by_kind: Dictionary[int, PropGenerator] = {}
 # @AI:VAR band source: junction corners and deg-2 transition seams of the settled mesh pass
 var _mesh_builder: RoadMeshBuilder
 
-# @AI:VAR live batches keyed by Vector3i(cell.x, cell.y, (kind * SPECIES_COUNT + species) * LOD_COUNT + lod)
+# @AI:VAR live batches keyed by Vector3i(cell.x, cell.y, (kind * MODEL_STRIDE + species) * LOD_COUNT + lod)
 var _active: Dictionary[Vector3i, MultiMeshInstance3D] = {}
 var _pool: Array[MultiMeshInstance3D] = []
 var _shadow_active: Dictionary[Vector3i, MultiMeshInstance3D] = {}
@@ -76,6 +80,15 @@ var _cell_keys: Dictionary[Vector2i, Array] = {}
 
 # @AI:VAR throttle state: dirty flag set by signals, flushed in _process
 # @AI:VAR road gate: false until the mesh builder finished its first job, the forest must not land first
+# Street-only mode reuses packed rows for unchanged published curves.
+class StreetPart:
+	var signature: Array
+	var buckets: Array[PropBucket] = []
+	var count := 0
+
+var _street_parts: Dictionary[int, StreetPart] = {}
+var _placement_epoch := 0
+var _placing := false
 var _road_ready := false
 var _dirty := false
 var _last_visibility_msec := 0
@@ -108,6 +121,7 @@ func _ready() -> void:
 # @AI:FN <=_ready ; one-time wiring, then wait for the settled mesh pass
 # @AI:WHY not graph.changed: a curve read during a staged job would see half merged samples
 func setup(p_graph: RoadGraph, p_mesh_builder: RoadMeshBuilder) -> void:
+	_street_parts.clear()
 	graph = p_graph
 	_mesh_builder = p_mesh_builder
 	# @AI:WHY no builder: a standalone prop pass has no road to wait for, the gate opens at once
@@ -115,10 +129,13 @@ func setup(p_graph: RoadGraph, p_mesh_builder: RoadMeshBuilder) -> void:
 	_curve_source = Callable()
 	_generators.clear()
 	_by_kind.clear()
-	var trees := TreePropGenerator.new()
-	_generators.append(trees)
-	_by_kind[trees.kind()] = trees
-	PropMeshFactory.preload_lods()
+	if vegetation:
+		_generators.append(TreePropGenerator.new())
+		PropMeshFactory.preload_lods()
+	if street_facilities:
+		_generators.append(StreetProps.new())
+	for generator in _generators:
+		_by_kind[generator.kind()] = generator
 	if p_mesh_builder != null:
 		_curve_source = Callable(p_mesh_builder, "get_edge_curve")
 		if not p_mesh_builder.mesh_rebuilt.is_connected(_on_road_rebuilt):
@@ -176,13 +193,15 @@ func _process(_delta: float) -> void:
 func _process_frame(_delta: float) -> void:
 	# @AI:WHY gate: the road and its paint must own the first visible frames, the forest follows
 	# @AI:WHY correctness too: a curve read mid job sees half merged samples
-	if not _road_ready or not PropMeshFactory.finish_preload():
+	if _placing or not _road_ready or not PropMeshFactory.finish_preload():
 		return
 	var now := Time.get_ticks_msec()
 	if _dirty:
+		if street_facilities and _mesh_builder != null and not _mesh_builder.geometry_settled():
+			return
 		if now - _last_rebuild_msec < REBUILD_MIN_INTERVAL_MSEC:
 			return
-		rebuild()
+		rebuild(false, true)
 		return
 	# @AI:WHY queue: a staggered upload must drain even while the camera stands still
 	if _pending_cells.is_empty():
@@ -207,28 +226,47 @@ func _on_road_rebuilt() -> void:
 # @AI:FN <=_process ; full pass: resolve settings per edge, bucket the props, cache per cell
 # @AI:INVARIANT a bucket is created only when at least one prop landed in it
 # @AI:WHY refill_only: a camera reveal keeps the existing cache and only generates the missing cells
-func rebuild(refill_only := false) -> void:
+func rebuild(refill_only := false, staged := false) -> void:
 	if PERF_SPIKE:
 		_probe_rebuilt = true
 	_dirty = false
 	_last_rebuild_msec = Time.get_ticks_msec()
-	if not refill_only:
+	_placement_epoch += 1
+	var epoch := _placement_epoch
+	var incremental := street_facilities and not vegetation and not refill_only
+	_placing = staged and incremental
+	if not refill_only and not incremental:
 		_reset_cell_cache()
 	if graph == null or not _curve_source.is_valid():
 		_reset_cell_cache()
 		_clear_visible()
+		_placing = false
+		_street_parts.clear()
 		return
+	var next: Dictionary[int, StreetPart] = {}
+	var deadline := Time.get_ticks_usec() + UPLOAD_BUDGET_USEC
 	var buckets: Array[PropBucket] = []
 	var bucket_index: Dictionary[Vector3i, int] = {}
 	var placed := 0
-	for eid: int in graph.edges:
-		var edge: RoadEdge = graph.edges[eid]
-		if edge == null:
+	var crossings: Dictionary[int, bool] = {}
+	# Snapshot IDs before yielding. A new publication invalidates the unfinished pass.
+	for eid: int in graph.edges.keys():
+		if _placing and Time.get_ticks_usec() >= deadline:
+			await get_tree().process_frame
+			if epoch != _placement_epoch:
+				return
+			if _dirty or (_mesh_builder != null and not _mesh_builder.geometry_settled()):
+				_placing = false
+				_dirty = true
+				return
+			deadline = Time.get_ticks_usec() + UPLOAD_BUDGET_USEC
+		var edge: RoadEdge = graph.edges.get(eid)
+		if edge == null or (incremental and (edge.is_sidewalk() or maxf(edge.sidewalk_left, edge.sidewalk_right) < 1.65)):
 			continue
 		var resolved: SidewalkPropSettings = edge.get_prop_override()
 		if resolved == null:
 			resolved = settings
-		if resolved == null or not resolved.is_active():
+		if resolved == null or (not street_facilities and not resolved.is_active()):
 			continue
 		var curve_raw: Variant = _curve_source.call(eid)
 		if not (curve_raw is CurveSample):
@@ -239,15 +277,70 @@ func rebuild(refill_only := false) -> void:
 		var context := PropContext.new()
 		context.edge_id = eid
 		context.edge = edge
+		if street_facilities:
+			for nid in [edge.a, edge.b]:
+				if not crossings.has(nid):
+					crossings[nid] = graph.junction_degree(nid) >= 3 and graph.get_junction_crosswalk(nid)
+			context.crossing_a = crossings[edge.a]
+			context.crossing_b = crossings[edge.b]
 		context.curve = curve
 		context.settings = resolved
-		placed = _collect_props(context, buckets, bucket_index, placed)
+		if incremental:
+			var signature := [curve, edge.sidewalk_left, edge.sidewalk_right, context.crossing_a, context.crossing_b, resolved.lamps]
+			var part: StreetPart = _street_parts.get(eid)
+			if part == null or part.signature != signature:
+				part = StreetPart.new()
+				part.signature = signature
+				part.count = _collect_props(context, part.buckets, {}, 0, true)
+			if placed + part.count > MAX_PROPS:
+				break
+			next[eid] = part
+			placed += part.count
+		else:
+			placed = _collect_props(context, buckets, bucket_index, placed)
 		if placed >= MAX_PROPS:
 			break
-	if _mesh_builder != null and placed < MAX_PROPS:
+	if vegetation and _mesh_builder != null and placed < MAX_PROPS:
 		placed = _collect_node_props(buckets, bucket_index, placed)
-	_cache_buckets(buckets)
+	if incremental:
+		_update_street_cells(next)
+	else:
+		_cache_buckets(buckets)
+	_placing = false
 	_refresh_visibility()
+
+
+# Keep untouched cell LOD signatures and GPU batches live through local edits.
+func _update_street_cells(next: Dictionary[int, StreetPart]) -> void:
+	var dirty: Dictionary[Vector2i, bool] = {}
+	for eid in _street_parts:
+		if _street_parts[eid] != next.get(eid):
+			for bucket in _street_parts[eid].buckets:
+				dirty[bucket.cell] = true
+	for eid in next:
+		if next[eid] != _street_parts.get(eid):
+			for bucket in next[eid].buckets:
+				dirty[bucket.cell] = true
+	_street_parts = next
+	if dirty.is_empty():
+		return
+	_pending_cells.clear()
+	for cell in dirty:
+		_cell_buckets.erase(cell)
+		_cell_lod.erase(cell)
+	var buckets: Array[PropBucket] = []
+	var lookup: Dictionary[Vector3i, int] = {}
+	for part: StreetPart in next.values():
+		for source in part.buckets:
+			if dirty.has(source.cell):
+				var target := _bucket_for(buckets, lookup, source.cell, source.kind, source.species)
+				target.data.append_array(source.data)
+				target.tints.append_array(source.tints)
+	_cache_buckets(buckets)
+	# Deferred replacements keep drawing their old batch until it is uploaded.
+	for cell in dirty:
+		if not _cell_buckets.has(cell):
+			_cell_keys.erase(cell)
 
 
 # @AI:FN <=rebuild, clear ; split the generated batches into the per cell cache
@@ -371,7 +464,11 @@ func _assign_cell_lod(buckets: Array, previous: PackedByteArray, cam_pos: Vector
 				var origin := Vector3(bucket.data[row + 3], bucket.data[row + 7], bucket.data[row + 11])
 				var prev_lod := previous[cursor] if has_previous else -1
 				# Upright trees only rotate around Y, so basis.yy holds the baked scale.
-				lods[cursor] = _lod_for_distance(origin.distance_to(cam_pos), prev_lod, bucket.species, bucket.data[row + 5])
+				var distance := origin.distance_to(cam_pos)
+				if bucket.kind == SidewalkProp.Kind.STREET:
+					lods[cursor] = StreetProps.detail(bucket.species, distance, prev_lod)
+				else:
+					lods[cursor] = _lod_for_distance(distance, prev_lod, bucket.species, bucket.data[row + 5])
 			cursor += 1
 	return lods
 
@@ -381,7 +478,7 @@ func _assign_cell_lod(buckets: Array, previous: PackedByteArray, cam_pos: Vector
 func _replay_cell_keys(cell: Vector2i, seen: Dictionary[Vector3i, bool]) -> bool:
 	var keys: Array = _cell_keys.get(cell, [])
 	if keys.is_empty():
-		return false
+		return _cell_keys.has(cell)  # All small props in this cell may be distance-culled.
 	for key: Vector3i in keys:
 		if not _active.has(key):
 			return false
@@ -403,6 +500,8 @@ func _upload_cell_batches(cell: Vector2i, buckets: Array, lods: PackedByteArray,
 		var generator: PropGenerator = _by_kind.get(bucket.kind)
 		var is_shadow := generator != null and generator.supports_lod(bucket.species)
 		for lod in LOD_DISTANCES.size() + 1:
+			if bucket.kind == SidewalkProp.Kind.STREET and lod >= StreetProps.HIDDEN:
+				continue
 			var flat := PackedFloat32Array()
 			var shadow := PackedFloat32Array()
 			var offset := Vector3.ZERO
@@ -410,6 +509,8 @@ func _upload_cell_batches(cell: Vector2i, buckets: Array, lods: PackedByteArray,
 				offset = generator.mesh_offset(bucket.species, lod)
 			# @AI:WHY every ring: the far level casts too, using its own mesh
 			var wants_shadow := is_shadow and lod < LOD_SHADOW_SOURCE
+			if bucket.kind == SidewalkProp.Kind.STREET:
+				wants_shadow = lod == 0 and StreetProps.DISTANT.has(bucket.species)
 			for i in count:
 				if lods[base + i] != lod:
 					continue
@@ -505,7 +606,7 @@ func _collect_node_props(buckets: Array[PropBucket], bucket_index: Dictionary[Ve
 
 
 # @AI:FN <=rebuild ; run every generator, bucket each prop by 128m cell, family and species
-func _collect_props(context: PropContext, buckets: Array[PropBucket], bucket_index: Dictionary[Vector3i, int], placed: int) -> int:
+func _collect_props(context: PropContext, buckets: Array[PropBucket], bucket_index: Dictionary[Vector3i, int], placed: int, replace_cells := false) -> int:
 	for generator: PropGenerator in _generators:
 		var props := generator.generate(context)
 		for prop: SidewalkProp in props:
@@ -514,14 +615,14 @@ func _collect_props(context: PropContext, buckets: Array[PropBucket], bucket_ind
 			# @AI:BOUNDARY a generator may only emit its own family: another mesh hook would draw it
 			if prop.kind != generator.kind():
 				continue
-			# @AI:INVARIANT species stays below SPECIES_COUNT: _bucket_key packs kind and species
-			if prop.species < 0 or prop.species >= PropSideSettings.SPECIES_COUNT:
+			# @AI:INVARIANT species stays below MODEL_STRIDE: _bucket_key packs kind and species
+			if prop.species < 0 or prop.species >= MODEL_STRIDE:
 				continue
 			var origin := prop.transform.origin
 			var cell := _cell_of(origin)
 			# @AI:WHY cached cell: a refill must not append the same placement twice, and a visible plan
 			# @AI:WHY no longer gates generation, so a pan re-uses the cache instead of regenerating
-			if _cell_buckets.has(cell):
+			if not replace_cells and _cell_buckets.has(cell):
 				continue
 			# @AI:WHY generation time: scale and tint only depend on the origin, a re-selection must not hash them again
 			var scale := generator.instance_scale(prop.species, 0, origin)
@@ -564,9 +665,9 @@ func _bucket_for(buckets: Array[PropBucket], bucket_index: Dictionary[Vector3i, 
 
 
 # @AI:FN <=_bucket_for, _upload_cell_batches, rebuild seen set ; one namespace: cell + family + species + lod
-# @AI:INVARIANT species stays below SPECIES_COUNT and lod below LOD_COUNT: the packed z coordinate cannot collide
+# @AI:INVARIANT species stays below MODEL_STRIDE and lod below LOD_COUNT: the packed z coordinate cannot collide
 func _bucket_key(cell: Vector2i, kind: int, species: int, lod: int) -> Vector3i:
-	return Vector3i(cell.x, cell.y, (kind * PropSideSettings.SPECIES_COUNT + species) * PropMeshFactory.LOD_COUNT + lod)
+	return Vector3i(cell.x, cell.y, (kind * MODEL_STRIDE + species) * PropMeshFactory.LOD_COUNT + lod)
 
 
 # @AI:FN <=_upload_cell_batches ; one MultiMesh per (cell, family, species, lod), buffer written in one call
@@ -596,7 +697,7 @@ func _upload_bucket(key: Vector3i, generator: PropGenerator, species: int, lod: 
 	multimesh.buffer = flat
 	instance.material_override = generator.material_for(species, lod)
 	# Never cast a more detailed mesh than the visible tree.
-	var casts := lod < LOD_SHADOW_LEVELS
+	var casts := lod < LOD_SHADOW_LEVELS and (generator.kind() != SidewalkProp.Kind.STREET or lod == 0)
 	if casts and not shadow.is_empty():
 		casts = not _upload_shadow_bucket(key, generator, species, shadow)
 	instance.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if casts else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
@@ -710,6 +811,9 @@ func prop_count() -> int:
 
 # @AI:FN <=no in-app caller today: teardown/test hook ; every batch dropped and every pooled node freed
 func clear() -> void:
+	_placement_epoch += 1
+	_placing = false
+	_street_parts.clear()
 	for key: Vector3i in _active.keys():
 		_recycle(key)
 	for key: Vector3i in _shadow_active.keys():

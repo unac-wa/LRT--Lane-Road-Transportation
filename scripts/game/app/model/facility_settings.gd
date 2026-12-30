@@ -33,9 +33,17 @@ enum Align {
 var kind: int = Kind.LAMP
 var side: int = Side.BOTH
 var pole_height_m := 9.0
-var spacing_m := 10.0
+var spacing_m := 30.0
 var align: int = Align.ALIGNED
 var avoid_junction := true
+
+
+static func lamps_for_width(width: float) -> FacilitySettings:
+	var lamps := FacilitySettings.new()
+	if width < 11.0:
+		lamps.spacing_m = 24.0
+		lamps.pole_height_m = 6.0
+	return lamps
 
 
 # @AI:FN <=props_panel.gd:_publish_facility ; independent copy, buses never share the draft
