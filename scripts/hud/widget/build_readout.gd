@@ -1,5 +1,7 @@
 extends Control
 
+const ReadoutData = preload("res://scripts/game/app/model/build_readout_data.gd")
+
 # @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
 #@ai:role=hud_build_readout|deps=build_bus.gd,build_hint.gd|callers=scenes/hud/build_readout.tscn|risk=2
 #@ai:tags=hud,readout,build.hint,caption,guide,tab,input,color
@@ -9,15 +11,19 @@ extends Control
 @onready var _style: StyleBoxFlat = _text.get_theme_stylebox(&"normal")
 var _target := Vector2.INF
 var _start := Vector2.INF
-var _metrics: Dictionary[String, String] = {}
-var _header: Dictionary[String, Rect2] = {}
+class HeaderChip extends RefCounted:
+	var text: String
+	var rect: Rect2
+
+var _metrics: ReadoutData.Metrics
+var _header: Array[HeaderChip] = []
 var _chip := StyleBoxFlat.new()
 const PLAN_COLOR := Color("ffb160")
 const HEIGHT_COLOR := Color("78e2ea")
 const CURVE_COLOR := Color("c5b6ff")
 var _lines := PackedVector2Array()
 var _centerline := PackedVector2Array()
-var _segments: Array[Dictionary] = []
+var _segments: Array[ReadoutData.Segment] = []
 var _obstacles: Array[Rect2] = []
 var _color := BuildHint.tint(BuildHint.Level.NORMAL)
 var edit_key: Callable
@@ -25,7 +31,8 @@ var edit_key: Callable
 
 # @AI:FN <=build_bus.gd:readout_changed ; <=build_bus.gd:readout_hidden ; <=build_bus.gd:build_key_handler_changed
 func _ready() -> void:
-	_chip.bg_color = Color("11171ff5")
+	_style.bg_color = HudChromeStyle.COLOR_PANEL
+	_chip.bg_color = HudChromeStyle.COLOR_HEADER
 	_chip.set_corner_radius_all(7)
 	HudBuildBus.readout_changed.connect(_on_readout_changed)
 	HudBuildBus.readout_hidden.connect(_on_readout_hidden)
@@ -41,17 +48,17 @@ func _input(event: InputEvent) -> void:
 
 
 # @AI:FN <=_on_readout_changed ; level -> BuildHint.tint color, widget owns the projected markers
-func _on_readout_changed(level: int, caption: String, marker: Vector2, guides: Dictionary) -> void:
-	_start = guides.get("start", Vector2.INF)
-	_metrics.assign(guides.get("metrics", {}))
-	_centerline = guides.get("centerline", PackedVector2Array())
-	_segments.assign(guides.get("segments", []))
-	display(caption, BuildHint.tint(level), marker, guides.get("points", PackedVector2Array()))
+func _on_readout_changed(level: int, caption: String, marker: Vector2, guides: ReadoutData) -> void:
+	_start = guides.start
+	_metrics = guides.metrics
+	_centerline = guides.centerline
+	_segments = guides.segments
+	display(caption, BuildHint.tint(level), marker, guides.points)
 
 
 func _on_readout_hidden() -> void:
-	_segments.clear()
-	_metrics.clear()
+	_segments = []
+	_metrics = null
 	_header.clear()
 	hide()
 
@@ -83,8 +90,9 @@ func display(caption: String, color: Color, target: Vector2, guides: PackedVecto
 	_obstacles.clear()
 	_collect_obstacles(get_parent(), _obstacles)
 	_layout_header(font, font_size)
-	if _style.border_color != color:
-		_style.border_color = color
+	var border := HudChromeStyle.COLOR_BORDER if color == BuildHint.tint(BuildHint.Level.NORMAL) else color
+	if _style.border_color != border:
+		_style.border_color = border
 	_text.position = _caption_position(get_local_mouse_position())
 	queue_redraw()
 
@@ -157,13 +165,16 @@ func _collect_obstacles(node: Node, out: Array[Rect2]) -> void:
 # Reserve a stable row below the toolbar before placing the moving action prompt.
 func _layout_header(font: Font, font_size: int) -> void:
 	_header.clear()
-	if _metrics.is_empty():
+	if _metrics == null:
 		return
 	var gap := 10.0
 	var row := Vector2.ZERO
-	for key in ["length", "bearing", "width"]:
-		var extent := font.get_string_size(_metrics[key], HORIZONTAL_ALIGNMENT_LEFT, -1, font_size) + Vector2(34, 18)
-		_header[key] = Rect2(Vector2(row.x, 0), extent)
+	for text in [_metrics.length, _metrics.bearing, _metrics.width]:
+		var extent := font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size) + Vector2(34, 18)
+		var chip := HeaderChip.new()
+		chip.text = text
+		chip.rect = Rect2(Vector2(row.x, 0), extent)
+		_header.append(chip)
 		row.x += extent.x + gap
 		row.y = maxf(row.y, extent.y)
 	row.x -= gap
@@ -179,8 +190,8 @@ func _layout_header(font: Font, font_size: int) -> void:
 				rect.position.x = panel.end.x + gap if panel.get_center().x < size.x * 0.5 else panel.position.x - gap - row.x
 		if not _fits(rect, _obstacles) or rect.grow(18).has_point(_target) or rect.grow(18).has_point(_start):
 			continue
-		for key in _header:
-			_header[key].position += rect.position
+		for chip in _header:
+			chip.rect.position += rect.position
 		_obstacles.append(rect.grow(5))
 		return
 	_header.clear()
@@ -195,22 +206,23 @@ func _fits(rect: Rect2, occupied: Array[Rect2]) -> bool:
 	return true
 
 
-func _paint_metric(key: String, rect: Rect2, tint: Color, font: Font, font_size: int) -> void:
+func _paint_metric(text: String, rect: Rect2, tint: Color, font: Font, font_size: int) -> void:
 	draw_style_box(_chip, rect)
 	var x := rect.position.x + 12
 	var y := rect.get_center().y
 	draw_circle(Vector2(x, y), 3.5, tint, true, -1, true)
 	var baseline := y + (font.get_ascent(font_size) - font.get_descent(font_size)) * 0.5
-	draw_string(font, Vector2(x + 10, baseline).round(), _metrics[key], HORIZONTAL_ALIGNMENT_LEFT, -1, font_size, Color("f4f7fb"))
+	draw_string(font, Vector2(x + 10, baseline).round(), text, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size, Color("f4f7fb"))
 
 
-func _place_metric(key: String, anchor: Vector2, direction: Vector2, tint: Color, occupied: Array[Rect2]) -> void:
-	if not _metrics.has(key) or not anchor.is_finite():
+func _place_metric(text: String, anchor: Vector2, direction: Vector2, tint: Color, occupied: Array[Rect2], leader := false) -> void:
+	if text.is_empty() or not anchor.is_finite():
 		return
 	var font := _text.get_theme_font(&"font")
 	var font_size := _text.get_theme_font_size(&"font_size") - 1
-	var extent := font.get_string_size(_metrics[key], HORIZONTAL_ALIGNMENT_LEFT, -1, font_size) + Vector2(34, 12)
+	var extent := font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size) + Vector2(34, 12)
 	var bounds := Rect2(Vector2.ZERO, size).grow(-8)
+	leader = leader and bounds.has_point(anchor)
 	anchor = anchor.clamp(bounds.position, bounds.end)
 	for gap: float in [48.0, 98.0, 152.0]:
 		for side: Vector2 in [direction, -direction, Vector2.LEFT, Vector2.RIGHT, Vector2.UP, Vector2.DOWN]:
@@ -226,10 +238,10 @@ func _place_metric(key: String, anchor: Vector2, direction: Vector2, tint: Color
 					break
 			if not clear:
 				continue
-			if key in ["start", "end"] and bounds.has_point(_start if key == "start" else _target):
+			if leader:
 				var foot := anchor.clamp(rect.position, rect.end)
 				draw_line(anchor, foot, Color(tint, 0.75), 1.5, true)
-			_paint_metric(key, rect, tint, font, font_size)
+			_paint_metric(text, rect, tint, font, font_size)
 			occupied.append(rect)
 			return
 
@@ -245,8 +257,8 @@ func _draw() -> void:
 		draw_circle(_target, 2.5, _color)
 	if _start.is_finite():
 		draw_circle(_start, 5, HEIGHT_COLOR, false, 2.0, true)
-	for key in _header:
-		_paint_metric(key, _header[key], PLAN_COLOR, _text.get_theme_font(&"font"), _text.get_theme_font_size(&"font_size"))
+	for chip in _header:
+		_paint_metric(chip.text, chip.rect, PLAN_COLOR, _text.get_theme_font(&"font"), _text.get_theme_font_size(&"font_size"))
 	_draw_segment_labels()
 
 
@@ -258,7 +270,7 @@ func _draw_segment_labels() -> void:
 	if _target.is_finite():
 		occupied.append(Rect2(_target - Vector2.ONE * 12, Vector2.ONE * 24))
 	occupied.append(Rect2(get_local_mouse_position() - Vector2.ONE * 12, Vector2.ONE * 24))
-	if _metrics.is_empty():
+	if _metrics == null:
 		return
 	var middle := _centerline[_centerline.size() / 2] if not _centerline.is_empty() else size * 0.5
 	var normal := Vector2.DOWN
@@ -269,20 +281,20 @@ func _draw_segment_labels() -> void:
 			if normal.y < 0:
 				normal = -normal
 	if _header.is_empty():
-		for key in ["length", "bearing", "width"]:
-			_place_metric(key, size * Vector2(0.5, 0.15), Vector2.DOWN, PLAN_COLOR, occupied)
-	_place_metric("start", _start, -normal, HEIGHT_COLOR, occupied)
-	_place_metric("end", _target, -normal, HEIGHT_COLOR, occupied)
+		for text in [_metrics.length, _metrics.bearing, _metrics.width]:
+			_place_metric(text, size * Vector2(0.5, 0.15), Vector2.DOWN, PLAN_COLOR, occupied)
+	_place_metric(_metrics.start, _start, -normal, HEIGHT_COLOR, occupied, true)
+	_place_metric(_metrics.end, _target, -normal, HEIGHT_COLOR, occupied, true)
 	for segment in _segments:
-		var center: Vector2 = segment.get("center", Vector2.INF)
-		var a: Vector2 = segment.get("a", Vector2.INF)
-		var b: Vector2 = segment.get("b", Vector2.INF)
+		var center := segment.center
+		var a := segment.a
+		var b := segment.b
 		if not center.is_finite() or not a.is_finite() or not b.is_finite() or a.distance_to(b) < 42.0:
 			continue
-		var label := "%02d   %.1f m" % [int(segment.get("index", 0)), float(segment.get("length", 0.0))]
+		var label := "%02d   %.1f m" % [segment.index, segment.length]
 		var extent := font.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size) + Vector2(14, 8)
 		var perpendicular := (b - a).normalized().orthogonal()
-		var distance := extent.dot(perpendicular.abs()) * 0.5 + float(segment["clearance"]) + 7.0
+		var distance := extent.dot(perpendicular.abs()) * 0.5 + segment.clearance + 7.0
 		for side in [1.0, -1.0]:
 			var rect := Rect2(center + perpendicular * side * distance - extent * 0.5, extent)
 			if not _fits(rect, occupied):
@@ -290,10 +302,10 @@ func _draw_segment_labels() -> void:
 			draw_line(center, rect.get_center(), Color(0.92, 0.96, 1.0, 0.8), 1.5, true)
 			draw_circle(center, 3, Color.WHITE)
 			draw_rect(rect, Color(0.055, 0.065, 0.075, 0.96))
-			var tint: Color = segment.get("color", Color.WHITE)
+			var tint := segment.color
 			draw_rect(Rect2(rect.position, Vector2(3, rect.size.y)), tint)
 			draw_string(font, rect.position + Vector2(8, 4 + font.get_ascent(font_size)), label, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size, Color.WHITE)
 			occupied.append(rect)
 			break
-	_place_metric("grade", middle, normal, HEIGHT_COLOR, occupied)
-	_place_metric("curve", middle, -normal, CURVE_COLOR, occupied)
+	_place_metric(_metrics.grade, middle, normal, HEIGHT_COLOR, occupied)
+	_place_metric(_metrics.curve, middle, -normal, CURVE_COLOR, occupied)

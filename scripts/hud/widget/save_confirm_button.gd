@@ -8,6 +8,7 @@ extends HBoxContainer
 # @AI:INVARIANT a destructive action never commits on the first click: countdown then yes
 # @AI:WHY container min size follows the visible child: the row never jumps while states swap
 
+signal confirming
 signal confirmed  # @AI:SIG emit=_on_action_pressed,_on_yes_pressed ; connect=hud.gd:_wire_nodes,hud_editor.gd:_make_save_section x2
 
 # @AI:VAR confirm timing; the countdown runs first, the choice waits for the user
@@ -27,6 +28,12 @@ var _tween: Tween
 func _ready() -> void:
 	set_action(action_text, requires_confirmation)
 	set_action_tooltip(action_tooltip)
+	for button: Button in [$Choice/Yes, $Choice/No]:
+		button.text = ""
+		button.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		HudChromeStyle.set_button_icon(button, "check" if button == $Choice/Yes else "close", 16, Color.WHITE)
+		if button == $Choice/No:
+			HudChromeStyle.style_soft_tile(button, 6, 8, 5)
 
 # @AI:BLOCK tags=confirm.state,api
 # @AI:FN <=hud_editor.gd:_refresh_save_buttons ; label plus whether the action needs a confirm
@@ -62,6 +69,7 @@ func _on_action_pressed() -> void:
 
 # @AI:FN <=_on_action_pressed ; delete -> countdown 2..1 -> yes/no, never auto commits
 func begin_confirm() -> void:
+	confirming.emit()
 	if _tween != null and _tween.is_valid():
 		_tween.kill()
 	# @AI:WHY measured width: the label keeps the action footprint so the row never jumps

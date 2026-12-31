@@ -21,8 +21,6 @@ const WAIT_GROUP_SCENE: PackedScene = preload("res://scenes/hud/rows/wait_group.
 const TRANSITION_PAIR_ROW_SCENE: PackedScene = preload("res://scenes/hud/rows/transition_pair_row.tscn")
 
 # @AI:VAR arm hint texts: empty list gets its own wording
-const ARM_HINT := "勾选道路显示偏移控制柄，可多选"
-const ARM_EMPTY_HINT := "此路口没有连接道路"
 
 # @AI:VAR scene chrome: arm section widgets
 @onready var _map_edit: Button = %MapEdit
@@ -34,9 +32,9 @@ const ARM_EMPTY_HINT := "此路口没有连接道路"
 @onready var _junction_arms_box: VBoxContainer = %ArmBox
 
 # @AI:VAR scene chrome: junction flags + manual median pairing rows of a transition node
-@onready var _crosswalk_check: CheckBox = %CrosswalkCheck
-@onready var _lights_check: CheckBox = %LightsCheck
-@onready var _transition_median_check: CheckBox = %TransitionMedianCheck
+@onready var _crosswalk_check: CheckButton = %CrosswalkCheck
+@onready var _lights_check: CheckButton = %LightsCheck
+@onready var _transition_median_check: CheckButton = %TransitionMedianCheck
 @onready var _transition_pair_box: VBoxContainer = %TransitionPairBox
 
 # @AI:VAR scene chrome: junction design block, hidden while no junction
@@ -86,8 +84,22 @@ var _wait_headings: Dictionary[int, Label] = {}
 # @AI:BLOCK tags=build,page,arm,detail,junction.design,collapse
 # @AI:FN <=attach ; preserve detailed controls under the junction map entry
 func build() -> void:
-	HudStyle.adopt_collapsible(_guide_header, _guide_body, _guide_arrow)
-	HudStyle.adopt_collapsible(_channel_header, _channel_body, _channel_arrow)
+	HudChromeStyle.style_primary(_map_edit)
+	HudChromeStyle.set_button_icon(_map_edit, "map", 18, HudChromeStyle.COLOR_ON_ACCENT)
+	HudChromeStyle.set_button_icon(_lights_check, "signal", 18, HudChromeStyle.COLOR_TEXT_SOFT)
+	HudChromeStyle.set_button_icon(_crosswalk_check, "crosswalk", 18, HudChromeStyle.COLOR_TEXT_SOFT)
+	HudChromeStyle.set_button_icon(_transition_median_check, "guard", 18, HudChromeStyle.COLOR_TEXT_SOFT)
+	for switch: CheckButton in [_lights_check, _crosswalk_check, _transition_median_check]:
+		HudChromeStyle.style_soft_tile(switch)
+	HudChromeStyle.style_soft_tile(_details_toggle)
+	_details_toggle.icon_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	_on_details_toggled(_details_toggle.button_pressed)
+	HudChromeStyle.style_toggle_tile(_junction_guide_edit_button)
+	HudChromeStyle.set_button_icon(_junction_guide_edit_button, "link", 17, Color.WHITE)
+	HudChromeStyle.style_soft_tile(_junction_guide_clear_button)
+	HudChromeStyle.set_button_icon(_junction_guide_clear_button, "reset", 17, Color.WHITE)
+	HudStyle.adopt_collapsible(_guide_header, _guide_body, _guide_arrow, false)
+	HudStyle.adopt_collapsible(_channel_header, _channel_body, _channel_arrow, false)
 	HudStyle.adopt_collapsible(_wait_header, _wait_body, _wait_arrow, false)
 	_map_edit.pressed.connect(HudSignalBus.map_edit_requested.emit)
 	_details_toggle.toggled.connect(_on_details_toggled)
@@ -97,14 +109,13 @@ func build() -> void:
 # @AI:FN <=hud.gd and arm updates ; transitions retain their existing inspector controls
 func set_map_available(available: bool) -> void:
 	_map_edit.visible = available
-	_details_toggle.visible = available
-	_on_details_toggled(_details_toggle.button_pressed)
+	_lights_check.visible = available or _arm_edges.size() >= 3
 
 
 # @AI:FN <=details toggle and junction availability updates
 func _on_details_toggled(expanded: bool) -> void:
-	_details_toggle.text = "%s 详细路口设置" % ("▾" if expanded else "▸")
-	_details_body.visible = not _map_edit.visible or expanded
+	HudChromeStyle.set_button_icon(_details_toggle, "down" if expanded else "right", 16, Color.WHITE)
+	_details_body.visible = expanded
 
 
 # @AI:FN <=build ; every row is pushed in by the shell through the junction bus
@@ -164,7 +175,8 @@ func set_junction_arms(arms: Array) -> void:
 			if arm != null:
 				_arm_rows[arm.edge_id] = _make_arm_row(arm)
 	_is_syncing = false
-	_junction_hint.text = ARM_HINT if not _arm_rows.is_empty() else ARM_EMPTY_HINT
+	_junction_hint.visible = _arm_rows.is_empty()
+	_transition_median_check.visible = ids.size() == 2
 	_arm_all_button.disabled = _arm_rows.is_empty()
 	_arm_none_button.disabled = _arm_rows.is_empty()
 	set_map_available(ids.size() >= 3)
@@ -180,7 +192,7 @@ func clear_junction_arms() -> void:
 	_arm_edges.clear()
 	_arm_checked.clear()
 	_is_syncing = false
-	_junction_hint.text = ARM_HINT
+	_junction_hint.visible = true
 	_arm_all_button.disabled = true
 	_arm_none_button.disabled = true
 	set_map_available(false)
@@ -256,7 +268,7 @@ func _ensure_transition_pair_rows(count: int) -> void:
 func _fill_transition_pair_row(row: TransitionPairRow, entry: MedianPairEntry) -> void:
 	row.title.text = entry.label
 	row.option.clear()
-	row.option.add_item("自动(就近)")
+	row.option.add_item("就近连接")
 	row.option.add_item("不连接")
 	var selected := 1 if entry.mode == RoadGraph.MedianLink.NONE else 0
 	for i in entry.peers.size():
@@ -353,14 +365,15 @@ func _configure_number(field: DragNumber, minimum: float, maximum: float) -> voi
 	field.snap_to_step = true
 	HudStyle.bind_number_field(field, minimum, maximum, 0.25, minimum, 2)
 	field.custom_minimum_size.x = width
-	field.tooltip_text = description + "\n" + field.tooltip_text
+	field.tooltip_text = description
+	HudChromeStyle.style_line_edit(field, HudChromeStyle.RADIUS_SMALL, 6, 4)
 
 
 # @AI:FN <=_rebuild_design_rows ; 启用 + 道路标签 + 渠化车道宽 + 渐变长 + 导流岛宽
 func _make_channel_row(edge_id: int) -> void:
 	var row := CHANNEL_ROW_SCENE.instantiate() as ChannelRow
 	_channel_box.add_child(row)
-	row.title.text = "道路 #%d" % edge_id
+	row.check.text = "道路 #%d" % edge_id
 	row.check.tooltip_text = "启用道路 #%d 的右转渠化" % edge_id
 	row.check.toggled.connect(_on_channel_toggled.bind(edge_id))
 	_configure_number(row.lane, JunctionDesign.CHANNEL_LANE_MIN, JunctionDesign.CHANNEL_LANE_MAX)
@@ -435,6 +448,9 @@ func _make_wait_row(group: WaitGroup, key: Vector2i) -> WaitRow:
 	group.add_child(row)
 	for text in DESIGN_WAIT_LABELS:
 		row.kind.add_item(text)
+	HudChromeStyle.style_option(row.kind)
+	row.length.bind_hit_area(row.length.get_parent())
+	HudChromeStyle.set_button_icon(row.curve_button, "curve", 16, HudChromeStyle.COLOR_TEXT_SOFT)
 	row.kind.item_selected.connect(_on_wait_kind_selected.bind(key))
 	_configure_number(row.length, JunctionDesign.WAIT_LENGTH_MIN, JunctionDesign.WAIT_LENGTH_MAX)
 	row.length.value_changed.connect(_on_wait_number.bind(key))
@@ -447,7 +463,10 @@ func _make_wait_row(group: WaitGroup, key: Vector2i) -> WaitRow:
 func _make_arm_row(arm: JunctionArmEntry) -> JunctionArmRow:
 	var row := ARM_ROW_SCENE.instantiate() as JunctionArmRow
 	_junction_arms_box.add_child(row)
-	row.title.text = arm.label
+	row.check.text = "#%d · %s 端" % [arm.edge_id, "B" if arm.at_b else "A"]
+	row.check.tooltip_text = "显示或隐藏 %s 的偏移手柄" % arm.label
+	row.lateral.bind_hit_area(row.get_node("LateralTag"))
+	row.slide.bind_hit_area(row.get_node("SlideTag"))
 	row.check.button_pressed = _arm_checked.has(arm.edge_id)
 	_configure_number(row.lateral, -7.0, 7.0)
 	row.lateral.set_value(arm.lateral)

@@ -39,7 +39,7 @@ signal guide_toggled(node: int, pair: Vector4i)
 @onready var _remove: Button = %RemovePhase
 @onready var _save: Button = %SaveButton
 @onready var _back: Button = %BackButton
-@onready var _close_confirm: ConfirmationDialog = %CloseConfirm
+@onready var _close_confirm: HBoxContainer = %CloseConfirm
 @onready var _enable: CheckButton = %EnableSwitch
 @onready var _crosswalks: CheckButton = %CrosswalksSwitch
 @onready var _route: Label = %Route
@@ -80,6 +80,7 @@ func bind(page: HudSignalPage) -> void:
 	_kinds = [%KindOff, %KindStraight, %KindLeft]
 	_times = [%GreenField, %YellowField, %AllRedField]
 	_channel_fields = [%ChannelWidth, %ChannelTaper, %ChannelIsland]
+	_style_controls()
 	HudStyle.adopt_collapsible(%RoadHeader, %RoadBody, %RoadArrow, false)
 	_length.set_value(8.0)
 	_times[0].set_value(0.0)
@@ -91,7 +92,8 @@ func bind(page: HudSignalPage) -> void:
 	_channel_fields[2].set_value(0.5)
 	_save.pressed.connect(_save_plan)
 	_back.pressed.connect(close)
-	_close_confirm.confirmed.connect(_discard_and_close)
+	%Discard.pressed.connect(_discard_and_close)
+	%Continue.pressed.connect(dismiss_close_confirmation)
 	_enable.toggled.connect(_toggle_lights)
 	_crosswalks.toggled.connect(_toggle_crosswalks)
 	_guide_toggle.toggled.connect(_set_guide_mode)
@@ -128,6 +130,36 @@ func bind(page: HudSignalPage) -> void:
 	canvas.guide_toggled.connect(_toggle_guide)
 	_page.draft_changed.connect(_refresh)
 	HudSignalBus.signal_monitor_changed.connect(_monitor)
+
+
+func _style_controls() -> void:
+	HudChromeStyle.style_primary(_save)
+	HudChromeStyle.set_button_icon(_save, "save", 17, HudChromeStyle.COLOR_ON_ACCENT)
+	for button: Button in [_back, _add, %DuplicatePhase, _remove, %Discard, %Continue, _reset, _guide_reset_source]:
+		HudChromeStyle.style_soft_tile(button, HudChromeStyle.RADIUS_SMALL, 10, 6)
+	HudChromeStyle.set_button_icon(_back, "back", 16, Color.WHITE)
+	HudChromeStyle.set_button_icon(_add, "plus", 16, Color.WHITE)
+	HudChromeStyle.set_button_icon(%DuplicatePhase, "copy", 16, Color.WHITE)
+	HudChromeStyle.set_button_icon(_remove, "trash", 16, HudChromeStyle.COLOR_DANGER)
+	HudChromeStyle.set_button_icon(_reset, "reset", 16, Color.WHITE)
+	%Discard.add_theme_color_override(&"font_color", HudChromeStyle.COLOR_DANGER)
+	HudChromeStyle.style_toggle_tile(_quick_toggle, HudChromeStyle.RADIUS_SMALL, 8, 6)
+	HudChromeStyle.style_toggle_tile(_guide_toggle, HudChromeStyle.RADIUS_SMALL, 8, 6)
+	HudChromeStyle.set_button_icon(_quick_toggle, "signal", 16, Color.WHITE)
+	HudChromeStyle.set_button_icon(_guide_toggle, "link", 16, Color.WHITE)
+	for button: Button in [%ZoomOutButton, %ZoomInButton, %FitButton]:
+		HudChromeStyle.style_soft_tile(button, HudChromeStyle.RADIUS_SMALL, 7, 5)
+	HudChromeStyle.set_button_icon(%ZoomOutButton, "minus", 18, Color.WHITE)
+	HudChromeStyle.set_button_icon(%ZoomInButton, "plus", 18, Color.WHITE)
+	HudChromeStyle.set_button_icon(%FitButton, "fit", 18, Color.WHITE)
+	for switch: CheckButton in [_enable, _crosswalks, %TracesSwitch, _channel_enabled]:
+		HudChromeStyle.style_soft_tile(switch, HudChromeStyle.RADIUS_SMALL, 8, 6)
+	HudChromeStyle.style_option(_lane)
+	for field: DragNumber in _times + _channel_fields + [_road_field, _length]:
+		HudChromeStyle.style_line_edit(field, HudChromeStyle.RADIUS_SMALL, 6, 5)
+		field.bind_hit_area(field.get_parent())
+	for button in _kinds:
+		HudChromeStyle.style_toggle_tile(button, HudChromeStyle.RADIUS_SMALL, 8, 5)
 
 
 func set_rows(node: int, rows: Array[Dictionary], arms: Dictionary[int, Dictionary]) -> void:
@@ -178,7 +210,11 @@ func close(force := false) -> void:
 		dismiss_close_confirmation()
 	if _page != null and _page.is_dirty():
 		if not force:
-			_close_confirm.popup_centered()
+			_close_confirm.show()
+			_back.hide()
+			_live.hide()
+			_save.show()
+			_save.text = "保存并返回"
 			return
 	if visible:
 		canvas.cancel_drag()
@@ -194,6 +230,8 @@ func is_close_confirmation_open() -> bool:
 func dismiss_close_confirmation() -> void:
 	if is_close_confirmation_open():
 		_close_confirm.hide()
+		_back.show()
+		_refresh()
 
 
 func cancel_guide_selection() -> bool:
@@ -223,13 +261,13 @@ func _refresh_guide_status() -> void:
 	_guide_reset_source.disabled = index < 0
 	if index < 0:
 		_guide_status.text = "选择进口车道"
-		_guide_instructions.text = "点击「入」车道按钮选择进口。同一进口可配置多个手动出口，改动即时应用并可撤销。"
+		_guide_instructions.text = "点击图中的「入」选择车道"
 		return
 	var row := _rows[index]
 	var count := canvas.guide_link_count()
 	var state := "自动匹配出口" if count == 0 else "%d 个手动出口" % count
 	_guide_status.text = "%s · %s\n%s" % [row.edge_label, row.label, state]
-	_guide_instructions.text = "点击 ＋ 添加手动出口，点击 − 移除，改动即时应用。移除最后一条手动连线后，恢复自动匹配。"
+	_guide_instructions.text = "用 ＋ 添加出口，用 − 移除。全部移除后自动匹配。"
 
 
 func _discard_and_close() -> void:
@@ -320,8 +358,12 @@ func _set_time(_value: float) -> void:
 
 func _save_plan() -> void:
 	_finish_input()
+	var leaving := is_close_confirmation_open()
+	dismiss_close_confirmation()
 	if _page.is_dirty():
 		_page.save_plan()
+	if leaving and not _page.is_dirty():
+		close(true)
 
 
 func _change_phases(add: bool, duplicate_current := false) -> void:
@@ -336,7 +378,7 @@ func _toggle_lights(on: bool) -> void:
 	_finish_input()
 	if not on and _page.is_dirty():
 		_enable.set_pressed_no_signal(true)
-		_feedback.text = "关闭信号灯前请保存灯控。"
+		_feedback.text = "请先保存信号方案"
 		_feedback.show()
 		return
 	HudJunctionBus.lights_toggled.emit(on)
@@ -386,7 +428,7 @@ func _refresh() -> void:
 	var guiding := canvas.guide_mode
 	_guide_sidebar.visible = guiding
 	_sidebar.visible = not guiding
-	_live.visible = not guiding
+	_live.visible = not guiding and not is_close_confirmation_open()
 	_enable.visible = not guiding
 	_crosswalks.visible = not guiding
 	%TracesSwitch.visible = not guiding
@@ -397,7 +439,7 @@ func _refresh() -> void:
 	_route.visible = not _route.text.is_empty()
 	_crosswalks.set_pressed_no_signal(canvas.arms[row.edge].crosswalks)
 	var walk: bool = row.kind == "walk"
-	_road_caption.text = "斑马线宽度（米）" if walk else "停车线后退（米）"
+	_road_caption.text = "斑马线宽度（米）" if walk else "停止线退缩（米）"
 	_road_field.min_value = RoadEdge.CROSSWALK_LENGTH_MIN if walk else 0.0
 	_road_field.max_value = RoadEdge.CROSSWALK_LENGTH_MAX if walk else Lane.SETBACK_MAX
 	_road_field.step = 0.25 if walk else 0.5
@@ -424,7 +466,7 @@ func _refresh() -> void:
 		if kind == JunctionDesign.WaitKind.NONE:
 			_details.text = ""
 		elif not row.wait_valid:
-			_details.text = "缺少可用轨迹，请检查出口或重置曲线。"
+			_details.text = "没有可用轨迹，请检查出口或重置曲线"
 		elif row.actual_length + 0.05 < row.wait.y:
 			_details.text = "实际长度 %.1f 米" % row.actual_length
 		else:
@@ -436,7 +478,7 @@ func _refresh() -> void:
 		_quick_toggle.set_pressed_no_signal(false)
 	for control: Control in [_commands, _timing]:
 		control.visible = on
-	_save.visible = on and not guiding
+	_save.visible = on and (not guiding or is_close_confirmation_open())
 	_phases.visible = on and not guiding
 	_legend.visible = on and not guiding
 	_enable.set_pressed_no_signal(on)
@@ -455,7 +497,7 @@ func _refresh() -> void:
 	_refresh_group(row)
 	if not guiding:
 		_cycle.text = "周期 %.1f 秒" % plan.cycle_length()
-	_save.text = "保存方案 *" if _page.is_dirty() else "保存方案"
+	_save.text = "保存并返回" if is_close_confirmation_open() else ("保存方案 *" if _page.is_dirty() else "保存方案")
 	_remove.disabled = plan.phases.size() <= 1
 	var tabs_changed := _phase_list.get_child_count() != plan.phases.size()
 	if tabs_changed:
@@ -464,6 +506,7 @@ func _refresh() -> void:
 			child.queue_free()
 		for i in plan.phases.size():
 			var tab := PHASE_TAB_SCENE.instantiate() as Button
+			HudChromeStyle.style_toggle_tile(tab, HudChromeStyle.RADIUS_SMALL, 10, 6)
 			tab.pressed.connect(_choose_phase.bind(i))
 			_phase_list.add_child(tab)
 	for i in plan.phases.size():
@@ -517,7 +560,7 @@ func _monitor(statuses: Array) -> void:
 			for row in _rows:
 				row.state = states.get(row.key, -1)
 			_show_lane_state(_rows[canvas.selected].state)
-			_live.text = "运行中 · 相位 %d · %s %.1f 秒" % [status.index + 1, ["绿灯", "黄灯", "全红"][status.state], status.remaining]
+			_live.text = "运行相位 %d · %s %.1f 秒" % [status.index + 1, ["绿灯", "黄灯", "全红"][status.state], status.remaining]
 			_live.add_theme_color_override(&"font_color", LIGHT_COLORS[status.state])
 			break
 
@@ -526,18 +569,11 @@ func _show_lane_state(state: int) -> void:
 	if state < 0 or state >= HudSignalPage.SIGNAL_STATE_LABELS.size():
 		_lane_live.text = ""
 		return
-	_lane_live.text = "实时 ● " + HudSignalPage.SIGNAL_STATE_LABELS[state]
+	_lane_live.text = "实时 " + HudSignalPage.SIGNAL_STATE_LABELS[state]
 	_lane_live.add_theme_color_override(&"font_color", HudSignalPage.SIGNAL_STATE_COLORS[state])
 
 
 func _hint_text(value: String) -> void:
-	if not value.is_empty():
-		_hint.text = value
-	elif canvas.guide_mode:
-		_hint.text = "点击进口车道" if canvas.guide_source_index() < 0 else "点击 ＋ / − 编辑出口  ·  Esc 取消进口选择"
-	elif _quick_toggle.button_pressed and canvas.draft != null:
-		_hint.text = "点击车道或斑马线切换停车与放行"
-	elif not _rows.is_empty() and _rows[canvas.selected].get("path") != null:
-		_hint.text = "蓝点调整曲线  ·  橙线调整待行长度"
-	else:
-		_hint.text = "点击车道或斑马线选择编辑对象"
+	_hint.text = value
+	if value.is_empty() and _quick_toggle.button_pressed and canvas.draft != null:
+		_hint.text = "点选车道或斑马线切换停车和放行"

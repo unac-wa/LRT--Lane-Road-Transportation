@@ -1,5 +1,7 @@
 extends Node
 
+const ReadoutData = preload("res://scripts/game/app/model/build_readout_data.gd")
+
 const MAIN_SCENE := preload("res://tests/editor_fixture.tscn")
 var _editor: RoadBuilderInput
 var _failures := 0
@@ -131,11 +133,13 @@ func _test_segment_preview() -> void:
 		"long preview reports planned subdivision and road dimensions")
 	var readout := _editor.hud.get_node("HUDRoot/HUDStack/BuildReadout") as Control
 	var step_text := (readout.get_node("Caption") as Label).text
-	var metrics: Dictionary[String, String] = readout.get("_metrics")
+	var metrics: ReadoutData.Metrics = readout.get("_metrics")
 	_check(step_text.contains("预计切分 3 段") and not step_text.contains("起点标高")
 		and not step_text.contains("长度") and not step_text.contains("路宽") and not step_text.contains("坡度"),
 		"the step caption keeps the split count while engineering measurements have their own labels")
-	_check(metrics.size() >= 4, "the preview separates measurements into at least four labels")
+	_check(metrics != null and not metrics.length.is_empty() and not metrics.bearing.is_empty()
+		and not metrics.width.is_empty() and not metrics.start.is_empty(),
+		"the preview separates measurements into at least four labels")
 	var strips := _editor._preview_segments
 	_check(strips.size() == 3 and not _editor._preview.visible, "only the three colored strips are visible")
 	if strips.size() == 3:
@@ -153,8 +157,7 @@ func _test_segment_preview() -> void:
 	_editor.call(&"_refresh_build_ghost", PointHit.miss())
 	_check(not _editor._preview.visible and not readout.visible,
 		"leaving the ground clears the preview and annotations")
-	var hidden_metrics: Dictionary[String, String] = readout.get("_metrics")
-	_check(hidden_metrics.is_empty(), "hiding the preview clears the previous engineering measurements")
+	_check(readout.get("_metrics") == null, "hiding the preview clears the previous engineering measurements")
 
 
 func _test_caption_size() -> void:
@@ -716,9 +719,10 @@ func _build_preview_caption(point: Vector3) -> String:
 	_editor.call(&"_refresh_build_ghost", PointHit.hit(point))
 	var readout := _editor.hud.get_node("HUDRoot/HUDStack/BuildReadout")
 	var messages := PackedStringArray([(readout.get_node("Caption") as Label).text])
-	var metrics: Dictionary[String, String] = readout.get("_metrics")
-	for line: String in metrics.values():
-		messages.append(line)
+	var metrics: ReadoutData.Metrics = readout.get("_metrics")
+	if metrics != null:
+		messages.append_array(PackedStringArray([metrics.length, metrics.bearing, metrics.width,
+			metrics.start, metrics.end, metrics.grade, metrics.curve]))
 	return "\n".join(messages)
 
 

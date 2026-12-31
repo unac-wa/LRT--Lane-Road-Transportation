@@ -8,6 +8,7 @@ extends HBoxContainer
 # @AI:WHY template scene: range, step, width and unit stay in crosswalk_row.tscn
 
 # @AI:VAR band length of one arm; range 2..6 m comes from the scene, the page pushes the value
+@onready var road_name: Label = %RoadName
 @onready var length_field: DragNumber = %LengthField  # @AI:SIG connect=junction_markings.gd:_on_crosswalk_length_changed
 
 # @AI:VAR colour dropdown, items are filled by the page

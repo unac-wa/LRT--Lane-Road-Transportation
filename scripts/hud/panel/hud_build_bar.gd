@@ -19,7 +19,9 @@ signal build_height_changed(at_b: bool, value: float)  # @AI:SIG emit=_on_height
 const BAR_WIDTH_RATIO := 0.64
 const BAR_WIDTH_MIN := 520.0
 const BAR_WIDTH_MAX := 980.0
-const CARD_MIN := Vector2(128.0, 58.0)
+const CARD_WIDTH := 92.0
+const CARD_HEIGHT := 76.0
+const CARD_GAP := 6.0
 const HEIGHT_MIN := -50.0
 const HEIGHT_MAX := 200.0
 const HEIGHT_STEP := 0.25
@@ -43,6 +45,7 @@ var preset_seed: Array[RoadPreset] = []
 # @AI:VAR runtime cards: one toggle button per visible preset, rebuilt by _refresh_cards
 var _cards: Array[Button] = []
 var _card_group := ButtonGroup.new()
+var _first_card := 0
 
 # @AI:VAR scene widgets, unique names from hud_build_bar.tscn
 @onready var _height_a_field: DragNumber = %HeightA
@@ -51,7 +54,7 @@ var _card_group := ButtonGroup.new()
 @onready var _zero_b_button: Button = %HeightBZero
 @onready var _rename_button: Button = %RenameButton
 @onready var _delete_button: SaveConfirmButton = %DeleteButton
-@onready var _rename_popup: PopupPanel = %RenamePopup
+@onready var _rename_row: HBoxContainer = %RenameRow
 @onready var _rename_edit: LineEdit = %RenameEdit
 @onready var _rename_cancel: Button = %RenameCancel
 @onready var _rename_ok: Button = %RenameOk
@@ -60,8 +63,9 @@ var _card_group := ButtonGroup.new()
 @onready var _search: LineEdit = %Search
 @onready var _category_option: OptionButton = %CategoryOption
 @onready var _save_button: Button = %SaveButton
-@onready var _sum_label: Label = %SumLabel
-@onready var _card_flow: HFlowContainer = %CardFlow
+@onready var _card_flow: GridContainer = %CardFlow
+@onready var _drawers: Array[Control] = [%PresetPanel, %SnapPanel, %RampPanel]
+@onready var _tabs: Array[Button] = [%PresetOptions, %SnapOptions, %RampOptions]
 @onready var _preserve_check: CheckButton = %PreserveCheck
 
 # @AI:VAR row buttons: order matches BuildMode.Kind and BuildConstraint.Kind
@@ -78,6 +82,7 @@ func _ready() -> void:
 	_mode_buttons.assign([%ModeStraight, %ModeArc, %ModeComplex, %ModeTransition])
 	_constraint_buttons.assign([%ChkCollinear, %ChkPerpendicular, %ChkAngle, %ChkDistance])
 	_presets = preset_seed
+	_style_controls()
 	_wire_rows()
 	_wire_bus()
 	_bind_ramp_draft()
@@ -90,9 +95,10 @@ func _wire_bus() -> void:
 	%Continuous.toggled.connect(HudBuildBus.continuous_toggled.emit)
 	%Tangent.toggled.connect(HudBuildBus.tangent_toggled.emit)
 	%RelaxedBuild.toggled.connect(HudBuildBus.relaxed_build_toggled.emit)
+	%RelaxedBuild.toggled.connect(_update_rules_title.unbind(1))
 	HudBuildBus.heights_updated.connect(set_build_heights)
 	mode_changed.connect(func(mode: int) -> void: HudBuildBus.build_mode_changed.emit(mode))
-	constraint_toggled.connect(_forward_constraint_toggled)
+	constraint_toggled.connect(HudBuildBus.build_constraint_toggled.emit)
 	constraint_value_changed.connect(func(kind: int, value: float) -> void: HudBuildBus.build_constraint_value_changed.emit(kind, value))
 	preset_selected.connect(func(preset_id: String) -> void: HudBuildBus.road_preset_selected.emit(preset_id))
 	preset_save_requested.connect(func() -> void: HudBuildBus.road_preset_save_requested.emit())
@@ -101,7 +107,6 @@ func _wire_bus() -> void:
 
 
 func _bind_ramp_draft() -> void:
-	%RampOptions.toggled.connect(_show_ramp_options)
 	HudBuildBus.ramp_draft_reset.connect(_reset_ramp_options)
 	HudBuildBus.ramp_draft_updated.connect(_set_ramp_options)
 	HudBuildBus.ramp_options_requested.connect(_open_ramp_options)
@@ -114,7 +119,7 @@ func _bind_ramp_draft() -> void:
 	%RampRemember.toggled.connect(_emit_ramp_toggle.bind(&"remember"))
 	for at_b: bool in [false, true]:
 		var row := _ramp_row(at_b)
-		var required: CheckBox = row.get_node("Required")
+		var required: CheckButton = row.get_node("Required")
 		var method: OptionButton = row.get_node("Method")
 		var length: DragNumber = row.get_node("Length")
 		method.add_item("直接接入")
@@ -129,15 +134,22 @@ func _ramp_row(at_b: bool) -> HBoxContainer:
 	return %RampRows.get_node("End" if at_b else "Start")
 
 
-func _show_ramp_options(on: bool) -> void:
-	%RampPanel.visible = on and %RampOptions.visible
-	%RampOptions.text = "匝道接入 ▴" if %RampPanel.visible else "匝道接入 ▾"
+# The primary rows stay against the bottom edge. Each tray expands above them.
+func _on_tab_toggled(on: bool, index: int) -> void:
+	for i in _tabs.size():
+		var active := on and index == i and not _tabs[i].disabled
+		_tabs[i].set_pressed_no_signal(active)
+		_drawers[i].visible = active
+	%Divider.visible = on and not _tabs[index].disabled
+	if not %PresetPanel.visible:
+		_close_rename()
+		_delete_button.abort()
 	_relayout_deferred.call_deferred()
 
 
 func _open_ramp_options() -> void:
-	%RampOptions.set_pressed_no_signal(true)
-	_show_ramp_options(true)
+	if not %RampOptions.disabled:
+		%RampOptions.button_pressed = true
 
 
 func _reset_ramp_options() -> void:
@@ -158,7 +170,7 @@ func _set_ramp_options(start: Dictionary, end: Dictionary, snap_height: bool, re
 func _set_ramp_row(at_b: bool, options: Dictionary) -> void:
 	var row := _ramp_row(at_b)
 	var speed_lane := bool(options.get("speed_lane", false))
-	(row.get_node("Required") as CheckBox).set_pressed_no_signal(bool(options.get("required", false)))
+	(row.get_node("Required") as CheckButton).set_pressed_no_signal(bool(options.get("required", false)))
 	var method := row.get_node("Method") as OptionButton
 	match options.get("role", RampPort.Kind.BIDIR):
 		RampPort.Kind.MERGE:
@@ -211,14 +223,6 @@ func _emit_ramp_method(index: int, at_b: bool) -> void:
 	_relayout_deferred.call_deferred()
 
 
-# @AI:FN <=_wire_bus, constraint switch ; forward the switch and refit the taller bar
-func _forward_constraint_toggled(kind: int, on: bool) -> void:
-	HudBuildBus.build_constraint_toggled.emit(kind, on)
-	# @AI:WHY deferred: the field row appears after this signal, the bar height changes
-	_relayout_deferred.call_deferred()
-
-
-# @AI:FN <=_forward_constraint_toggled ; self refit in design units
 func _relayout_deferred() -> void:
 	layout(get_viewport_rect().size)
 
@@ -235,6 +239,11 @@ func _configure_height_fields() -> void:
 
 # @AI:FN <=_ready ; bind the scene widgets, no widget is created here
 func _wire_rows() -> void:
+	for index in _tabs.size():
+		_tabs[index].toggled.connect(_on_tab_toggled.bind(index))
+	resized.connect(_fit_cards)
+	%Previous.pressed.connect(_page_cards.bind(-1))
+	%Next.pressed.connect(_page_cards.bind(1))
 	for kind in _mode_buttons.size():
 		_mode_buttons[kind].pressed.connect(_on_mode_pressed.bind(kind))
 	for kind in _constraint_buttons.size():
@@ -255,10 +264,10 @@ func _wire_rows() -> void:
 	_rename_button.pressed.connect(_on_rename_pressed)
 	_delete_button.set_enabled(false)
 	_delete_button.confirmed.connect(_on_delete_confirmed)
-	_rename_cancel.pressed.connect(func() -> void: _rename_popup.hide())
+	_rename_cancel.pressed.connect(_close_rename)
 	_rename_ok.pressed.connect(_on_rename_confirmed)
 	_rename_edit.text_submitted.connect(func(_text: String) -> void: _on_rename_confirmed())
-	_rename_popup.popup_hide.connect(_rename_edit.release_focus)
+	_rename_edit.gui_input.connect(_on_rename_input)
 	# @AI:WHY blank press + wheel: the panel owns its empty area, same blur rule as the inspector
 	gui_input.connect(_on_bar_gui_input)
 
@@ -268,30 +277,29 @@ func _wire_rows() -> void:
 func _refresh_cards() -> void:
 	if _card_flow == null:
 		return
+	_close_rename()
+	_delete_button.abort()
 	for card in _cards:
 		_card_flow.remove_child(card)
 		card.queue_free()
 	_cards.clear()
 	var text := _search.text.strip_edges().to_lower()
 	var category := _current_category()
-	var shown := 0
+	_first_card = 0
 	for preset in _presets:
 		if category != RoadPreset.CATEGORY_ALL and preset.category != category:
 			continue
 		if not text.is_empty() and not (preset.name.to_lower().contains(text) or preset.category.to_lower().contains(text)):
 			continue
 		var card := PRESET_CARD_SCENE.instantiate() as Button
-		card.text = "%s\n%s" % [preset.name, preset.summary()]
-		card.tooltip_text = "%s · %s" % [preset.category, preset.summary()]
+		_style_card(card, preset)
+		card.tooltip_text = "%s · %s" % [preset.name, preset.summary()]
 		card.button_group = _card_group
-		card.custom_minimum_size = CARD_MIN
 		card.pressed.connect(_on_card_pressed.bind(preset.id))
 		card.set_pressed_no_signal(preset.id == _selected_id)
 		_card_flow.add_child(card)
 		_cards.append(card)
-		shown += 1
-	_sum_label.text = "%d 项" % shown if shown != _presets.size() else ""
-	_sync_preset_actions()
+	_fit_cards(true)
 	_sync_ramp_visibility()
 
 
@@ -335,11 +343,14 @@ func set_active_preset(id: String) -> void:
 func _select_preset(id: String) -> void:
 	if id == _selected_id:
 		return
-	if id == RAMP_PRESET_ID:
-		%RampOptions.set_pressed_no_signal(true)
-	elif _selected_id == RAMP_PRESET_ID:
-		%RampOptions.set_pressed_no_signal(false)
+	_close_rename()
+	_delete_button.abort()
 	_selected_id = id
+	_sync_ramp_visibility()
+	if id == RAMP_PRESET_ID:
+		_open_ramp_options()
+	elif %RampPanel.visible:
+		%PresetOptions.button_pressed = true
 
 
 func adopt_presets(presets: Array[RoadPreset]) -> void:
@@ -354,20 +365,37 @@ func set_mode(mode: int) -> void:
 	if mode < 0 or mode >= _mode_buttons.size():
 		return
 	_mode_buttons[mode].button_pressed = true
-	%RampOptions.disabled = mode == BuildMode.Kind.TRANSITION
 	_sync_ramp_visibility()
 
 
-# @AI:FN <=hud.gd:set_build_constraints ; mirror switches + field visibility
+# @AI:FN <=hud.gd:set_build_constraints ; keep numeric fields in place even when disabled
 func set_constraints(constraint: BuildConstraint) -> void:
 	if constraint == null:
 		return
 	for kind in _constraint_buttons.size():
 		_constraint_buttons[kind].set_pressed_no_signal(constraint.is_on(kind))
-	_angle_field.visible = constraint.is_on(BuildConstraint.Kind.FIXED_ANGLE)
-	_distance_field.visible = constraint.is_on(BuildConstraint.Kind.FIXED_DISTANCE)
+	_angle_field.editable = constraint.is_on(BuildConstraint.Kind.FIXED_ANGLE)
+	_distance_field.editable = constraint.is_on(BuildConstraint.Kind.FIXED_DISTANCE)
 	_angle_field.set_value_no_signal(constraint.angle_deg)
 	_distance_field.set_value_no_signal(constraint.distance)
+	_update_rules_title()
+
+
+# Keep the active restrictions visible when the user folds the alignment controls.
+func _update_rules_title() -> void:
+	var active := PackedStringArray()
+	for button in _constraint_buttons:
+		if button.button_pressed:
+			active.append(button.text)
+	%SnapOptions.text = "对齐设置"
+	if not active.is_empty():
+		%SnapOptions.text = active[0] if active.size() == 1 else "多项约束"
+	if %RelaxedBuild.button_pressed:
+		%SnapOptions.text = "宽松建造"
+		%SnapOptions.add_theme_color_override(&"font_color", HudChromeStyle.COLOR_DANGER)
+	else:
+		%SnapOptions.add_theme_color_override(&"font_color", HudChromeStyle.COLOR_TEXT_SOFT)
+	%SnapOptions.tooltip_text = "方向、距离和建造规则" if active.is_empty() else "、".join(active)
 
 
 # @AI:FN <=hud.gd:set_preserve_curves ; mirror the switch, no echo
@@ -410,9 +438,9 @@ func _on_mode_pressed(kind: int) -> void:
 # @AI:FN <=constraint switch ; angle and distance fields follow their own switch
 func _on_constraint_toggled(on: bool, kind: int) -> void:
 	if kind == BuildConstraint.Kind.FIXED_ANGLE:
-		_angle_field.visible = on
+		_angle_field.editable = on
 	elif kind == BuildConstraint.Kind.FIXED_DISTANCE:
-		_distance_field.visible = on
+		_distance_field.editable = on
 	constraint_toggled.emit(kind, on)
 
 
@@ -440,14 +468,22 @@ func _on_height_b_changed(value: float) -> void:
 func _on_card_pressed(preset_id: String) -> void:
 	_select_preset(preset_id)
 	_sync_preset_actions()
-	_sync_ramp_visibility()
 	preset_selected.emit(preset_id)
+	# Leaving a sidewalk enables ramp editing when the app mirrors the new build kind.
+	if preset_id == RAMP_PRESET_ID:
+		_open_ramp_options()
 
 
 # @AI:FN <=_refresh_cards, _on_card_pressed ; rename/delete need one picked card
 func _sync_preset_actions() -> void:
 	var picked := _find_preset(_selected_id)
-	var editable := picked != null and picked.id != RoadPreset.SIDEWALK_ID
+	%PresetOptions.text = picked.name if picked != null else "道路预设"
+	%PresetOptions.tooltip_text = "选择或管理道路预设" if picked == null else "%s · %s" % [picked.name, picked.summary()]
+	var editable := picked != null and picked.id != RoadPreset.SIDEWALK_ID and _cards.any(
+		func(card: Button) -> bool: return card.visible and card.button_pressed)
+	if not editable:
+		_delete_button.abort()
+		_close_rename()
 	_rename_button.disabled = not editable
 	_delete_button.set_enabled(editable)
 
@@ -460,22 +496,36 @@ func _find_preset(preset_id: String) -> RoadPreset:
 	return null
 
 
-# @AI:FN <=rename button ; prefill the popup with the picked card name
+# @AI:FN <=rename button ; prefill the inline field with the picked card name
 func _on_rename_pressed() -> void:
 	var picked := _find_preset(_selected_id)
 	if picked == null:
 		return
 	_rename_edit.text = picked.name
-	_rename_popup.popup_centered(Vector2i(300, 136))
+	_delete_button.abort()
+	%FilterRow.hide()
+	_rename_row.show()
 	_rename_edit.grab_focus()
 	_rename_edit.select_all()
+
+
+func _on_rename_input(event: InputEvent) -> void:
+	if event is InputEventKey and event.keycode == KEY_ESCAPE and event.pressed:
+		_rename_edit.accept_event()
+		_close_rename()
+
+
+func _close_rename() -> void:
+	_rename_edit.release_focus()
+	_rename_row.hide()
+	%FilterRow.show()
 
 
 # @AI:FN <=rename ok, rename enter ; forward the new name for the selected preset
 func _on_rename_confirmed() -> void:
 	var picked := _find_preset(_selected_id)
 	var new_name := _rename_edit.text.strip_edges()
-	_rename_popup.hide()
+	_close_rename()
 	if picked == null or new_name.is_empty() or new_name == picked.name:
 		return
 	HudBuildBus.road_preset_rename_requested.emit(picked.id, new_name)
@@ -527,10 +577,130 @@ func _on_preserve_toggled(on: bool) -> void:
 func _sync_ramp_visibility() -> void:
 	var picked := _find_preset(_selected_id)
 	var is_walk := _sidewalk_mode or (picked != null and picked.kind == RoadEdge.Kind.SIDEWALK)
-	%RampOptions.visible = not is_walk and not %RampOptions.disabled
-	_show_ramp_options(%RampOptions.button_pressed)
+	%RampOptions.disabled = is_walk or %ModeTransition.button_pressed
+	if %RampOptions.disabled and %RampPanel.visible:
+		%PresetOptions.button_pressed = true
 
 
 func set_sidewalk_mode(on: bool) -> void:
 	_sidewalk_mode = on
 	_sync_ramp_visibility()
+
+
+# Primary tool rows and trays share the chrome palette and button geometry.
+func _style_controls() -> void:
+	add_theme_stylebox_override(&"panel", StyleBoxEmpty.new())
+	%Divider.color = HudChromeStyle.COLOR_DIVIDER
+	var icons := ["straight", "arc", "curve", "transition", "road", "snap", "ramp"]
+	var primary := _mode_buttons + _tabs
+	for i in primary.size():
+		var button := primary[i]
+		HudChromeStyle.style_toggle_tile(button, 6, 8, 5)
+		HudChromeStyle.set_button_icon(button, icons[i], 18, Color.WHITE)
+		button.custom_minimum_size.y = 36.0
+	for button: Button in [%HeightSwap, %HeightFlat, %HeightZero, %HeightAZero, %HeightBZero,
+			%Previous, %Next, %SaveButton, %RenameButton, %RenameCancel, %RenameOk, %RampEntry,
+			%RampExit, %RampDirect, %RampReverse, %RampReset]:
+		HudChromeStyle.style_soft_tile(button, 6, 8, 4)
+		button.custom_minimum_size = Vector2(30.0, 32.0)
+	HudChromeStyle.set_button_icon(%Previous, "back", 16, Color.WHITE)
+	HudChromeStyle.set_button_icon(%Next, "right", 16, Color.WHITE)
+	HudChromeStyle.set_button_icon(%SaveButton, "save", 16, Color.WHITE)
+	HudChromeStyle.set_button_icon(%HeightSwap, "swap", 16, Color.WHITE)
+	for button: CheckButton in [%Continuous, %Tangent, %PreserveCheck, %RelaxedBuild,
+			%ChkCollinear, %ChkPerpendicular, %ChkAngle, %ChkDistance, %RampSnapHeight, %RampRemember]:
+		HudChromeStyle.style_toggle_tile(button, 6, 7, 4)
+		button.custom_minimum_size.y = 32
+	HudChromeStyle.style_option(_category_option, 6, 8, 4)
+	_category_option.fit_to_longest_item = false
+	for field: LineEdit in [_search, _rename_edit, _angle_field.get_line_edit(), _distance_field.get_line_edit(),
+			_height_a_field, _height_b_field]:
+		HudChromeStyle.style_line_edit(field, 6, 7, 4)
+		field.add_theme_font_size_override(&"font_size", 14)
+		field.custom_minimum_size.y = 32
+	for at_b: bool in [false, true]:
+		var row := _ramp_row(at_b)
+		HudChromeStyle.style_toggle_tile(row.get_node("Required"), 6, 7, 4)
+		HudChromeStyle.style_option(row.get_node("Method"), 6, 8, 4)
+		HudChromeStyle.style_line_edit(row.get_node("Length"), 6, 7, 4)
+		var field := _height_b_field if at_b else _height_a_field
+		var label := $Box/HeightRow/HeightBLabel if at_b else $Box/HeightRow/HeightALabel
+		HudChromeStyle.set_button_icon(_zero_b_button if at_b else _zero_a_button, "undo", 16, Color.WHITE)
+		label.add_theme_color_override(&"font_color", HudChromeStyle.COLOR_TEXT_SOFT)
+		label.add_theme_font_size_override(&"font_size", 13)
+		field.bind_hit_area(label)
+
+
+func _style_card(card: Button, preset: RoadPreset) -> void:
+	HudChromeStyle.style_toggle_tile(card, 6, 0, 0)
+	card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	card.custom_minimum_size.y = CARD_HEIGHT
+	var graphic: Control
+	if preset.kind == RoadEdge.Kind.SIDEWALK or preset.id == "builtin.bike":
+		var symbol := TextureRect.new()
+		var icon_name := "walk" if preset.kind == RoadEdge.Kind.SIDEWALK else "bike"
+		HudChromeStyle.set_icon(symbol, icon_name, 29, HudChromeStyle.COLOR_GREEN)
+		graphic = symbol
+	else:
+		var preview := PresetPreview.new()
+		preview.set_preset(preset)
+		graphic = preview
+	card.add_child(graphic)
+	graphic.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	graphic.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	graphic.offset_left = 5
+	graphic.offset_top = 5
+	graphic.offset_right = -5
+	graphic.offset_bottom = -27
+	var title := Label.new()
+	card.add_child(title)
+	title.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	title.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE)
+	title.offset_top = -26
+	title.offset_left = 4
+	title.offset_right = -4
+	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	title.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	title.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	title.clip_text = true
+	title.text = preset.name
+	title.add_theme_font_size_override(&"font_size", 13)
+	card.toggled.connect(_style_card_title.bind(title))
+	_style_card_title(preset.id == _selected_id, title)
+
+
+func _style_card_title(on: bool, title: Label) -> void:
+	title.add_theme_color_override(&"font_color", HudChromeStyle.COLOR_ACCENT_HOVER if on else HudChromeStyle.COLOR_TEXT)
+
+
+# Fixed-height pages leave the drawing tools in place during a search or resize.
+func _fit_cards(reveal_active := false) -> void:
+	var columns := clampi(floori((size.x + CARD_GAP) / (CARD_WIDTH + CARD_GAP)), 1, 8)
+	var paged := _cards.size() > columns
+	if paged:
+		columns = clampi(floori((size.x - 72 + CARD_GAP) / (CARD_WIDTH + CARD_GAP)), 1, 8)
+	%Previous.visible = paged
+	%Next.visible = paged
+	%EmptyState.visible = _cards.is_empty()
+	_card_flow.visible = not _cards.is_empty()
+	_card_flow.columns = mini(columns, maxi(4, _cards.size()))
+	columns = _card_flow.columns
+	if reveal_active:
+		for i in _cards.size():
+			if _cards[i].button_pressed:
+				_first_card = i
+				break
+	_first_card -= _first_card % columns
+	_page_cards(0)
+
+
+func _page_cards(delta: int) -> void:
+	var columns := _card_flow.columns
+	_first_card += delta * columns
+	if _first_card >= _cards.size() or _first_card < 0:
+		_first_card = 0
+	for i in _cards.size():
+		_cards[i].visible = i >= _first_card and i < _first_card + columns
+	%Previous.disabled = _first_card == 0
+	%Next.disabled = _first_card + columns >= _cards.size()
+	_sync_preset_actions()

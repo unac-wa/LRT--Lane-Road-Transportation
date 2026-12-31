@@ -183,6 +183,9 @@ func _bind_scene() -> void:
 	_status_block = _chrome.footer if _chrome != null else null
 	_marking_popup = %MarkingPopup as HudMarkingPopup
 	_junction_button = %JunctionMapButton as Button
+	HudChromeStyle.style_soft_tile(_junction_button, 19, 0, 0)
+	HudChromeStyle.set_button_icon(_junction_button, "map", 20, Color.WHITE)
+	_junction_button.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_junction_gizmo_hint = %JunctionGizmoHint as Label
 	_junction_gizmo_hint.add_theme_stylebox_override(&"normal", HudChromeStyle.flat_box(
 		HudChromeStyle.COLOR_PANEL, HudChromeStyle.COLOR_BORDER, 7, 1, 10.0, 6.0))
@@ -307,6 +310,7 @@ func hud_view_size() -> Vector2:
 func _load_layout() -> void:
 	var config := ConfigFile.new()
 	if config.load(HudStyle.LAYOUT_PATH) != OK:
+		set_status_visible(_status_visible)
 		return
 	for card in _cards:
 		card.restore(config)

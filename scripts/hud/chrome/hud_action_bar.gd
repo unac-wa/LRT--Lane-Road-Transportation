@@ -30,6 +30,7 @@ var _elevation_active := false
 var _tool := RoadHUD.Tool.SELECT
 var _junction_map_available := false
 var _selected_road_count := -1
+var _compact := false
 
 
 # @AI:FN <=scene ready ; skin the bar, wire the buttons and mirror replace state
@@ -42,7 +43,7 @@ func _ready() -> void:
 	add_theme_stylebox_override(&"panel", panel)
 	_apply_skin(_replace_button, "swap", HudChromeStyle.COLOR_TEXT, false)
 	_apply_skin(_elevation_button, "curve", HudChromeStyle.COLOR_TEXT, false)
-	_apply_skin(_junction_map_button, "cross", HudChromeStyle.COLOR_ACCENT_HOVER, true)
+	_apply_skin(_junction_map_button, "map", HudChromeStyle.COLOR_ACCENT_HOVER, true)
 	_apply_skin(_delete_button, "trash", HudChromeStyle.COLOR_DANGER, false)
 	_copy_button.pressed.connect(_on_copy_pressed)
 	_replace_button.pressed.connect(_on_replace_pressed)
@@ -52,7 +53,7 @@ func _ready() -> void:
 	_on_selected_road_count_changed(0)
 	_replace_button.tooltip_text = "单击替换一条路，或拖框批量替换"
 	_delete_button.tooltip_text = "切换到拆除工具"
-	_junction_map_button.tooltip_text = "打开俯视图，编辑导向连线、信号灯、斑马线和待行区 (J)"
+	_junction_map_button.tooltip_text = "编辑路口  (J)"
 	_on_selection_mode_changed(RoadHUD.SelectionMode.NONE)
 	HudBuildBus.replace_mode_state_changed.connect(_on_replace_mode_state_changed)
 	HudSessionBus.tool_state_changed.connect(_on_tool_state_changed)
@@ -93,8 +94,10 @@ func _on_selected_road_count_changed(count: int) -> void:
 	if count == _selected_road_count:
 		return
 	_selected_road_count = count
+	_elevation_button.disabled = count != 1
+	_sync_junction_map_action()
 	var single_road := count == 1
-	_copy_button.text = "照此建造" if single_road else "吸取参数"
+	_copy_button.text = "" if _compact else ("照此建造" if single_road else "吸取参数")
 	_copy_button.disabled = count > 1
 	_copy_button.tooltip_text = "复用所选路段的断面与路侧设施，开始建造" if single_road else "点击道路或人行道以复用建造参数"
 	if _copy_button.disabled:
@@ -139,7 +142,7 @@ func _on_replace_mode_state_changed(on: bool) -> void:
 # @AI:FN <=HudSessionBus.tool_state_changed ; another tool was picked, elevation is no longer the active action
 func _on_tool_state_changed(tool: int) -> void:
 	_tool = tool
-	visible = tool != RoadHUD.Tool.BUILDING
+	visible = tool == RoadHUD.Tool.SELECT
 	_sync_junction_map_action()
 	set_elevation_active(false)
 
@@ -151,16 +154,31 @@ func set_junction_map_available(available: bool) -> void:
 
 func _sync_junction_map_action() -> void:
 	_junction_map_button.visible = _junction_map_available and _tool == RoadHUD.Tool.SELECT
-	_elevation_button.visible = not _junction_map_button.visible
+	_elevation_button.visible = not _junction_map_button.visible and not _elevation_button.disabled
 
 
 # @AI:FN <=HudSessionBus.selection_mode_changed ; a new selection resets the action highlight
 func _on_selection_mode_changed(mode: int) -> void:
-	_elevation_button.disabled = mode != RoadHUD.SelectionMode.ROAD
-	_elevation_button.tooltip_text = "编辑所选路段的曲线与高程" if not _elevation_button.disabled else "请先选择路段"
+	_elevation_button.disabled = mode != RoadHUD.SelectionMode.ROAD or _selected_road_count != 1
+	_sync_junction_map_action()
+	_elevation_button.tooltip_text = "调整走向和端点高度"
 	set_elevation_active(false)
 
 
 # @AI:FN <=HudSessionBus.inspector_tab_selected ; switching inspector tabs leaves the elevation action
 func _on_inspector_tab_selected(_tab: int) -> void:
 	set_elevation_active(false)
+
+
+func fit_width(width: float, inspector_open: bool) -> void:
+	_compact = inspector_open and width < 1580.0
+	var center := (width - 510.0 + 90.0) * 0.5 if _compact else width * 0.5
+	var half := 134.0 if _compact else 232.0
+	var captions := ["照此建造" if _selected_road_count == 1 else "吸取参数", "替换道路", "曲线与高程", "编辑路口", "拆除工具"]
+	var buttons := [_copy_button, _replace_button, _elevation_button, _junction_map_button, _delete_button]
+	for i in buttons.size():
+		var button: Button = buttons[i]
+		button.text = "" if _compact else captions[i]
+		button.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER if _compact else HORIZONTAL_ALIGNMENT_LEFT
+	offset_left = center - width * 0.5 - half
+	offset_right = center - width * 0.5 + half

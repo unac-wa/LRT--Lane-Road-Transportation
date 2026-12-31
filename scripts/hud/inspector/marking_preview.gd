@@ -213,7 +213,7 @@ func _display_lanes() -> Array[Lane]:
 	var count := _lane_count if _lane_count > 0 else DEFAULT_LANES
 	var result: Array[Lane] = []
 	for i in count:
-		result.append(Lane.new(Lane.DEFAULT_WIDTH, Lane.Kind.MOTOR, i >= count / 2))
+		result.append(Lane.new(Lane.DEFAULT_WIDTH, Lane.Kind.MOTOR, i < count / 2))
 	return result
 
 
@@ -244,7 +244,7 @@ func _lane_edges(w: float, side: float) -> PackedFloat32Array:
 	edges.resize(lanes.size() + 1)
 	edges[0] = lane_left
 	for i in lanes.size():
-		edges[i + 1] = edges[i] + maxf(lanes[i].width, 0.05) / total * (lane_right - lane_left)
+		edges[i + 1] = edges[i] + maxf(lanes[-1 - i].width, 0.05) / total * (lane_right - lane_left)
 	return edges
 
 
@@ -261,9 +261,11 @@ func _build_layout() -> Array[Stroke]:
 	var road_right := w - side
 	var edges := _lane_edges(w, side)
 	if edges.size() >= 2:
+		# 车道数组从右往左排列，预览沿用横断面从左往右的显示顺序。
 		for i in range(1, edges.size() - 1):
-			if _slots.has(i):
-				strokes.append(_line_stroke(i, edges[i]))
+			var slot := edges.size() - 1 - i
+			if _slots.has(slot):
+				strokes.append(_line_stroke(slot, edges[i]))
 		if _slots.has(RoadEdge.SLOT_LANE_LEFT):
 			strokes.append(_line_stroke(RoadEdge.SLOT_LANE_LEFT, edges[0]))
 		if _slots.has(RoadEdge.SLOT_LANE_RIGHT):
@@ -321,12 +323,12 @@ func _draw_lanes(w: float, h: float, side: float) -> void:
 	for i in lanes.size():
 		var x0 := edges[i]
 		var x1 := edges[i + 1]
-		if Lane.is_median(lanes[i].kind):
+		if Lane.is_median(lanes[-1 - i].kind):
 			draw_rect(Rect2(x0, 0.0, x1 - x0, h), MEDIAN_FILL, true)
 			continue
 		if x1 - x0 < 22.0:
 			continue
-		_draw_arrow((x0 + x1) * 0.5, h * 0.5, lanes[i].forward)
+		_draw_arrow((x0 + x1) * 0.5, h * 0.5, lanes[-1 - i].forward)
 
 
 # @AI:FN <=_draw_lanes ; up arrow for forward lanes, down arrow for backward lanes

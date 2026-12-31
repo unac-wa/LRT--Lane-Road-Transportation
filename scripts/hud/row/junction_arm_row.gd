@@ -8,7 +8,6 @@ extends HBoxContainer
 
 # @AI:VAR row widgets, resolved from the row scene
 @onready var check: CheckBox = %Check
-@onready var title: Label = %Title
 @onready var lateral: DragNumber = %Lateral
 @onready var slide: DragNumber = %Slide
 

@@ -14,7 +14,7 @@ content_margin_left = 12.0
 content_margin_top = 12.0
 content_margin_right = 12.0
 content_margin_bottom = 12.0
-bg_color = Color(0.09, 0.09, 0.098, 0.95)
+bg_color = Color(0.098, 0.114, 0.137, 1)
 border_width_left = 1
 border_width_top = 1
 border_width_right = 1
@@ -100,6 +100,27 @@ mouse_filter = 2
 theme_override_colors/font_color = Color(0.627451, 0.627451, 0.627451, 1)
 theme_override_font_sizes/font_size = 15
 
+[node name="CloseConfirm" type="HBoxContainer" parent="Card/Stack/Header"]
+unique_name_in_owner = true
+visible = false
+layout_mode = 2
+theme_override_constants/separation = 8
+
+[node name="Message" type="Label" parent="Card/Stack/Header/CloseConfirm"]
+layout_mode = 2
+text = "信号方案未保存"
+
+[node name="Discard" type="Button" parent="Card/Stack/Header/CloseConfirm"]
+unique_name_in_owner = true
+layout_mode = 2
+text = "放弃并返回"
+
+[node name="Continue" type="Button" parent="Card/Stack/Header/CloseConfirm"]
+unique_name_in_owner = true
+layout_mode = 2
+text = "继续编辑"
+tooltip_text = "Esc"
+
 [node name="SaveButton" type="Button" parent="Card/Stack/Header"]
 unique_name_in_owner = true
 custom_minimum_size = Vector2(0, 36)
@@ -183,13 +204,13 @@ unique_name_in_owner = true
 custom_minimum_size = Vector2(0, 36)
 layout_mode = 2
 mouse_default_cursor_shape = 2
-tooltip_text = "开启后，点击车道或斑马线直接切换当前相位的停车与放行。只进区请用右侧指令。"
+tooltip_text = "点击车道或斑马线切换停车和放行"
 theme_override_colors/font_pressed_color = Color(1, 0.64, 0.25, 1)
 theme_override_colors/font_hover_pressed_color = Color(1, 0.64, 0.25, 1)
 theme_override_styles/pressed = SubResource("StyleBoxFlat_choice_value")
 theme_override_styles/hover_pressed = SubResource("StyleBoxFlat_choice_value")
 toggle_mode = true
-text = "点按切灯"
+text = "点选切灯"
 
 [node name="GuideSwitch" type="Button" parent="Card/Stack/Work/MapBox/Tools"]
 unique_name_in_owner = true
@@ -243,7 +264,6 @@ tooltip_text = "缩小"
 focus_mode = 0
 mouse_default_cursor_shape = 2
 theme_override_font_sizes/font_size = 15
-text = "−"
 
 [node name="ZoomInButton" type="Button" parent="Card/Stack/Work/MapBox/Tools/Zoom"]
 unique_name_in_owner = true
@@ -253,17 +273,15 @@ tooltip_text = "放大"
 focus_mode = 0
 mouse_default_cursor_shape = 2
 theme_override_font_sizes/font_size = 15
-text = "＋"
 
 [node name="FitButton" type="Button" parent="Card/Stack/Work/MapBox/Tools/Zoom"]
 unique_name_in_owner = true
 custom_minimum_size = Vector2(0, 36)
 layout_mode = 2
-tooltip_text = "滚轮缩放，拖动空白处或按住中键平移"
+tooltip_text = "适应视图。滚轮缩放，拖空白处平移"
 focus_mode = 0
 mouse_default_cursor_shape = 2
 theme_override_font_sizes/font_size = 15
-text = "适应视图"
 
 [node name="MapCanvas" type="Control" parent="Card/Stack/Work/MapBox"]
 unique_name_in_owner = true
@@ -285,14 +303,6 @@ mouse_filter = 2
 theme_override_colors/font_color = Color(1, 0.64, 0.25, 1)
 theme_override_font_sizes/font_size = 14
 text_overrun_behavior = 3
-
-[node name="NavigationHint" type="Label" parent="Card/Stack/Work/MapBox"]
-layout_mode = 2
-mouse_filter = 2
-theme_override_colors/font_color = Color(0.74, 0.74, 0.74, 1)
-theme_override_font_sizes/font_size = 13
-text = "滚轮缩放  ·  中键或拖动空白处平移"
-autowrap_mode = 3
 
 [node name="Legend" type="HBoxContainer" parent="Card/Stack/Work/MapBox/Footer"]
 unique_name_in_owner = true
@@ -461,7 +471,7 @@ custom_minimum_size = Vector2(0, 32)
 layout_mode = 2
 mouse_default_cursor_shape = 2
 theme_override_font_sizes/font_size = 14
-text = "全停"
+text = "全停车"
 
 [node name="GroupGo" type="Button" parent="Card/Stack/Work/SidebarScroll/Sidebar/Commands/GroupRow"]
 unique_name_in_owner = true
@@ -469,7 +479,7 @@ custom_minimum_size = Vector2(0, 32)
 layout_mode = 2
 mouse_default_cursor_shape = 2
 theme_override_font_sizes/font_size = 14
-text = "全放"
+text = "全放行"
 
 [node name="Feedback" type="Label" parent="Card/Stack/Work/SidebarScroll/Sidebar"]
 unique_name_in_owner = true
@@ -698,23 +708,16 @@ theme_override_font_sizes/font_size = 14
 autowrap_mode = 3
 
 [node name="RoadHeader" type="HBoxContainer" parent="Card/Stack/Work/SidebarScroll/Sidebar"]
+custom_minimum_size = Vector2(0, 36)
 unique_name_in_owner = true
 layout_mode = 2
 mouse_filter = 0
 mouse_default_cursor_shape = 2
 theme_override_constants/separation = 6
 
-[node name="RoadAccent" type="ColorRect" parent="Card/Stack/Work/SidebarScroll/Sidebar/RoadHeader"]
-custom_minimum_size = Vector2(3, 12)
-layout_mode = 2
-size_flags_vertical = 4
-mouse_filter = 2
-color = Color(1, 0.501961, 0.094118, 1)
-
 [node name="RoadTitle" type="Label" parent="Card/Stack/Work/SidebarScroll/Sidebar/RoadHeader"]
 layout_mode = 2
 mouse_filter = 2
-theme_override_colors/font_color = Color(0.95, 0.55, 0.18, 1)
 theme_override_font_sizes/font_size = 14
 text = "道路设置"
 
@@ -877,10 +880,3 @@ custom_minimum_size = Vector2(0, 36)
 mouse_default_cursor_shape = 2
 tooltip_text = "也可以按 Esc 或在地图上按右键"
 text = "取消进口选择"
-
-[node name="CloseConfirm" type="ConfirmationDialog" parent="."]
-unique_name_in_owner = true
-title = "未保存的灯控修改"
-dialog_text = "放弃修改并返回路网？"
-ok_button_text = "放弃修改"
-cancel_button_text = "继续编辑"

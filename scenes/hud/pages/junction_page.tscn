@@ -3,75 +3,102 @@
 [ext_resource type="Script" path="res://scripts/hud/block/junction_page.gd" id="1_page"]
 [ext_resource type="Script" path="res://scripts/hud/widget/collapse_arrow.gd" id="2_arrow"]
 
-[node name="JunctionPage" type="VBoxContainer"]
-theme_override_constants/separation = 8
+[node name="JunctionPage" type="MarginContainer"]
 script = ExtResource("1_page")
+theme_override_constants/margin_top = 12
+theme_override_constants/margin_left = 20
+theme_override_constants/margin_right = 20
+theme_override_constants/margin_bottom = 12
 
-[node name="MapEdit" type="Button" parent="."]
+[node name="Content" type="VBoxContainer" parent="."]
+layout_mode = 2
+theme_override_constants/separation = 8
+
+[node name="MapEdit" type="Button" parent="Content"]
 unique_name_in_owner = true
 visible = false
 custom_minimum_size = Vector2(0, 36)
 layout_mode = 2
 mouse_default_cursor_shape = 2
 theme_type_variation = &"PrimaryButton"
-tooltip_text = "打开路口平面图，编辑属性、车道信号和待行区"
-text = "在路口上编辑"
+tooltip_text = "编辑信号、导向和待行区（J）"
+text = "打开路口图"
 
-[node name="DetailsToggle" type="Button" parent="."]
+[node name="CrosswalkCheck" type="CheckButton" parent="Content"]
+unique_name_in_owner = true
+layout_mode = 2
+text = "斑马线"
+custom_minimum_size = Vector2(0, 36)
+mouse_default_cursor_shape = 2
+button_pressed = true
+
+[node name="LightsCheck" type="CheckButton" parent="Content"]
+unique_name_in_owner = true
+layout_mode = 2
+text = "信号灯"
+custom_minimum_size = Vector2(0, 36)
+mouse_default_cursor_shape = 2
+button_pressed = true
+
+[node name="TransitionMedianCheck" type="CheckButton" parent="Content"]
+unique_name_in_owner = true
+layout_mode = 2
+tooltip_text = "过渡段自动连接两侧道路的绿化带与护栏"
+text = "连接两侧隔离带"
+custom_minimum_size = Vector2(0, 36)
+mouse_default_cursor_shape = 2
+button_pressed = true
+
+[node name="TransitionPairBox" type="VBoxContainer" parent="Content"]
 unique_name_in_owner = true
 visible = false
-custom_minimum_size = Vector2(0, 30)
+layout_mode = 2
+theme_override_constants/separation = 8
+
+[node name="DetailsToggle" type="Button" parent="Content"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 38)
 layout_mode = 2
 mouse_default_cursor_shape = 2
 theme_type_variation = &"GhostButton"
 toggle_mode = true
-text = "▸ 详细路口设置"
+button_pressed = true
+text = "道路偏移"
 alignment = 0
 
-[node name="DetailsBody" type="VBoxContainer" parent="."]
+[node name="DetailsBody" type="VBoxContainer" parent="Content"]
 unique_name_in_owner = true
 layout_mode = 2
 theme_override_constants/separation = 8
 
-[node name="ArmHeader" type="HBoxContainer" parent="DetailsBody"]
+[node name="ArmHeader" type="HBoxContainer" parent="Content/DetailsBody"]
+custom_minimum_size = Vector2(0, 36)
 unique_name_in_owner = true
 layout_mode = 2
 mouse_default_cursor_shape = 2
 theme_override_constants/separation = 6
 
-[node name="AccentBar" type="ColorRect" parent="DetailsBody/ArmHeader"]
-layout_mode = 2
-custom_minimum_size = Vector2(3, 12)
-size_flags_vertical = 4
-mouse_filter = 2
-color = Color(0.945, 0.49, 0.125, 1)
-
-[node name="Title" type="Label" parent="DetailsBody/ArmHeader"]
+[node name="Title" type="Label" parent="Content/DetailsBody/ArmHeader"]
 layout_mode = 2
 size_flags_horizontal = 3
 mouse_filter = 2
-theme_override_colors/font_color = Color(0.95, 0.55, 0.18, 1)
 theme_override_font_sizes/font_size = 14
-text = "交口手臂偏移"
+text = "偏移手柄"
 
-[node name="Spacer" type="Control" parent="DetailsBody/ArmHeader"]
+[node name="Spacer" type="Control" parent="Content/DetailsBody/ArmHeader"]
 layout_mode = 2
 size_flags_horizontal = 3
 mouse_filter = 2
 
-[node name="JunctionHint" type="Label" parent="DetailsBody"]
+[node name="JunctionHint" type="Label" parent="Content/DetailsBody"]
 unique_name_in_owner = true
 layout_mode = 2
 mouse_filter = 2
 theme_override_colors/font_color = Color(0.52, 0.52, 0.55, 1)
 theme_override_font_sizes/font_size = 14
-text = "勾选道路显示偏移控制柄，可多选"
+text = "暂无连接道路"
 
-[node name="ArmTools" type="HBoxContainer" parent="DetailsBody"]
-layout_mode = 2
-theme_override_constants/separation = 6
-
-[node name="ArmAllButton" type="Button" parent="DetailsBody/ArmTools"]
+[node name="ArmAllButton" type="Button" parent="Content/DetailsBody/ArmHeader"]
 unique_name_in_owner = true
 layout_mode = 2
 custom_minimum_size = Vector2(64, 0)
@@ -80,264 +107,194 @@ theme_type_variation = &"GhostButton"
 tooltip_text = "显示全部连接道路的偏移控制柄"
 text = "全选"
 
-[node name="ArmNoneButton" type="Button" parent="DetailsBody/ArmTools"]
+[node name="ArmNoneButton" type="Button" parent="Content/DetailsBody/ArmHeader"]
 unique_name_in_owner = true
 layout_mode = 2
 custom_minimum_size = Vector2(64, 0)
 focus_mode = 0
 theme_type_variation = &"GhostButton"
 tooltip_text = "隐藏全部偏移控制柄"
-text = "清空"
+text = "取消全选"
 
-[node name="ArmBox" type="VBoxContainer" parent="DetailsBody"]
+[node name="ArmBox" type="VBoxContainer" parent="Content/DetailsBody"]
 unique_name_in_owner = true
 layout_mode = 2
 theme_override_constants/separation = 6
 
-[node name="SeparatorA" type="HSeparator" parent="DetailsBody"]
-layout_mode = 2
-
-[node name="DetailHeader" type="HBoxContainer" parent="DetailsBody"]
-layout_mode = 2
-theme_override_constants/separation = 6
-
-[node name="AccentBar" type="ColorRect" parent="DetailsBody/DetailHeader"]
-layout_mode = 2
-custom_minimum_size = Vector2(3, 12)
-size_flags_vertical = 4
-mouse_filter = 2
-color = Color(0.945, 0.49, 0.125, 1)
-
-[node name="Title" type="Label" parent="DetailsBody/DetailHeader"]
-layout_mode = 2
-size_flags_horizontal = 3
-mouse_filter = 2
-theme_override_colors/font_color = Color(0.95, 0.55, 0.18, 1)
-theme_override_font_sizes/font_size = 14
-text = "路口细节"
-
-[node name="Spacer" type="Control" parent="DetailsBody/DetailHeader"]
-layout_mode = 2
-size_flags_horizontal = 3
-mouse_filter = 2
-
-[node name="CrosswalkCheck" type="CheckBox" parent="DetailsBody"]
-unique_name_in_owner = true
-layout_mode = 2
-text = "自动生成斑马线"
-button_pressed = true
-
-[node name="LightsCheck" type="CheckBox" parent="DetailsBody"]
-unique_name_in_owner = true
-layout_mode = 2
-text = "自动生成红绿灯"
-button_pressed = true
-
-[node name="TransitionMedianCheck" type="CheckBox" parent="DetailsBody"]
-unique_name_in_owner = true
-layout_mode = 2
-tooltip_text = "过渡段自动连接两侧道路的绿化带与护栏"
-text = "自动生成过渡隔离带"
-button_pressed = true
-
-[node name="TransitionPairBox" type="VBoxContainer" parent="DetailsBody"]
-unique_name_in_owner = true
-visible = false
-layout_mode = 2
-theme_override_constants/separation = 8
-
-[node name="SeparatorB" type="HSeparator" parent="DetailsBody"]
-layout_mode = 2
-
-[node name="DesignBox" type="VBoxContainer" parent="DetailsBody"]
+[node name="DesignBox" type="VBoxContainer" parent="Content"]
 unique_name_in_owner = true
 visible = false
 layout_mode = 2
 size_flags_vertical = 3
 theme_override_constants/separation = 8
 
-[node name="GuideHeader" type="HBoxContainer" parent="DetailsBody/DesignBox"]
+[node name="GuideHeader" type="HBoxContainer" parent="Content/DesignBox"]
+custom_minimum_size = Vector2(0, 36)
 unique_name_in_owner = true
 layout_mode = 2
 mouse_default_cursor_shape = 2
 theme_override_constants/separation = 6
 
-[node name="AccentBar" type="ColorRect" parent="DetailsBody/DesignBox/GuideHeader"]
-layout_mode = 2
-custom_minimum_size = Vector2(3, 12)
-size_flags_vertical = 4
-mouse_filter = 2
-color = Color(0.945, 0.49, 0.125, 1)
-
-[node name="Title" type="Label" parent="DetailsBody/DesignBox/GuideHeader"]
+[node name="Title" type="Label" parent="Content/DesignBox/GuideHeader"]
 layout_mode = 2
 size_flags_horizontal = 3
 mouse_filter = 2
-theme_override_colors/font_color = Color(0.95, 0.55, 0.18, 1)
 theme_override_font_sizes/font_size = 14
 text = "车道导向"
 
-[node name="Spacer" type="Control" parent="DetailsBody/DesignBox/GuideHeader"]
+[node name="Spacer" type="Control" parent="Content/DesignBox/GuideHeader"]
 layout_mode = 2
 size_flags_horizontal = 3
 mouse_filter = 2
 
-[node name="GuideArrow" type="Control" parent="DetailsBody/DesignBox/GuideHeader"]
+[node name="GuideArrow" type="Control" parent="Content/DesignBox/GuideHeader"]
 unique_name_in_owner = true
 layout_mode = 2
 mouse_filter = 2
 script = ExtResource("2_arrow")
 tint = Color(0.52, 0.52, 0.55, 1)
 
-[node name="GuideBody" type="VBoxContainer" parent="DetailsBody/DesignBox"]
+[node name="GuideBody" type="VBoxContainer" parent="Content/DesignBox"]
 unique_name_in_owner = true
 layout_mode = 2
 theme_override_constants/separation = 8
 
-[node name="GuideHint" type="Label" parent="DetailsBody/DesignBox/GuideBody"]
-layout_mode = 2
-size_flags_horizontal = 3
-mouse_filter = 2
-theme_override_colors/font_color = Color(0.52, 0.52, 0.55, 1)
-theme_override_font_sizes/font_size = 13
-text = "点击端点小球选中进口车道,可连接目标变绿、已连接目标变橙;再点一次建立或删除对接;交口与过渡段均可用,仅供车流模拟使用"
-autowrap_mode = 3
-
-[node name="GuideEditButton" type="Button" parent="DetailsBody/DesignBox/GuideBody"]
+[node name="GuideEditButton" type="Button" parent="Content/DesignBox/GuideBody"]
 unique_name_in_owner = true
 layout_mode = 2
 custom_minimum_size = Vector2(0, 34)
 focus_mode = 0
-tooltip_text = "按下进口车道端点小球,高亮的目标为方向相反的出口车道,松开即建立对接"
+tooltip_text = "先点进口，再点出口，重复点击可断开"
 toggle_mode = true
 text = "编辑导向连线"
 
-[node name="GuideClearButton" type="Button" parent="DetailsBody/DesignBox/GuideBody"]
+[node name="GuideClearButton" type="Button" parent="Content/DesignBox/GuideBody"]
 unique_name_in_owner = true
 layout_mode = 2
 custom_minimum_size = Vector2(0, 34)
 focus_mode = 0
 theme_type_variation = &"GhostButton"
-tooltip_text = "删除本交口全部车道对接,并把相关车道箭头恢复为自动"
+tooltip_text = "清除连线并恢复自动箭头"
 text = "清除导向连线"
 
-[node name="ChannelSection" type="VBoxContainer" parent="DetailsBody/DesignBox"]
+[node name="ChannelSection" type="VBoxContainer" parent="Content/DesignBox"]
 unique_name_in_owner = true
 layout_mode = 2
 theme_override_constants/separation = 8
 
-[node name="ChannelHeader" type="HBoxContainer" parent="DetailsBody/DesignBox/ChannelSection"]
+[node name="ChannelHeader" type="HBoxContainer" parent="Content/DesignBox/ChannelSection"]
+custom_minimum_size = Vector2(0, 36)
 unique_name_in_owner = true
 layout_mode = 2
 mouse_default_cursor_shape = 2
 theme_override_constants/separation = 6
 
-[node name="AccentBar" type="ColorRect" parent="DetailsBody/DesignBox/ChannelSection/ChannelHeader"]
-layout_mode = 2
-custom_minimum_size = Vector2(3, 12)
-size_flags_vertical = 4
-mouse_filter = 2
-color = Color(0.945, 0.49, 0.125, 1)
-
-[node name="Title" type="Label" parent="DetailsBody/DesignBox/ChannelSection/ChannelHeader"]
+[node name="Title" type="Label" parent="Content/DesignBox/ChannelSection/ChannelHeader"]
 layout_mode = 2
 size_flags_horizontal = 3
 mouse_filter = 2
-theme_override_colors/font_color = Color(0.95, 0.55, 0.18, 1)
 theme_override_font_sizes/font_size = 14
 text = "右转渠化"
 
-[node name="Spacer" type="Control" parent="DetailsBody/DesignBox/ChannelSection/ChannelHeader"]
+[node name="Spacer" type="Control" parent="Content/DesignBox/ChannelSection/ChannelHeader"]
 layout_mode = 2
 size_flags_horizontal = 3
 mouse_filter = 2
 
-[node name="ChannelArrow" type="Control" parent="DetailsBody/DesignBox/ChannelSection/ChannelHeader"]
+[node name="ChannelArrow" type="Control" parent="Content/DesignBox/ChannelSection/ChannelHeader"]
 unique_name_in_owner = true
 layout_mode = 2
 mouse_filter = 2
 script = ExtResource("2_arrow")
 tint = Color(0.52, 0.52, 0.55, 1)
 
-[node name="ChannelBody" type="VBoxContainer" parent="DetailsBody/DesignBox/ChannelSection"]
+[node name="ChannelBody" type="VBoxContainer" parent="Content/DesignBox/ChannelSection"]
 unique_name_in_owner = true
 layout_mode = 2
 theme_override_constants/separation = 8
 
-[node name="ChannelHint" type="Label" parent="DetailsBody/DesignBox/ChannelSection/ChannelBody"]
+[node name="ChannelColumns" type="HBoxContainer" parent="Content/DesignBox/ChannelSection/ChannelBody"]
 layout_mode = 2
-mouse_filter = 2
-theme_override_colors/font_color = Color(0.52, 0.52, 0.55, 1)
+theme_override_constants/separation = 8
+
+[node name="Road" type="Label" parent="Content/DesignBox/ChannelSection/ChannelBody/ChannelColumns"]
+layout_mode = 2
+size_flags_horizontal = 3
 theme_override_font_sizes/font_size = 13
-text = "启用后展宽一条右转专用道,渐变段在路口前收拢"
-autowrap_mode = 3
+text = "道路"
 
-[node name="ChannelBox" type="VBoxContainer" parent="DetailsBody/DesignBox/ChannelSection/ChannelBody"]
+[node name="Width" type="Label" parent="Content/DesignBox/ChannelSection/ChannelBody/ChannelColumns"]
+layout_mode = 2
+custom_minimum_size = Vector2(76, 0)
+horizontal_alignment = 1
+theme_override_font_sizes/font_size = 13
+text = "车道宽 m"
+
+[node name="Taper" type="Label" parent="Content/DesignBox/ChannelSection/ChannelBody/ChannelColumns"]
+layout_mode = 2
+custom_minimum_size = Vector2(76, 0)
+horizontal_alignment = 1
+theme_override_font_sizes/font_size = 13
+text = "渐变长 m"
+
+[node name="Island" type="Label" parent="Content/DesignBox/ChannelSection/ChannelBody/ChannelColumns"]
+layout_mode = 2
+custom_minimum_size = Vector2(76, 0)
+horizontal_alignment = 1
+theme_override_font_sizes/font_size = 13
+text = "岛宽 m"
+
+[node name="ChannelBox" type="VBoxContainer" parent="Content/DesignBox/ChannelSection/ChannelBody"]
 unique_name_in_owner = true
 layout_mode = 2
 theme_override_constants/separation = 8
 
-[node name="WaitSection" type="VBoxContainer" parent="DetailsBody/DesignBox"]
+[node name="WaitSection" type="VBoxContainer" parent="Content/DesignBox"]
 unique_name_in_owner = true
 layout_mode = 2
 theme_override_constants/separation = 8
 
-[node name="WaitHeader" type="HBoxContainer" parent="DetailsBody/DesignBox/WaitSection"]
+[node name="WaitHeader" type="HBoxContainer" parent="Content/DesignBox/WaitSection"]
+custom_minimum_size = Vector2(0, 36)
 unique_name_in_owner = true
 layout_mode = 2
 mouse_default_cursor_shape = 2
 theme_override_constants/separation = 6
 
-[node name="AccentBar" type="ColorRect" parent="DetailsBody/DesignBox/WaitSection/WaitHeader"]
-layout_mode = 2
-custom_minimum_size = Vector2(3, 12)
-size_flags_vertical = 4
-mouse_filter = 2
-color = Color(0.945, 0.49, 0.125, 1)
-
-[node name="Title" type="Label" parent="DetailsBody/DesignBox/WaitSection/WaitHeader"]
+[node name="Title" type="Label" parent="Content/DesignBox/WaitSection/WaitHeader"]
 layout_mode = 2
 size_flags_horizontal = 3
 mouse_filter = 2
-theme_override_colors/font_color = Color(0.95, 0.55, 0.18, 1)
 theme_override_font_sizes/font_size = 14
 text = "待行区"
 
-[node name="Spacer" type="Control" parent="DetailsBody/DesignBox/WaitSection/WaitHeader"]
+[node name="Spacer" type="Control" parent="Content/DesignBox/WaitSection/WaitHeader"]
 layout_mode = 2
 size_flags_horizontal = 3
 mouse_filter = 2
 
-[node name="WaitArrow" type="Control" parent="DetailsBody/DesignBox/WaitSection/WaitHeader"]
+[node name="WaitArrow" type="Control" parent="Content/DesignBox/WaitSection/WaitHeader"]
 unique_name_in_owner = true
 layout_mode = 2
 mouse_filter = 2
 script = ExtResource("2_arrow")
 tint = Color(0.52, 0.52, 0.55, 1)
 
-[node name="WaitBody" type="VBoxContainer" parent="DetailsBody/DesignBox/WaitSection"]
+[node name="WaitBody" type="VBoxContainer" parent="Content/DesignBox/WaitSection"]
 unique_name_in_owner = true
 layout_mode = 2
 theme_override_constants/separation = 8
 
-[node name="WaitHint" type="Label" parent="DetailsBody/DesignBox/WaitSection/WaitBody"]
-layout_mode = 2
-mouse_filter = 2
-theme_override_colors/font_color = Color(0.52, 0.52, 0.55, 1)
-theme_override_font_sizes/font_size = 13
-text = "按来向车道启用，长度沿轨迹量至第二道停车线。点击「调曲线」可在路口拖动控制点。"
-autowrap_mode = 3
-
-[node name="WaitEmpty" type="Label" parent="DetailsBody/DesignBox/WaitSection/WaitBody"]
+[node name="WaitEmpty" type="Label" parent="Content/DesignBox/WaitSection/WaitBody"]
 unique_name_in_owner = true
 layout_mode = 2
 mouse_filter = 2
 theme_override_colors/font_color = Color(0.52, 0.52, 0.55, 1)
 theme_override_font_sizes/font_size = 13
-text = "此路口没有可设置待行区的来向车道"
+text = "暂无适用车道"
 autowrap_mode = 3
 
-[node name="WaitBox" type="VBoxContainer" parent="DetailsBody/DesignBox/WaitSection/WaitBody"]
+[node name="WaitBox" type="VBoxContainer" parent="Content/DesignBox/WaitSection/WaitBody"]
 unique_name_in_owner = true
 layout_mode = 2
 theme_override_constants/separation = 8

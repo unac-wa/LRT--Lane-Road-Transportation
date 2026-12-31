@@ -42,6 +42,7 @@ var _lane_kinds := PackedInt32Array()
 var _lane_forward := PackedByteArray()
 
 # @AI:VAR sidewalk flags: a zero sidewalk width skips the grey band on that side
+var _walk_only := false
 var _has_left_sidewalk := true
 var _has_right_sidewalk := true
 
@@ -58,6 +59,9 @@ func _parse_preset(preset: RoadPreset) -> void:
 	_lane_widths.clear()
 	_lane_kinds.clear()
 	_lane_forward.clear()
+	_walk_only = preset != null and preset.kind == RoadEdge.Kind.SIDEWALK
+	if _walk_only:
+		return
 	_has_left_sidewalk = true
 	_has_right_sidewalk = true
 	if preset == null:
@@ -104,6 +108,14 @@ func _fill_default_lanes() -> void:
 # @AI:BLOCK tags=preview.draw,verge,sidewalk,marking,arrow
 # @AI:FN engine draw ; paint verge, sidewalk, road, lane markings and arrows
 func _draw() -> void:
+	if _walk_only:
+		draw_rect(Rect2(Vector2.ZERO, size), COLOR_VERGE)
+		var margin := size.x * 0.36
+		draw_rect(Rect2(margin, 0.0, size.x - 2.0 * margin, size.y), COLOR_SIDEWALK)
+		_draw_trees(margin, margin, size.y, size.y / DESIGN_HEIGHT)
+		var walk := HudChromeStyle.icon("walk", 28, HudChromeStyle.COLOR_ON_ACCENT)
+		draw_texture(walk, (size - walk.get_size()) * 0.5)
+		return
 	if _lane_widths.is_empty():
 		return
 	var width := maxf(size.x, 1.0)
@@ -158,6 +170,8 @@ func _lane_rects(road_right: float, px_per_m: float, height: float) -> Array[Rec
 # @AI:FN <=_draw ; bus and median lane fills, transparent for plain motor lanes
 func _lane_fill(kind: int) -> Color:
 	match kind:
+		Lane.Kind.BIKE:
+			return Color("#27574e")
 		Lane.Kind.BUS:
 			return COLOR_BUS
 		Lane.Kind.MEDIAN_GREEN:
@@ -215,6 +229,10 @@ func _draw_arrows(rects: Array[Rect2], height: float, unit: float) -> void:
 		if Lane.is_median(_lane_kinds[i]):
 			continue
 		var rect := rects[i]
+		if _lane_kinds[i] == Lane.Kind.BIKE and rect.size.x >= 16.0:
+			var bike := HudChromeStyle.icon("bike", mini(22, int(rect.size.x)), HudChromeStyle.COLOR_GREEN)
+			draw_texture(bike, rect.get_center() - bike.get_size() * 0.5)
+			continue
 		var center_x := rect.get_center().x
 		var center_y := height * 0.5
 		var reach := minf(ARROW_HALF * unit, height * 0.24)

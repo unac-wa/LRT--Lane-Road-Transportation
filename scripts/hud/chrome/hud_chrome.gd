@@ -21,6 +21,7 @@ extends HudBlock
 var hide_slot: HBoxContainer
 var hide_button: HudHideButton
 var perf_readout: HudPerfReadout
+var _inspector_open := false
 
 
 # @AI:FN <=scene ready ; cache the top bar handles and connect shell-facing requests
@@ -60,7 +61,9 @@ func _on_elevation_requested() -> void:
 
 # @AI:FN <=hud.gd:_on_inspector_visibility_changed ; follow inspector show/hide in the view bar and action bar
 func set_inspector_open(on: bool) -> void:
+	_inspector_open = on
 	view_bar.set_inspector_open(on)
+	action_bar.fit_width(size.x, on)
 	if not on:
 		action_bar.set_elevation_active(false)
 
@@ -80,6 +83,7 @@ func sync_resolution() -> void:
 	top_bar.sync_resolution()
 
 
-# @AI:FN <=hud.gd:_layout_floats ; every panel is anchor-driven, nothing to position
-func layout(_view: Vector2) -> void:
-	pass
+func layout(view: Vector2) -> void:
+	tool_rail.fit_height(view.y)
+	top_bar.fit_width(view.x)
+	action_bar.fit_width(view.x, _inspector_open)

@@ -13,7 +13,7 @@ signal view_changed(view: int)  # @AI:SIG emit=show_view,restore ; connect=hud.g
 
 # @AI:VAR tab icons: index == tab button index
 const TAB_ICONS: PackedStringArray = ["road", "mark", "lamp", "grid", "cross", "light"]
-const ICON_SIZE := 21
+const ICON_SIZE := 18
 const VIEW_SECTION := "inspector_groups"
 const VIEW_KEY := "view"
 
@@ -74,7 +74,7 @@ func show_view(id: int, notify := true) -> void:
 	for index in _pages:
 		_pages[index].visible = _page_id(index) == page_id
 	_sync_visuals()
-	if _scroll != null:
+	if _scroll != null and changed:
 		_scroll.scroll_vertical = 0
 	if notify:
 		tab_selected.emit(tab)

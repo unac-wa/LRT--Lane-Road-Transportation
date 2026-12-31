@@ -45,7 +45,7 @@ var _build_token := 0
 # @AI:VAR pending flag: rows are still landing, a refresh must re-bind instead of trusting keys
 var _build_pending := false
 
-# @AI:VAR crosswalk rows: key -> widgets, two arms per grid row
+# @AI:VAR crosswalk rows: key -> widgets, one named arm per row
 var _crosswalk_rows: Dictionary[String, Control] = {}
 var _crosswalk_length_rows: Dictionary[String, DragNumber] = {}
 var _crosswalk_color_rows: Dictionary[String, OptionButton] = {}
@@ -57,12 +57,12 @@ const ROW_BUILD_BUDGET_US := 4000
 
 # @AI:BLOCK tags=build,section
 # @AI:FN <=hud.gd:_attach_blocks ; adopt the two scene sections, then listen to the buses
-# @AI:BUS connect=hud.HudJunctionBus.junction_markings_changed->_on_markings_changed,hud.HudJunctionBus.junction_markings_cleared->_on_markings_cleared,hud.HudJunctionBus.crosswalk_rows_changed->_on_crosswalk_changed,hud.HudJunctionBus.crosswalk_rows_cleared->_on_crosswalk_cleared,hud.HudSessionBus.selection_mode_changed->_on_selection_mode
+# @AI:BUS connect=HudJunctionBus.junction_markings_changed->_on_markings_changed,HudJunctionBus.junction_markings_cleared->_on_markings_cleared,HudJunctionBus.crosswalk_rows_changed->_on_crosswalk_changed,HudJunctionBus.crosswalk_rows_cleared->_on_crosswalk_cleared,HudSessionBus.selection_mode_changed->_on_selection_mode
 func build() -> void:
 	HudStyle.adopt_collapsible(_header, _body, _arrow, true)
 	# @AI:WHY per arm slots: junction paint is stored on each connected edge, like road paint
 	HudStyle.adopt_collapsible(_crosswalk_header, _crosswalk_body, _crosswalk_arrow, true)
-	_clear.confirmed.connect(func() -> void: hud.HudJunctionBus.junction_markings_clear_requested.emit())
+	_clear.confirmed.connect(func() -> void: HudJunctionBus.junction_markings_clear_requested.emit())
 	HudJunctionBus.junction_markings_changed.connect(_on_markings_changed)
 	HudJunctionBus.junction_markings_cleared.connect(_on_markings_cleared)
 	HudJunctionBus.crosswalk_rows_changed.connect(_on_crosswalk_changed)
@@ -142,6 +142,9 @@ func _on_markings_cleared() -> void:
 # @AI:FN <=_on_markings_changed, _on_markings_cleared ; button follows the clearable row count
 func _refresh_clear_button() -> void:
 	var has_rows := not _keys.is_empty()
+	_section.visible = has_rows or _crosswalk_keys.is_empty()
+	_scroll.visible = has_rows
+	%NoMarkings.visible = not has_rows
 	_clear.visible = has_rows
 	_clear.set_enabled(has_rows)
 	if not has_rows:
@@ -237,6 +240,11 @@ func _create_row(index: int) -> MarkingPickRow:
 	HudStyle.fill_marking_form_option(row.form)
 	HudStyle.fill_marking_pattern_option(row.pattern)
 	HudStyle.fill_marking_color_option(row.color)
+	for option: OptionButton in [row.form, row.pattern, row.color]:
+		HudChromeStyle.style_option(option, HudChromeStyle.RADIUS_SMALL, 6, 5)
+	HudChromeStyle.style_soft_tile(row.remove, HudChromeStyle.RADIUS_SMALL, 5, 5)
+	row.remove.text = ""
+	HudChromeStyle.set_button_icon(row.remove, "trash", 16, HudChromeStyle.COLOR_DANGER)
 	row.form.select(RoadEdge.MarkingForm.AUTO)
 	row.pattern.select(RoadEdge.MarkingPattern.AUTO)
 	row.color.select(RoadEdge.MarkingColor.AUTO)
@@ -350,7 +358,7 @@ func _on_row_unhover(row_index: int) -> void:
 
 # @AI:BLOCK tags=junction.marking.emit
 # @AI:FN <=junction marking dropdown ; index == RoadEdge.MarkingForm
-# @AI:BUS emit=hud.HudJunctionBus.junction_marking_form_changed
+# @AI:BUS emit=HudJunctionBus.junction_marking_form_changed
 func _on_form_selected(index: int, row_index: int) -> void:
 	if _is_syncing:
 		return
@@ -361,7 +369,7 @@ func _on_form_selected(index: int, row_index: int) -> void:
 
 
 # @AI:FN <=junction pattern dropdown ; index == RoadEdge.MarkingPattern
-# @AI:BUS emit=hud.HudJunctionBus.junction_marking_pattern_changed
+# @AI:BUS emit=HudJunctionBus.junction_marking_pattern_changed
 func _on_pattern_selected(index: int, row_index: int) -> void:
 	if _is_syncing:
 		return
@@ -372,34 +380,36 @@ func _on_pattern_selected(index: int, row_index: int) -> void:
 
 
 # @AI:FN <=junction colour dropdown ; index == RoadEdge.MarkingColor
-# @AI:BUS emit=hud.HudJunctionBus.junction_marking_color_changed
+# @AI:BUS emit=HudJunctionBus.junction_marking_color_changed
 func _on_color_selected(index: int, row_index: int) -> void:
 	if _is_syncing:
 		return
 	var key := _key_at(row_index)
 	if key == "":
 		return
-	hud.HudJunctionBus.junction_marking_color_changed.emit(key, index)
+	HudJunctionBus.junction_marking_color_changed.emit(key, index)
 
 
 # @AI:FN <=junction row delete button ; main removes the custom link or resets the crosswalk
-# @AI:BUS emit=hud.HudJunctionBus.junction_marking_remove_requested
+# @AI:BUS emit=HudJunctionBus.junction_marking_remove_requested
 func _on_remove_pressed(row_index: int) -> void:
 	var key := _key_at(row_index)
 	if key == "":
 		return
-	hud.HudJunctionBus.junction_marking_remove_requested.emit(key)
+	HudJunctionBus.junction_marking_remove_requested.emit(key)
 
 
 # @AI:BLOCK tags=crosswalk,row
 # @AI:FN <=HudJunctionBus.crosswalk_rows_changed ; crosswalk rows: band length + colour
 func _on_crosswalk_changed(entries: Array) -> void:
+	_crosswalk_section.visible = not entries.is_empty()
 	var keys := PackedStringArray()
 	for entry: CrosswalkEntry in entries:
 		keys.append(entry.key)
 	var same := HudTreeUtil.has_same_keys(keys, _crosswalk_keys)
 	_is_syncing = true
 	_crosswalk_keys = keys
+	_section.visible = not _keys.is_empty() or _crosswalk_keys.is_empty()
 	if same:
 		for entry: CrosswalkEntry in entries:
 			var field := _crosswalk_length_rows.get(entry.key) as DragNumber
@@ -413,6 +423,8 @@ func _on_crosswalk_changed(entries: Array) -> void:
 
 # @AI:FN <=HudJunctionBus.crosswalk_rows_cleared ; drop crosswalk rows
 func _on_crosswalk_cleared() -> void:
+	_crosswalk_section.hide()
+	_section.show()
 	_crosswalk_keys.clear()
 	_crosswalk_length_rows.clear()
 	_crosswalk_color_rows.clear()
@@ -430,10 +442,16 @@ func _rebuild_crosswalk_rows(entries: Array) -> void:
 		var key := entry.key
 		var row := CROSSWALK_ROW_SCENE.instantiate() as CrosswalkRow
 		_crosswalk_box.add_child(row)
+		var fields := MarkingRowKey.parse(key, MarkingRowKey.CROSSWALK_PREFIX, 2)
+		row.road_name.text = "道路 #%d" % fields[0] if not fields.is_empty() else "斑马线"
 		var field := row.length_field
+		HudChromeStyle.style_line_edit(field, HudChromeStyle.RADIUS_SMALL, 8, 5)
+		field.bind_hit_area(row.road_name)
+		field.bind_hit_area(row.get_node("Unit"))
 		field.set_value(entry.length)
 		field.value_changed.connect(_on_crosswalk_length_changed.bind(key))
 		HudStyle.fill_marking_color_option(row.color)
+		HudChromeStyle.style_option(row.color)
 		row.color.select(clampi(entry.color, 0, RoadEdge.MARKING_COLOR_COUNT - 1))
 		row.color.item_selected.connect(_on_crosswalk_color_selected.bind(key))
 		row.color.mouse_entered.connect(_on_hover.bind(key))
@@ -448,16 +466,16 @@ func _rebuild_crosswalk_rows(entries: Array) -> void:
 
 
 # @AI:FN <=crosswalk length field ; gated emit, one graph write per change
-# @AI:BUS emit=hud.HudJunctionBus.crosswalk_length_changed
+# @AI:BUS emit=HudJunctionBus.crosswalk_length_changed
 func _on_crosswalk_length_changed(value: float, key: String) -> void:
 	if _is_syncing:
 		return
-	hud.HudJunctionBus.crosswalk_length_changed.emit(key, value)
+	HudJunctionBus.crosswalk_length_changed.emit(key, value)
 
 
 # @AI:FN <=crosswalk colour dropdown ; gated emit
-# @AI:BUS emit=hud.HudJunctionBus.crosswalk_color_changed
+# @AI:BUS emit=HudJunctionBus.crosswalk_color_changed
 func _on_crosswalk_color_selected(index: int, key: String) -> void:
 	if _is_syncing:
 		return
-	hud.HudJunctionBus.crosswalk_color_changed.emit(key, index)
+	HudJunctionBus.crosswalk_color_changed.emit(key, index)

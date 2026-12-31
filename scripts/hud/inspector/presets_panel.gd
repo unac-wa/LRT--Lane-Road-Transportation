@@ -2,28 +2,30 @@ class_name HudPresetsPanel
 extends HudBlock
 
 # @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
-#@ai:role=hud_presets_panel|extends=HudBlock|deps=block_base.gd,hud_chrome_style.gd,collapse_arrow.gd,preset_preview.gd,road_preset.gd,lane_group.gd,lane_preset.gd,build_bus.gd,lane_bus.gd|callers=hud.gd|risk=2
+#@ai:role=hud_presets_panel|extends=HudBlock|deps=block_base.gd,hud_chrome_style.gd,preset_preview.gd,road_preset.gd,lane_group.gd,lane_preset.gd,build_bus.gd,lane_bus.gd|callers=hud.gd|risk=2
 # @AI:SYNC preset_preview.gd:PresetPreview
 #@ai:tags=hud,inspector,preset,road.preset,search,card,preview,lane.preset
 # @AI:INVARIANT build() starts from an empty road preset list and mirrors hud pushes
 # @AI:INVARIANT selected road preset survives a refresh only while its id stays visible
 # @AI:INVARIANT category chips = all + present buckets; a vanished active bucket falls back to all
 # @AI:INVARIANT card double click selects first then applies exactly once
-# @AI:INVARIANT lane preset fold loads once on first open via HudLaneBus.presets_requested
+# @AI:INVARIANT lane preset library loads once on first open via HudLaneBus.presets_requested
 # @AI:CONSTRAINT footer CTA belongs to the inspector card shell, this page adds no apply button
 # @AI:HAZARD inspector card attaches lazily: build() reads hud._build_presets once for the missed push
 
 # @AI:VAR preview script: preload keeps the panel parseable before the class cache rescans
+signal action_changed
+
 const PresetPreviewScript := preload("res://scripts/hud/inspector/preset_preview.gd")
 
 # @AI:VAR filter categories: all chip first, present buckets follow in this fixed order
 const CATEGORY_ALL := "全部"
-const CATEGORY_ORDER: PackedStringArray = ["城市道路", "快速路", "支路", "自定义"]
+const CATEGORY_ORDER: PackedStringArray = ["城市道路", "快速路", "支路", "步行道路", "自定义"]
 
 # @AI:VAR layout metrics in 1920x1080 design units
 const SEARCH_HEIGHT := 38.0
 const CHIP_HEIGHT := 32.0
-const FOLD_HEIGHT := 36.0
+const MODE_HEIGHT := 36.0
 const BODY_GAP := 10
 const GRID_COLUMNS := 2
 const GRID_GAP := 10
@@ -45,12 +47,11 @@ var _delete_armed := false
 
 # @AI:VAR widgets built in code under the scene Body box
 var _search_edit: LineEdit
-var _chips_row: HBoxContainer
+var _chips_row: HFlowContainer
 var _grid: GridContainer
 var _empty_label: Label
-var _fold_header: HBoxContainer
-var _fold_arrow: CollapseArrow
-var _fold_body: VBoxContainer
+var _road_body: VBoxContainer
+var _lane_body: VBoxContainer
 var _lane_option: OptionButton
 var _lane_name: LineEdit
 var _lane_save: Button
@@ -65,17 +66,16 @@ class CardView extends PanelContainer:
 	const PREVIEW_HEIGHT := 88.0
 	const FOOTER_HEIGHT := 40.0
 	const TOOLTIP := "单击选择 · 双击应用"
-	const BG := Color("#252b33")
-	const HOVER_BG := Color("#2d343d")
-	const SELECTED_BG := Color("#3b2a1f")
-	const BORDER := Color(1.0, 1.0, 1.0, 0.06)
-	const HOVER_BORDER := Color("#4a525d")
+	const BG := HudChromeStyle.COLOR_TILE
+	const HOVER_BG := HudChromeStyle.COLOR_TILE_HOVER
+	const SELECTED_BG := HudChromeStyle.COLOR_ACCENT_DEEP
+	const BORDER := HudChromeStyle.COLOR_BORDER_SOFT
+	const HOVER_BORDER := HudChromeStyle.COLOR_DIVIDER
 
 	var preset: RoadPreset
 	var preview: PresetPreviewScript
 	var name_label: Label
 	var width_label: Label
-	var check_icon: TextureRect
 	var selected := false
 	var hovered := false
 
@@ -86,8 +86,8 @@ class CardView extends PanelContainer:
 		size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		mouse_filter = Control.MOUSE_FILTER_STOP
 		mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
-		tooltip_text = TOOLTIP
-		clip_children = CanvasItem.CLIP_CHILDREN_ONLY
+		tooltip_text = preset.name + "\n" + TOOLTIP
+		clip_children = CanvasItem.CLIP_CHILDREN_AND_DRAW
 		var column := VBoxContainer.new()
 		column.name = "Column"
 		column.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -129,23 +129,18 @@ class CardView extends PanelContainer:
 		width_label.add_theme_font_size_override(&"font_size", 13)
 		width_label.add_theme_color_override(&"font_color", HudChromeStyle.COLOR_MUTED)
 		row.add_child(width_label)
-		check_icon = TextureRect.new()
-		HudChromeStyle.set_icon(check_icon, "check", 16, HudChromeStyle.COLOR_ACCENT)
-		check_icon.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-		check_icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		row.add_child(check_icon)
 		mouse_entered.connect(_on_mouse_entered)
 		mouse_exited.connect(_on_mouse_exited)
 		_refresh_style()
 
-	# @AI:FN <=HudPresetsPanel._select_card ; selected = orange border, orange name and check
+	# @AI:FN <=HudPresetsPanel._select_card ; selected = orange border, orange name and width
 	func set_selected(on: bool) -> void:
 		selected = on
 		_refresh_style()
 
 	# @AI:FN <=setup ; width text drops trailing zeros: 14.0 -> "14 m", 10.5 -> "10.5 m"
 	static func format_width(width: float) -> String:
-		return "%s m" % String.num(width, 2)
+		return "%s m" % String.num(width, 2).trim_suffix(".0")
 
 	func _on_mouse_entered() -> void:
 		hovered = true
@@ -160,10 +155,9 @@ class CardView extends PanelContainer:
 		var bg := SELECTED_BG if selected else (HOVER_BG if hovered else BG)
 		var border := HudChromeStyle.COLOR_ACCENT if selected else (HOVER_BORDER if hovered else BORDER)
 		var border_width := 2 if selected else 1
-		add_theme_stylebox_override(&"panel", HudChromeStyle.flat_box(bg, border, RADIUS, border_width, float(border_width), float(border_width)))
+		add_theme_stylebox_override(&"panel", HudChromeStyle.flat_box(bg, border, RADIUS, border_width, 2.0, 2.0))
 		name_label.add_theme_color_override(&"font_color", HudChromeStyle.COLOR_ACCENT_HOVER if selected else HudChromeStyle.COLOR_TEXT)
-		width_label.visible = not selected
-		check_icon.visible = selected
+		width_label.add_theme_color_override(&"font_color", HudChromeStyle.COLOR_ACCENT_HOVER if selected else HudChromeStyle.COLOR_MUTED)
 
 
 # @AI:FN engine enter tree ; build the widget skeleton before attach wires the buses
@@ -185,8 +179,12 @@ func build() -> void:
 
 # @AI:FN <=hud.gd:_on_inspector_footer_pressed ; emit the picked preset id, false when nothing picked
 # @AI:FN =>HudBuildBus.road_preset_apply_requested
+func can_apply_road() -> bool:
+	return _selected != null and _road_body.visible
+
+
 func apply_selected() -> bool:
-	if _selected == null:
+	if not can_apply_road():
 		return false
 	HudBuildBus.road_preset_apply_requested.emit(_selected.id)
 	return true
@@ -249,6 +247,7 @@ func _rebuild_grid() -> void:
 		_grid.add_child(card)
 		_cards.append(card)
 	_empty_label.visible = _visible_presets.is_empty()
+	action_changed.emit()
 
 
 # @AI:FN <=_rebuild_grid ; one clickable card, clicks handled by the page
@@ -295,7 +294,7 @@ func _on_category_pressed(category: String) -> void:
 	_refresh_cards()
 
 
-# @AI:BLOCK tags=layout,search,chip,fold
+# @AI:BLOCK tags=layout,search,chip,mode
 # @AI:FN <=_ready, build ; create every widget once under the scene Body box
 func _ensure_layout() -> void:
 	if _grid != null:
@@ -306,10 +305,29 @@ func _ensure_layout() -> void:
 		body.name = "Body"
 		add_child(body)
 	body.add_theme_constant_override(&"separation", BODY_GAP)
-	_build_search(body)
-	_build_chips(body)
-	_build_grid(body)
-	_build_fold(body)
+	var modes := HBoxContainer.new()
+	modes.name = "Modes"
+	modes.add_theme_constant_override(&"separation", 6)
+	body.add_child(modes)
+	var group := ButtonGroup.new()
+	for lane_mode in [false, true]:
+		var button := Button.new()
+		button.text = "车道组" if lane_mode else "整条道路"
+		button.button_group = group
+		button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		button.custom_minimum_size.y = MODE_HEIGHT
+		HudChromeStyle.style_toggle_tile(button)
+		HudChromeStyle.set_button_icon(button, "mark" if lane_mode else "road", 17, Color.WHITE)
+		button.set_pressed_no_signal(not lane_mode)
+		button.pressed.connect(_show_lane_mode.bind(lane_mode))
+		modes.add_child(button)
+	_road_body = VBoxContainer.new()
+	_road_body.add_theme_constant_override(&"separation", BODY_GAP)
+	body.add_child(_road_body)
+	_build_search(_road_body)
+	_build_chips(_road_body)
+	_build_grid(_road_body)
+	_build_lane_library(body)
 
 
 # @AI:FN <=_ensure_layout ; dark rounded field with a left search icon
@@ -330,7 +348,13 @@ func _build_search(parent: VBoxContainer) -> void:
 	icon_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	row.add_child(icon_rect)
 	_search_edit = LineEdit.new()
-	_search_edit.placeholder_text = "搜索预设"
+	_search_edit.placeholder_text = "搜索道路预设"
+	_search_edit.clear_button_enabled = true
+	field.mouse_default_cursor_shape = Control.CURSOR_IBEAM
+	field.gui_input.connect(func(event: InputEvent) -> void:
+		if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
+			_search_edit.grab_focus()
+			field.accept_event())
 	_search_edit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_search_edit.add_theme_stylebox_override(&"normal", StyleBoxEmpty.new())
 	_search_edit.add_theme_stylebox_override(&"focus", StyleBoxEmpty.new())
@@ -345,10 +369,11 @@ func _build_search(parent: VBoxContainer) -> void:
 
 # @AI:FN <=_ensure_layout ; empty chip row, _rebuild_chips fills it from the preset list
 func _build_chips(parent: VBoxContainer) -> void:
-	_chips_row = HBoxContainer.new()
+	_chips_row = HFlowContainer.new()
 	_chips_row.name = "Chips"
 	_chips_row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_chips_row.add_theme_constant_override(&"separation", 8)
+	_chips_row.add_theme_constant_override(&"h_separation", 5)
+	_chips_row.add_theme_constant_override(&"v_separation", 5)
 	parent.add_child(_chips_row)
 
 
@@ -358,6 +383,9 @@ func _rebuild_chips() -> void:
 	for category in CATEGORY_ORDER:
 		if _has_category(category):
 			present.append(category)
+	for preset in _all_presets:
+		if not preset.category.is_empty() and preset.category != CATEGORY_ALL and not present.has(preset.category):
+			present.append(preset.category)
 	if _active_category != CATEGORY_ALL and not present.has(_active_category):
 		_active_category = CATEGORY_ALL
 	for child in _chips_row.get_children():
@@ -382,13 +410,16 @@ func _has_category(category: String) -> bool:
 # @AI:FN <=_rebuild_chips ; toggle tile bound to its bucket, pressed mirrors the active bucket
 func _make_chip(category: String, group: ButtonGroup) -> Button:
 	var chip := Button.new()
-	chip.text = category
+	chip.text = category.left(8) + "…" if category.length() > 8 else category
+	if chip.text != category:
+		chip.tooltip_text = category
 	chip.toggle_mode = true
 	chip.button_group = group
 	chip.button_pressed = category == _active_category
 	chip.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	chip.custom_minimum_size = Vector2(0.0, CHIP_HEIGHT)
-	HudChromeStyle.style_toggle_tile(chip, HudChromeStyle.RADIUS_TILE, 8.0, 6.0)
+	HudChromeStyle.style_toggle_tile(chip, HudChromeStyle.RADIUS_SMALL, 7.0, 4.0)
+	chip.add_theme_font_size_override(&"font_size", HudChromeStyle.FONT_SMALL)
 	chip.pressed.connect(_on_category_pressed.bind(category))
 	return chip
 
@@ -411,45 +442,22 @@ func _build_grid(parent: VBoxContainer) -> void:
 	parent.add_child(_empty_label)
 
 
-# @AI:FN <=_ensure_layout ; divider, fold header and the collapsed lane preset controls
-func _build_fold(parent: VBoxContainer) -> void:
-	parent.add_child(HudChromeStyle.divider(false, HudChromeStyle.COLOR_BORDER))
-	_fold_header = HBoxContainer.new()
-	_fold_header.name = "FoldHeader"
-	_fold_header.custom_minimum_size = Vector2(0.0, FOLD_HEIGHT)
-	_fold_header.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_fold_header.add_theme_constant_override(&"separation", 8)
-	_fold_header.mouse_filter = Control.MOUSE_FILTER_STOP
-	_fold_header.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
-	_fold_header.gui_input.connect(_on_fold_header_input)
-	parent.add_child(_fold_header)
-	_fold_arrow = CollapseArrow.new()
-	_fold_arrow.tint = HudChromeStyle.COLOR_MUTED
-	_fold_arrow.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	_fold_header.add_child(_fold_arrow)
-	_fold_arrow.set_expanded(false)
-	var title := Label.new()
-	title.text = "车道组预设"
-	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	title.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	title.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	title.add_theme_font_size_override(&"font_size", HudChromeStyle.FONT_BODY)
-	title.add_theme_color_override(&"font_color", HudChromeStyle.COLOR_TEXT_SOFT)
-	_fold_header.add_child(title)
-	_fold_body = VBoxContainer.new()
-	_fold_body.name = "FoldBody"
-	_fold_body.visible = false
-	_fold_body.add_theme_constant_override(&"separation", 8)
-	parent.add_child(_fold_body)
+# @AI:FN <=_ensure_layout ; lane preset controls in their own subpage
+func _build_lane_library(parent: VBoxContainer) -> void:
+	_lane_body = VBoxContainer.new()
+	_lane_body.name = "LaneLibrary"
+	_lane_body.visible = false
+	_lane_body.add_theme_constant_override(&"separation", 8)
+	parent.add_child(_lane_body)
 	var list_row := HBoxContainer.new()
 	list_row.add_theme_constant_override(&"separation", 8)
-	_fold_body.add_child(list_row)
+	_lane_body.add_child(list_row)
 	_lane_option = OptionButton.new()
 	_lane_option.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_lane_option.clip_text = true
 	_lane_option.fit_to_longest_item = false
 	HudChromeStyle.style_option(_lane_option, HudChromeStyle.RADIUS_TILE, 12.0, 7.0)
-	_lane_option.add_item("+ 新建预设位")
+	_lane_option.add_item("新建车道组预设")
 	_lane_option.select(0)
 	_lane_option.item_selected.connect(_on_lane_option_selected)
 	list_row.add_child(_lane_option)
@@ -463,7 +471,7 @@ func _build_fold(parent: VBoxContainer) -> void:
 	list_row.add_child(_lane_delete)
 	var name_row := HBoxContainer.new()
 	name_row.add_theme_constant_override(&"separation", 8)
-	_fold_body.add_child(name_row)
+	_lane_body.add_child(name_row)
 	_lane_name = LineEdit.new()
 	_lane_name.placeholder_text = "预设名称"
 	_lane_name.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -474,7 +482,7 @@ func _build_fold(parent: VBoxContainer) -> void:
 	name_row.add_child(_lane_save)
 
 
-# @AI:FN <=_build_fold ; compact secondary tile button for the lane preset row
+# @AI:FN <=_build_lane_library ; compact secondary tile button for the lane preset row
 func _make_lane_button(label_text: String) -> Button:
 	var button := Button.new()
 	button.text = label_text
@@ -483,24 +491,13 @@ func _make_lane_button(label_text: String) -> Button:
 	return button
 
 
-# @AI:BLOCK tags=fold,lane.preset,storage,save,apply,delete
-# @AI:FN <=_fold_header.gui_input ; left press folds or unfolds the lane preset body
-func _on_fold_header_input(event: InputEvent) -> void:
-	if not (event is InputEventMouseButton):
-		return
-	var button := event as InputEventMouseButton
-	if button.button_index != MOUSE_BUTTON_LEFT or not button.pressed:
-		return
-	_toggle_fold()
-	_fold_header.accept_event()
-
-
-# @AI:FN <=_on_fold_header_input ; first open requests the stored lane preset list
-# @AI:FN =>HudLaneBus.presets_requested
-func _toggle_fold() -> void:
-	_fold_body.visible = not _fold_body.visible
-	_fold_arrow.set_expanded(_fold_body.visible)
-	if _fold_body.visible and not _lane_loaded:
+# @AI:BLOCK tags=mode,lane.preset,storage,save,apply,delete
+func _show_lane_mode(on: bool) -> void:
+	_road_body.visible = not on
+	_lane_body.visible = on
+	_disarm_delete()
+	action_changed.emit()
+	if on and not _lane_loaded:
 		_lane_loaded = true
 		HudLaneBus.presets_requested.emit()
 
@@ -513,7 +510,7 @@ func _reload_lane_presets(presets: Array[LanePreset], select_index: int) -> void
 	_disarm_delete()
 	_is_syncing = true
 	_lane_option.clear()
-	_lane_option.add_item("+ 新建预设位")
+	_lane_option.add_item("新建车道组预设")
 	for preset in _lane_presets:
 		_lane_option.add_item(preset.name)
 	_lane_option.select(_lane_position(select_index))

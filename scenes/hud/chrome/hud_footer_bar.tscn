@@ -41,44 +41,6 @@ script = ExtResource("1_footer")
 layout_mode = 2
 theme_override_constants/separation = 24
 
-[node name="ZoomHint" type="HBoxContainer" parent="Bar"]
-layout_mode = 2
-size_flags_vertical = 4
-theme_override_constants/separation = 6
-
-[node name="ZoomIcon" type="TextureRect" parent="Bar/ZoomHint"]
-unique_name_in_owner = true
-custom_minimum_size = Vector2(16, 16)
-layout_mode = 2
-size_flags_vertical = 4
-mouse_filter = 2
-stretch_mode = 3
-
-[node name="ZoomLabel" type="Label" parent="Bar/ZoomHint"]
-layout_mode = 2
-theme_override_colors/font_color = Color(0.72549, 0.756863, 0.796078, 1)
-theme_override_font_sizes/font_size = 13
-text = "滚轮缩放"
-
-[node name="PanHint" type="HBoxContainer" parent="Bar"]
-layout_mode = 2
-size_flags_vertical = 4
-theme_override_constants/separation = 6
-
-[node name="PanIcon" type="TextureRect" parent="Bar/PanHint"]
-unique_name_in_owner = true
-custom_minimum_size = Vector2(16, 16)
-layout_mode = 2
-size_flags_vertical = 4
-mouse_filter = 2
-stretch_mode = 3
-
-[node name="PanLabel" type="Label" parent="Bar/PanHint"]
-layout_mode = 2
-theme_override_colors/font_color = Color(0.72549, 0.756863, 0.796078, 1)
-theme_override_font_sizes/font_size = 13
-text = "中键旋转   Shift+中键平移"
-
 [node name="CancelHint" type="HBoxContainer" parent="Bar"]
 layout_mode = 2
 size_flags_vertical = 4
@@ -130,23 +92,12 @@ vertical_alignment = 1
 clip_text = true
 text_overrun_behavior = 3
 
-[node name="RatioLabel" type="Label" parent="Bar"]
-layout_mode = 2
-size_flags_vertical = 4
-theme_override_colors/font_color = Color(0.72549, 0.756863, 0.796078, 1)
-theme_override_font_sizes/font_size = 13
-text = "1 : 200"
-
-[node name="ScaleBar" type="Control" parent="Bar"]
+[node name="Stats" type="Label" parent="Bar"]
 unique_name_in_owner = true
-custom_minimum_size = Vector2(94, 12)
+custom_minimum_size = Vector2(435, 0)
 layout_mode = 2
 size_flags_vertical = 4
-mouse_filter = 2
-
-[node name="ScaleLabel" type="Label" parent="Bar"]
-layout_mode = 2
-size_flags_vertical = 4
-theme_override_colors/font_color = Color(0.72549, 0.756863, 0.796078, 1)
 theme_override_font_sizes/font_size = 13
-text = "5 m"
+horizontal_alignment = 2
+clip_text = true
+text_overrun_behavior = 3

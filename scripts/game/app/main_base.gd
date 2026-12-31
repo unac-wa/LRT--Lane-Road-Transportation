@@ -1,6 +1,8 @@
 class_name RoadBuilderBase
 extends MarkerFactory
 
+const ReadoutData = preload("res://scripts/game/app/model/build_readout_data.gd")
+
 const RampSnap := preload("res://scripts/game/app/build/ramp_snap.gd")
 
 # @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
@@ -963,8 +965,8 @@ func _is_curve_mode() -> bool:
 
 
 # Reuse the same strip pool for subdivided lines and sampled curves.
-func _show_preview_segments(parts: Array[PackedVector3Array], camera: Camera3D) -> Array[Dictionary]:
-	var labels: Array[Dictionary] = []
+func _show_preview_segments(parts: Array[PackedVector3Array], camera: Camera3D) -> Array[ReadoutData.Segment]:
+	var labels: Array[ReadoutData.Segment] = []
 	_preview.hide()
 	if parts.is_empty():
 		for inst in _preview_segments:
@@ -988,7 +990,7 @@ func _show_preview_segments(parts: Array[PackedVector3Array], camera: Camera3D) 
 				_segment_materials.append(colored)
 			material = _segment_materials[slot]
 			var label := BuildPreview.segment_label(camera, points, i + 1, color, width)
-			if not label.is_empty():
+			if label != null:
 				labels.append(label)
 		for j in range(1, points.size()):
 			var strip := _preview

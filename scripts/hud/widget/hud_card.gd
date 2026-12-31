@@ -11,8 +11,8 @@ const EDGE := 12.0
 const SNAP := 32.0
 const SIDE_TOP := 86.0
 const DOCK_GAP := 12.0
-# @AI:WHY bottom inset clears the 36px footer and the 66px action bar above it
-const BOTTOM_INSET := 140.0
+# Build and selection actions are mutually exclusive. Leave room for the status bar.
+const BOTTOM_INSET := 50.0
 const BOTTOM_CENTER_MIN := 320.0
 const STRIP_SCENE := preload("res://scenes/hud/hud_dock_strip.tscn")
 const RESTORE_BUTTON_SCENE := preload("res://scenes/hud/hud_card_restore_button.tscn")
@@ -44,6 +44,9 @@ static func wrap_strip(stack: Control, strip: Control, title: String) -> PanelCo
 	var header: HBoxContainer = wrapper.get_node("Body/Header")
 	var caption := Label.new()
 	caption.text = title
+	caption.add_theme_font_size_override(&"font_size", HudChromeStyle.FONT_BODY)
+	caption.add_theme_color_override(&"font_color", HudChromeStyle.COLOR_TEXT)
+	caption.add_theme_font_override(&"font", HudChromeStyle.bold_font())
 	caption.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	header.add_child(caption)
 	header.move_child(caption, 0)
@@ -80,7 +83,8 @@ func bind(target: PanelContainer, card_id: String) -> void:
 	if not panel.has_meta(&"custom_skin"):
 		var skin := HudStyle.card_style()
 		if _is_strip():
-			skin.set_content_margin_all(8)
+			skin = HudChromeStyle.panel_box()
+			skin.set_content_margin_all(9)
 		panel.add_theme_stylebox_override(&"panel", skin)
 	panel.custom_minimum_size = Vector2.ZERO
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -93,7 +97,12 @@ func bind(target: PanelContainer, card_id: String) -> void:
 	collapse.toggle_mode = false
 	collapse.focus_mode = Control.FOCUS_NONE
 	# @AI:WHY icon guard: the new inspector close button draws its own × icon
-	if collapse.icon == null:
+	if _is_strip():
+		HudChromeStyle.style_ghost(collapse, 6, 5, 6)
+		HudChromeStyle.set_button_icon(collapse, "down", 18, HudChromeStyle.COLOR_TEXT_SOFT)
+		collapse.custom_minimum_size = Vector2(32, 36)
+		collapse.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	elif collapse.icon == null:
 		collapse.text = "−"
 	collapse.tooltip_text = "收起" + label
 	collapse.pressed.connect(_toggle_collapsed)
@@ -101,6 +110,8 @@ func bind(target: PanelContainer, card_id: String) -> void:
 	_restore = RESTORE_BUTTON_SCENE.instantiate() as Button
 	_restore.name = "Restore_" + id
 	_restore.text = label
+	HudChromeStyle.style_soft_tile(_restore)
+	HudChromeStyle.set_button_icon(_restore, "road" if id == HudStyle.CARD_BUILD else "layers", 17, Color.WHITE)
 	_restore.tooltip_text = "展开" + label
 	_restore.pressed.connect(expand)
 	panel.get_parent().add_child(_restore)
@@ -194,6 +205,10 @@ func refit() -> void:
 		natural.x = maxf(natural.x, 490.0)
 	if dock == Dock.LEFT or dock == Dock.RIGHT:
 		limit.y = view.y - SIDE_TOP - EDGE
+		if panel.has_meta(&"custom_skin"):
+			# Keep the dock steady across tabs and reserve the status bar.
+			limit.y -= 36.0
+			natural.y = limit.y
 		# In a narrow window the build bar uses a full-width row below the side panels.
 		for neighbor in _dock_neighbors():
 			if neighbor.dock == Dock.BOTTOM and neighbor.panel.visible:

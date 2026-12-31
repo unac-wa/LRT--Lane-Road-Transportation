@@ -61,7 +61,7 @@ layout_mode = 2
 size_flags_vertical = 4
 tooltip_text = "保存、读取或删除路网存档"
 focus_mode = 0
-text = "路网示例 ▾"
+text = "路网存档"
 
 [node name="UndoButton" type="Button" parent="Row/LeftGroup"]
 unique_name_in_owner = true
@@ -135,34 +135,6 @@ size_flags_horizontal = 3
 theme_override_constants/separation = 10
 alignment = 2
 
-[node name="SavedGroup" type="HBoxContainer" parent="Row/RightGroup"]
-layout_mode = 2
-size_flags_vertical = 4
-theme_override_constants/separation = 6
-
-[node name="CloudIcon" type="TextureRect" parent="Row/RightGroup/SavedGroup"]
-custom_minimum_size = Vector2(18, 18)
-layout_mode = 2
-size_flags_vertical = 4
-mouse_filter = 2
-stretch_mode = 3
-
-[node name="SavedLabel" type="Label" parent="Row/RightGroup/SavedGroup"]
-layout_mode = 2
-size_flags_vertical = 4
-theme_override_colors/font_color = Color(0.356863, 0.87451, 0.717647, 1)
-theme_override_font_sizes/font_size = 14
-text = "已保存"
-
-[node name="SaveButton" type="Button" parent="Row/RightGroup"]
-unique_name_in_owner = true
-custom_minimum_size = Vector2(0, 36)
-layout_mode = 2
-size_flags_vertical = 4
-tooltip_text = "保存、读取或删除路网存档"
-focus_mode = 0
-text = "存档 ▾"
-
 [node name="PerfReadout" parent="Row/RightGroup" instance=ExtResource("3_perf")]
 unique_name_in_owner = true
 layout_mode = 2
@@ -199,6 +171,14 @@ unique_name_in_owner = true
 layout_mode = 2
 theme_override_constants/separation = 8
 
+[node name="SaveOption" type="ItemList" parent="Files/SaveBody"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(380, 178)
+layout_mode = 2
+allow_reselect = true
+theme_override_constants/v_separation = 12
+theme_override_font_sizes/font_size = 15
+
 [node name="SaveNameRow" type="HBoxContainer" parent="Files/SaveBody"]
 layout_mode = 2
 theme_override_constants/separation = 8
@@ -212,32 +192,37 @@ placeholder_text = "存档名称"
 [node name="SaveAction" parent="Files/SaveBody/SaveNameRow" instance=ExtResource("2_confirm")]
 unique_name_in_owner = true
 layout_mode = 2
+custom_minimum_size = Vector2(108, 38)
 action_text = "保存"
-action_tooltip = "保存为新档位
-选中已有档位时变为覆盖"
 
 [node name="SaveSlotRow" type="HBoxContainer" parent="Files/SaveBody"]
 layout_mode = 2
 theme_override_constants/separation = 8
 
-[node name="SaveOption" type="OptionButton" parent="Files/SaveBody/SaveSlotRow"]
-unique_name_in_owner = true
-layout_mode = 2
-size_flags_horizontal = 3
-clip_text = true
-fit_to_longest_item = false
-
 [node name="SaveLoad" type="Button" parent="Files/SaveBody/SaveSlotRow"]
 unique_name_in_owner = true
-custom_minimum_size = Vector2(64, 0)
+custom_minimum_size = Vector2(0, 38)
 layout_mode = 2
-text = "读取"
+size_flags_horizontal = 3
+text = "读取存档"
 
 [node name="SaveDelete" parent="Files/SaveBody/SaveSlotRow" instance=ExtResource("2_confirm")]
 unique_name_in_owner = true
 layout_mode = 2
-action_text = "删除"
+custom_minimum_size = Vector2(108, 38)
+action_text = "删除存档"
 action_tooltip = "删除选中档位"
+requires_confirmation = true
+
+[node name="Divider" type="HSeparator" parent="Files/SaveBody"]
+layout_mode = 2
+
+[node name="ClearButton" parent="Files/SaveBody" instance=ExtResource("2_confirm")]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 36)
+layout_mode = 2
+action_text = "清空当前路网"
+action_tooltip = "移除当前场景的全部节点与路段"
 requires_confirmation = true
 
 [node name="Settings" type="PopupPanel" parent="."]
@@ -249,28 +234,25 @@ unique_name_in_owner = true
 layout_mode = 2
 theme_override_constants/separation = 8
 
-[node name="ResolutionOption" type="OptionButton" parent="Settings/DisplayBody"]
+[node name="ResolutionTitle" type="Label" parent="Settings/DisplayBody"]
+layout_mode = 2
+text = "窗口大小"
+
+[node name="ResolutionOption" type="HBoxContainer" parent="Settings/DisplayBody"]
 unique_name_in_owner = true
 layout_mode = 2
-size_flags_horizontal = 3
-tooltip_text = "切换窗口分辨率，HUD 会自动等比缩放"
+theme_override_constants/separation = 6
 
-[node name="ScaleRow" type="HBoxContainer" parent="Settings/DisplayBody"]
+[node name="ScaleTitle" type="Label" parent="Settings/DisplayBody"]
 layout_mode = 2
-theme_override_constants/separation = 8
+text = "界面缩放"
 
-[node name="ScaleTitle" type="Label" parent="Settings/DisplayBody/ScaleRow"]
-layout_mode = 2
-theme_override_colors/font_color = Color(0.88, 0.88, 0.9, 1)
-theme_override_font_sizes/font_size = 15
-text = "UI 缩放"
-
-[node name="UiScaleOption" type="OptionButton" parent="Settings/DisplayBody/ScaleRow"]
+[node name="UiScaleOption" type="GridContainer" parent="Settings/DisplayBody"]
 unique_name_in_owner = true
 layout_mode = 2
-size_flags_horizontal = 3
-tooltip_text = "界面整体缩放,默认 100% 即 2560 × 1440 下的大小
-更高分辨率保持该大小,更低分辨率按比例缩小"
+columns = 4
+theme_override_constants/h_separation = 6
+theme_override_constants/v_separation = 6
 
 [node name="StatusCheck" type="CheckBox" parent="Settings/DisplayBody"]
 unique_name_in_owner = true
@@ -278,52 +260,25 @@ layout_mode = 2
 tooltip_text = "关闭后底部状态栏不再显示"
 text = "显示底部状态栏"
 
-[node name="ActionsRow" type="HBoxContainer" parent="Settings/DisplayBody"]
-layout_mode = 2
-theme_override_constants/separation = 6
-
-[node name="ResetButton" type="Button" parent="Settings/DisplayBody/ActionsRow"]
-unique_name_in_owner = true
-custom_minimum_size = Vector2(0, 34)
-layout_mode = 2
-size_flags_horizontal = 3
-tooltip_text = "恢复卡片默认位置与展开状态"
-text = "重置布局"
-
-[node name="ClearButton" parent="Settings/DisplayBody/ActionsRow" instance=ExtResource("2_confirm")]
-unique_name_in_owner = true
-custom_minimum_size = Vector2(0, 34)
-layout_mode = 2
-size_flags_horizontal = 3
-action_text = "清空路网"
-action_tooltip = "移除全部节点与路段"
-requires_confirmation = true
-
 [node name="AutoPause" type="CheckBox" parent="Settings/DisplayBody"]
 unique_name_in_owner = true
 layout_mode = 2
 tooltip_text = "编辑道路时自动暂停交通模拟"
-text = "编辑暂停"
+text = "编辑时暂停模拟"
 
-[node name="SubtitleRow" type="HBoxContainer" parent="Settings/DisplayBody"]
-layout_mode = 2
-theme_override_constants/separation = 6
-
-[node name="Subtitle" type="Label" parent="Settings/DisplayBody/SubtitleRow"]
-layout_mode = 2
-size_flags_horizontal = 3
-theme_override_colors/font_color = Color(1, 0.568627, 0.227451, 1)
-theme_override_font_sizes/font_size = 14
-text = "操作说明"
-
-[node name="HelpToggle" type="Button" parent="Settings/DisplayBody/SubtitleRow"]
+[node name="ResetButton" type="Button" parent="Settings/DisplayBody"]
 unique_name_in_owner = true
-custom_minimum_size = Vector2(34, 0)
+custom_minimum_size = Vector2(0, 36)
 layout_mode = 2
-tooltip_text = "展开快捷键与操作说明"
+text = "重置面板布局"
+
+[node name="HelpToggle" type="Button" parent="Settings/DisplayBody"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 36)
+layout_mode = 2
 focus_mode = 0
 toggle_mode = true
-text = "?"
+text = "快捷键"
 
 [node name="HelpBox" type="VBoxContainer" parent="Settings/DisplayBody"]
 unique_name_in_owner = true
@@ -339,14 +294,10 @@ unique_name_in_owner = true
 layout_mode = 2
 theme_override_colors/font_color = Color(0.8, 0.8, 0.82, 1)
 theme_override_font_sizes/font_size = 13
-text = "短按右键退一步，长按右键打开工具轮盘
-Esc 取消未完成的操作或退出当前编辑层级
-单击选择路段，再点车道进入编辑
-Shift 或 Ctrl 追加选择，拖动节点调整道路
-拖动蓝、红手柄调整曲线，拖动黄、青手柄调整路口
-建造时按住 Shift 吸附角度
-数字输入尺寸，Tab 切换，Delete 清空当前栏
-按住 Shift 拖动数值精调，↑↓ 调整，Enter 确认
-中键旋转，滚轮缩放，Shift+中键或 WASD 平移
-F 聚焦选择，Home 全览路网
-Tab 隐藏或恢复界面"
+text = "右键退一步，长按打开工具轮盘
+Shift / Ctrl 加选，Esc 取消
+建造时输入尺寸，Tab 切换，Delete 清空
+Shift 拖动数值微调，Enter 确认
+滚轮缩放，中键旋转，Shift + 中键平移
+F 聚焦选择，Home 查看全图，J 编辑路口
+Tab 隐藏界面，Ctrl + Z 撤销，Ctrl + Y 重做"

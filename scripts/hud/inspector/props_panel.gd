@@ -11,6 +11,8 @@ extends HudBlock
 # @AI:WHY preload const: resolves before the global class cache registers the new inspector types
 # @AI:BLOCK tags=facility.panel,build,facility.handlers,tree.handlers,facility.api,facility.sync
 
+signal action_changed
+
 const FacilityModel := preload("res://scripts/game/app/model/facility_settings.gd")
 const PreviewScript := preload("res://scripts/hud/inspector/facility_preview.gd")
 
@@ -70,7 +72,10 @@ var _road_width := RoadEdge.DEFAULT_WIDTH
 var _preview: PreviewScript
 
 # @AI:VAR facility widgets: current kind name, kind tiles, side/align toggles, height/spacing fields, avoid switch
-var _kind_label: Label
+var _preview_only: Label
+var _pole_group: VBoxContainer
+var _pole_caption: Label
+var _avoid_button: Button
 var _kind_buttons: Array[Button] = []
 var _side_buttons: Array[Button] = []
 var _align_buttons: Array[Button] = []
@@ -102,8 +107,8 @@ func build() -> void:
 	prop_settings.enabled = true
 	prop_settings.left.species = PropSideSettings.Species.BROADLEAF
 	prop_settings.right.species = PropSideSettings.Species.BROADLEAF
-	_build_preview_group()
 	_build_kind_group()
+	_build_preview_group()
 	_build_facility_section()
 	_build_tree_section()
 	HudSurfaceBus.values_changed.connect(func(width: float, _left: float, _right: float) -> void:
@@ -119,36 +124,27 @@ func _build_preview_group() -> void:
 	var group := VBoxContainer.new()
 	group.add_theme_constant_override(&"separation", GROUP_SEPARATION)
 	_body.add_child(group)
-	group.add_child(_make_label("沿路布置", HudChromeStyle.FONT_TITLE, HudChromeStyle.COLOR_TEXT, true))
+	_preview_only = _make_label("仅预览", HudChromeStyle.FONT_SMALL, HudChromeStyle.COLOR_MUTED)
+	group.add_child(_preview_only)
 	_preview = PreviewScript.new()
 	_preview.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_preview.side_picked.connect(_on_preview_side_picked)
 	group.add_child(_preview)
 
 
-# @AI:FN <=build ; section title with the orange current kind name and the 5 kind tiles in one row
 func _build_kind_group() -> void:
-	var group := VBoxContainer.new()
-	group.add_theme_constant_override(&"separation", GROUP_SEPARATION)
-	_body.add_child(group)
-	var header := HBoxContainer.new()
-	group.add_child(header)
-	header.add_child(_make_label("设施类型", HudChromeStyle.FONT_TITLE, HudChromeStyle.COLOR_TEXT, true))
-	header.add_child(_make_spacer())
-	_kind_label = _make_label(KIND_LABELS[FacilityModel.Kind.LAMP], HudChromeStyle.FONT_BODY, HudChromeStyle.COLOR_ACCENT, true)
-	header.add_child(_kind_label)
 	var grid := GridContainer.new()
 	grid.columns = KIND_COLUMNS
 	grid.add_theme_constant_override(&"h_separation", GRID_SEPARATION)
 	grid.add_theme_constant_override(&"v_separation", GRID_SEPARATION)
-	group.add_child(grid)
+	_body.add_child(grid)
 	for kind in KIND_LABELS.size():
 		var button := _make_kind_tile(kind)
 		grid.add_child(button)
 		_kind_buttons.append(button)
 
 
-# @AI:FN <=_build_kind_group ; toggle tile with icon, label and selected corner dot
+# @AI:FN <=_build_kind_group ; toggle tile with icon and label
 func _make_kind_tile(kind: int) -> Button:
 	var button := Button.new()
 	button.toggle_mode = true
@@ -181,18 +177,6 @@ func _make_kind_tile(kind: int) -> Button:
 	label.name = "Label"
 	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	content.add_child(label)
-	var dot := Panel.new()
-	dot.name = "Dot"
-	dot.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	dot.add_theme_stylebox_override(&"panel", HudChromeStyle.flat_box(HudChromeStyle.COLOR_ACCENT, Color(0.0, 0.0, 0.0, 0.0), 3, 0))
-	dot.anchor_left = 1.0
-	dot.anchor_right = 1.0
-	dot.offset_left = -12.0
-	dot.offset_top = 6.0
-	dot.offset_right = -6.0
-	dot.offset_bottom = 12.0
-	dot.visible = false
-	button.add_child(dot)
 	button.pressed.connect(_on_kind_pressed.bind(kind))
 	return button
 
@@ -208,13 +192,16 @@ func _build_facility_section() -> void:
 	_facility_section.add_child(metrics)
 	_pole_field = _build_number_group(metrics, "灯杆高度", POLE_MIN, POLE_MAX, POLE_STEP, _facility.pole_height_m, 2)
 	_pole_field.value_changed.connect(_on_pole_height_changed)
+	_pole_group = metrics.get_child(0) as VBoxContainer
+	_pole_caption = _pole_group.get_child(0) as Label
 	_spacing_field = _build_number_group(metrics, "沿路间距", FACILITY_SPACING_MIN, FACILITY_SPACING_MAX, FACILITY_SPACING_STEP, _facility.spacing_m, 2)
 	_spacing_field.value_changed.connect(_on_facility_spacing_changed)
 	_align_buttons = _build_option_row(_facility_section, "排列方式", ALIGN_LABELS, _on_align_pressed)
-	var avoid_row := _build_switch_row(_facility_section, "cross", "自动避开路口")
+	var avoid_row := _build_switch_row(_facility_section, "cross", "避开路口")
 	_avoid_switch = HudSwitch.new()
 	_avoid_switch.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	_avoid_switch.toggled.connect(_on_avoid_junction_toggled)
+	_avoid_switch.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	avoid_row.add_child(_avoid_switch)
 
 
@@ -259,10 +246,10 @@ func _build_more_fold() -> void:
 	_more_chevron.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_more_chevron.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	content.add_child(_more_chevron)
-	content.add_child(_make_label("更多参数", HudChromeStyle.FONT_SMALL + 1, HudChromeStyle.COLOR_TEXT_SOFT))
+	content.add_child(_make_label("偏移与两端留空", HudChromeStyle.FONT_SMALL + 1, HudChromeStyle.COLOR_TEXT_SOFT))
 	_tree_restore_button = Button.new()
 	_tree_restore_button.text = "恢复默认"
-	_tree_restore_button.tooltip_text = "该对象恢复使用默认摆件参数"
+	_tree_restore_button.tooltip_text = "恢复路灯和行道树的默认设置"
 	_tree_restore_button.focus_mode = Control.FOCUS_NONE
 	_tree_restore_button.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 	_tree_restore_button.custom_minimum_size = Vector2(RESTORE_WIDTH, FOLD_HEIGHT)
@@ -337,6 +324,7 @@ func _build_number_group(parent: Control, title: String, min_v: float, max_v: fl
 	var unit := _make_label("m", HudChromeStyle.FONT_SMALL + 1, HudChromeStyle.COLOR_MUTED)
 	unit.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	field_row.add_child(unit)
+	field.bind_hit_area(group)
 	return field
 
 
@@ -355,18 +343,29 @@ func _build_species_group(parent: HBoxContainer, title: String, handler: Callabl
 		option.add_item(HudStyle.PROP_SPECIES_LABELS[species])
 	option.item_selected.connect(handler)
 	group.add_child(option)
+	group.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	group.gui_input.connect(func(event: InputEvent) -> void:
+		if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
+			option.show_popup()
+			group.accept_event())
 	return option
 
 
 # @AI:FN <=_build_facility_section ; rounded list row with a leading icon, caller adds the switch
 func _build_switch_row(parent: VBoxContainer, icon_name: String, title: String) -> HBoxContainer:
-	var panel := PanelContainer.new()
-	panel.add_theme_stylebox_override(&"panel", HudChromeStyle.tile_box(HudChromeStyle.RADIUS_TILE, 14.0, 0.0))
-	panel.custom_minimum_size = Vector2(0.0, LIST_ROW_HEIGHT)
-	parent.add_child(panel)
+	var button := Button.new()
+	_avoid_button = button
+	HudChromeStyle.style_soft_tile(button, HudChromeStyle.RADIUS_TILE, 14.0, 0.0)
+	button.custom_minimum_size = Vector2(0.0, LIST_ROW_HEIGHT)
+	button.pressed.connect(func() -> void: _avoid_switch.button_pressed = not _avoid_switch.button_pressed)
+	parent.add_child(button)
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override(&"separation", 9)
-	panel.add_child(row)
+	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	button.add_child(row)
+	row.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	row.offset_left = 14.0
+	row.offset_right = -14.0
 	var icon := TextureRect.new()
 	icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	icon.size_flags_vertical = Control.SIZE_SHRINK_CENTER
@@ -389,14 +388,6 @@ func _make_label(text: String, font_size: int, color: Color, bold := false) -> L
 	if bold:
 		label.add_theme_font_override(&"font", HudChromeStyle.bold_font(0.45))
 	return label
-
-
-# @AI:FN <=build helpers ; expanding invisible spacer inside a horizontal row
-func _make_spacer() -> Control:
-	var spacer := Control.new()
-	spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	spacer.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	return spacer
 
 
 # @AI:BLOCK tags=facility.handlers,kind,side,align,metrics,avoid,pick
@@ -619,8 +610,14 @@ func _publish_facility() -> void:
 	HudPropBus.facility_settings_changed.emit(_facility.copy())
 
 
-# @AI:FN <=HudPropBus.facility_apply_requested ; footer CTA re-applies the active draft and hints the user
+# Lamp settings are staged. Tree controls apply immediately, other kinds have previews only.
+func can_apply_lamps() -> bool:
+	return _facility.kind == FacilityModel.Kind.LAMP and _prop_edge_settings != null
+
+
 func _on_facility_apply_requested() -> void:
+	if not can_apply_lamps() and _facility.kind != FacilityModel.Kind.TREE:
+		return
 	if _facility.kind == FacilityModel.Kind.TREE:
 		var settings := _prop_target()
 		settings.sanitize()
@@ -631,9 +628,8 @@ func _on_facility_apply_requested() -> void:
 		_refresh_preview()
 		HudPropBus.prop_settings_changed.emit(settings.copy())
 	else:
-		if _facility.kind == FacilityModel.Kind.LAMP and _prop_edge_settings != null:
-			_prop_edge_settings.lamps = _facility.copy()
-			_commit_prop_change()
+		_prop_edge_settings.lamps = _facility.copy()
+		_commit_prop_change()
 		_publish_facility()
 	HudSessionBus.info_changed.emit(APPLIED_INFO)
 
@@ -678,10 +674,16 @@ func _tree_side_option(settings: SidewalkPropSettings) -> int:
 # @AI:FN <=build, facility handlers ; silent mirror of the facility draft into every widget
 # @AI:INVARIANT runs under _is_syncing: no widget write may reach facility_settings_changed
 func _refresh_facility_controls() -> void:
-	if _kind_label == null:
+	if _preview_only == null:
 		return
 	_is_syncing = true
-	_kind_label.text = KIND_LABELS[_facility.kind]
+	var is_lamp := _facility.kind == FacilityModel.Kind.LAMP
+	var is_sign := _facility.kind == FacilityModel.Kind.SIGN
+	_pole_caption.text = "标杆高度" if is_sign else "灯杆高度"
+	_pole_group.visible = is_lamp or is_sign
+	_avoid_button.visible = is_lamp
+	_preview_only.visible = _facility.kind not in [FacilityModel.Kind.TREE, FacilityModel.Kind.LAMP]
+	action_changed.emit()
 	var is_tree := _facility.kind == FacilityModel.Kind.TREE
 	_facility_section.visible = not is_tree
 	_tree_section.visible = is_tree
@@ -695,7 +697,7 @@ func _refresh_facility_controls() -> void:
 	_refresh_preview()
 
 
-# @AI:FN <=_refresh_facility_controls ; pressed state, icon tint, bold label and corner dot of the kind tiles
+# @AI:FN <=_refresh_facility_controls ; pressed state, icon tint, bold label of the kind tiles
 func _sync_kind_tiles() -> void:
 	for kind in _kind_buttons.size():
 		var button := _kind_buttons[kind]
@@ -712,9 +714,6 @@ func _sync_kind_tiles() -> void:
 				label.add_theme_font_override(&"font", HudChromeStyle.bold_font(0.4))
 			else:
 				label.remove_theme_font_override(&"font")
-		var dot := button.get_node_or_null("Dot") as Control
-		if dot != null:
-			dot.visible = selected
 
 
 # @AI:FN <=_refresh_facility_controls, _refresh_prop_controls ; exclusive pressed state of one toggle row

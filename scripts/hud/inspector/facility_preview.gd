@@ -77,7 +77,7 @@ func _init() -> void:
 	custom_minimum_size = Vector2(0.0, PREVIEW_HEIGHT)
 	mouse_filter = Control.MOUSE_FILTER_STOP
 	mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
-	tooltip_text = "点击左侧 / 右侧 / 中间切换布置位置"
+	tooltip_text = "点上方选左侧，下方选右侧，中间选双侧"
 
 
 # @AI:FN <=_init ; control enters the tree and listens to its own resize

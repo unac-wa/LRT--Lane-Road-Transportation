@@ -10,28 +10,22 @@ script = ExtResource("1_row")
 [node name="Check" type="CheckBox" parent="."]
 unique_name_in_owner = true
 layout_mode = 2
-custom_minimum_size = Vector2(26, 0)
-
-[node name="Title" type="Label" parent="."]
-unique_name_in_owner = true
-layout_mode = 2
 size_flags_horizontal = 3
-mouse_filter = 2
-theme_override_colors/font_color = Color(0.88, 0.88, 0.9, 1)
-theme_override_font_sizes/font_size = 14
+mouse_default_cursor_shape = 2
 clip_text = true
+theme_override_font_sizes/font_size = 14
 
 [node name="LateralTag" type="Label" parent="."]
 layout_mode = 2
 mouse_filter = 2
 theme_override_colors/font_color = Color(0.52, 0.52, 0.55, 1)
 theme_override_font_sizes/font_size = 13
-text = "横"
+text = "横移"
 
 [node name="Lateral" type="LineEdit" parent="."]
 unique_name_in_owner = true
 layout_mode = 2
-custom_minimum_size = Vector2(84, 0)
+custom_minimum_size = Vector2(76, 32)
 tooltip_text = "横向偏移（米）"
 script = ExtResource("2_number")
 
@@ -40,11 +34,11 @@ layout_mode = 2
 mouse_filter = 2
 theme_override_colors/font_color = Color(0.52, 0.52, 0.55, 1)
 theme_override_font_sizes/font_size = 13
-text = "退"
+text = "退缩"
 
 [node name="Slide" type="LineEdit" parent="."]
 unique_name_in_owner = true
 layout_mode = 2
-custom_minimum_size = Vector2(84, 0)
+custom_minimum_size = Vector2(76, 32)
 tooltip_text = "退距（米）"
 script = ExtResource("2_number")

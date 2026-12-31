@@ -9,10 +9,10 @@ theme_override_constants/separation = 8
 
 [node name="Padding" type="MarginContainer" parent="."]
 layout_mode = 2
-theme_override_constants/margin_left = 12
-theme_override_constants/margin_top = 10
-theme_override_constants/margin_right = 12
-theme_override_constants/margin_bottom = 10
+theme_override_constants/margin_left = 20
+theme_override_constants/margin_top = 12
+theme_override_constants/margin_right = 20
+theme_override_constants/margin_bottom = 12
 
 [node name="Content" type="VBoxContainer" parent="Padding"]
 layout_mode = 2
@@ -25,8 +25,8 @@ layout_mode = 2
 disabled = true
 mouse_default_cursor_shape = 2
 theme_type_variation = &"PrimaryButton"
-tooltip_text = "打开路口平面图，按车道编辑信号相位和待行区"
-text = "打开路口图  ·  J"
+tooltip_text = "编辑信号、导向和待行区（J）"
+text = "打开路口图"
 
 [node name="Hint" type="Label" parent="Padding/Content"]
 unique_name_in_owner = true
@@ -47,12 +47,12 @@ autowrap_mode = 3
 
 [node name="MonitorToggle" type="Button" parent="Padding/Content"]
 unique_name_in_owner = true
-custom_minimum_size = Vector2(0, 30)
+custom_minimum_size = Vector2(0, 36)
 layout_mode = 2
 mouse_default_cursor_shape = 2
 theme_type_variation = &"GhostButton"
 toggle_mode = true
-text = "▸ 全部路口实时监控"
+text = "全网信号"
 alignment = 0
 
 [node name="MonitorBox" type="VBoxContainer" parent="Padding/Content"]
@@ -72,17 +72,18 @@ layout_mode = 2
 mouse_filter = 2
 theme_override_colors/font_color = Color(0.52, 0.52, 0.55, 1)
 theme_override_font_sizes/font_size = 13
-text = "暂无已配置信号机的路口"
+text = "暂无信号灯"
 
 [node name="DetailsToggle" type="Button" parent="Padding/Content"]
 unique_name_in_owner = true
 visible = false
-custom_minimum_size = Vector2(0, 30)
+custom_minimum_size = Vector2(0, 36)
 layout_mode = 2
 mouse_default_cursor_shape = 2
 theme_type_variation = &"GhostButton"
 toggle_mode = true
-text = "▸ 详细配时与车道指令"
+text = "相位与车道"
+button_pressed = true
 alignment = 0
 
 [node name="Editor" type="VBoxContainer" parent="Padding/Content"]
@@ -106,7 +107,7 @@ theme_override_constants/separation = 6
 
 [node name="PhaseSelect" type="OptionButton" parent="Padding/Content/Editor/PhaseTools"]
 unique_name_in_owner = true
-custom_minimum_size = Vector2(0, 30)
+custom_minimum_size = Vector2(0, 36)
 layout_mode = 2
 size_flags_horizontal = 3
 tooltip_text = "选择要编辑的相位"
@@ -165,14 +166,6 @@ theme_override_colors/font_color = Color(0.95, 0.55, 0.18, 1)
 theme_override_font_sizes/font_size = 14
 text = "车道信号"
 
-[node name="LaneHint" type="Label" parent="Padding/Content/Editor"]
-layout_mode = 2
-mouse_filter = 2
-theme_override_colors/font_color = Color(0.52, 0.52, 0.55, 1)
-theme_override_font_sizes/font_size = 13
-text = "点击指令修改当前相位。待行区需分相位安排进区和放行。"
-autowrap_mode = 3
-
 [node name="LaneColumns" type="HBoxContainer" parent="Padding/Content/Editor"]
 layout_mode = 2
 theme_override_constants/separation = 8
@@ -212,4 +205,4 @@ layout_mode = 2
 mouse_filter = 2
 theme_override_colors/font_color = Color(0.627451, 0.627451, 0.627451, 1)
 theme_override_font_sizes/font_size = 13
-text = "此路口没有可配置车道"
+text = "暂无适用车道"

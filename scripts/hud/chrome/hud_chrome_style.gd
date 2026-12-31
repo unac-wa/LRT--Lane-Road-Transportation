@@ -41,6 +41,23 @@ const ICON_STROKE := 1.8
 
 # @AI:VAR svg path table: copied from the sample image icon set
 const ICONS: Dictionary = {
+	"straight": "M5.5 16.7 18.5 7.3M2 18a2 2 0 1 0 4 0 2 2 0 1 0-4 0M18 6a2 2 0 1 0 4 0 2 2 0 1 0-4 0",
+	"arc": "M4 18Q4 4 18 4M2 20a2 2 0 1 0 4 0 2 2 0 1 0-4 0M18 4a2 2 0 1 0 4 0 2 2 0 1 0-4 0",
+	"transition": "M2 18h4C13 18 11 6 18 6h4M2 14v8M22 2v8",
+	"snap": "M3 4h6v10a3 3 0 0 0 6 0V4h6v10a9 9 0 0 1-18 0ZM3 9h6M15 9h6",
+	"ramp": "M6 21V3M3 6l3-3 3 3M6 19Q6 12 12 10t7-6M14 4h5v5",
+	"map": "M2 5l7-3 6 3 7-3v17l-7 3-6-3-7 3ZM9 2v17M15 5v17",
+	"signal": "M7 2h10v20H7ZM12 5v1m0 5v1m0 5v1M4 5l3 3m13-3-3 3M4 11l3 3m13-3-3 3M4 17l3 3m13-3-3 3",
+	"crosswalk": "M2 3h20M2 21h20M4 7v10h1V7ZM9 7v10h1V7ZM14 7v10h1V7ZM19 7v10h1V7Z",
+	"node_remove": "M3 18l6-4m6-4 6-4M16 12a4 4 0 1 1-8 0 4 4 0 1 1 8 0M2 5h6",
+	"rotate": "M21 4v6h-6M21 10A9 9 0 1 0 19 18",
+	"draw": "M3 21l1-5L17 3l4 4L8 20ZM14 6l4 4M13 21h8",
+	"roof": "M2 12 12 3l10 9M5 10v10h14V10M9 20v-6h6v6",
+	"wall": "M3 4h18v16H3ZM3 9h18M3 15h18M12 4v5M8 9v6m8-6v6M12 15v5",
+	"facade": "M4 3h16v18H4ZM4 12h16M12 3v18",
+	"entrance": "M9 7V3h11v18H9v-4M2 12h13m-4-4 4 4-4 4",
+	"status": "M3 5h18v14H3ZM3 14h18M6 16.5h4",
+	"grip": "M9 5h.3m5.4 0h.3M9 12h.3m5.4 0h.3M9 19h.3m5.4 0h.3",
 	"building": "M4 21V4h11v17M15 9h5v12M2 21h20M7 8h2m3 0h1M7 12h2m3 0h1M7 16h2m3 0h1M17 13h1m-1 3h1",
 	"road": "M7 3 3 21M17 3l4 18M12 3v4m0 4v3m0 4v3",
 	"folder": "M2 6V4h8l2 3h10v13H2V6M2 10h20",
@@ -52,6 +69,8 @@ const ICONS: Dictionary = {
 	"play": "M6 3 20 12 6 21Z",
 	"pause": "M8 5v14m8-14v14",
 	"save": "M3 4h14l4 4v13H3ZM7 4v6h9V4M7 21v-7h10v7",
+	"unchecked": "M6 3h12q3 0 3 3v12q0 3-3 3H6q-3 0-3-3V6q0-3 3-3Z",
+	"checked": "M6 3h12q3 0 3 3v12q0 3-3 3H6q-3 0-3-3V6q0-3 3-3ZM7 12l3 3 7-7",
 	"check": "m4 12 5 5L20 6",
 	"cloud": "M7 18a5 5 0 0 1-1-10 7 7 0 0 1 13 2 4 4 0 0 1-1 8M9 15l3 3 5-6",
 	"gear": "M9 4l1-2h4l1 2 2 1 3 0 2 4-2 2v2l2 2-2 4-3 0-2 1-1 2h-4l-1-2-2-1H4l-2-4 2-2v-2L2 9l2-4h3ZM16 12a4 4 0 1 1-8 0 4 4 0 1 1 8 0",
@@ -76,6 +95,15 @@ const ICONS: Dictionary = {
 	"left": "M18 21v-8q0-5-5-5H4m6-6L4 8l6 6",
 	"turn": "M6 21v-8q0-5 5-5h9m-6-6 6 6-6 6",
 	"both": "M12 21V3M6 9l6-6 6 6M12 18l-9-8m0 6v-6h6",
+	"lane_both": "M12 21V8M2 8H22M6 4L2 8L6 12M18 4L22 8L18 12",
+	"lane_uturn": "M18 21V9a6 6 0 0 0-12 0v7M2 12l4 4 4-4",
+	"lane_up_left": "M14 21V2M10 6L14 2L18 6M14 12H2M6 8L2 12L6 16",
+	"lane_up_right": "M10 21V2M6 6L10 2L14 6M10 12H22M18 8L22 12L18 16",
+	"lane_left_u": "M20 21V8a5 5 0 0 0-10 0v3M7 8l3 3 3-3M20 16H2M6 12l-4 4 4 4",
+	"lane_right_u": "M12 21V8a4 4 0 0 0-8 0v6M1 11l3 3 3-3M12 12H22M18 8l4 4-4 4",
+	"lane_up_u": "M16 21V2M12 6l4-4 4 4M16 13a6 6 0 0 0-12 0v4M1 14l3 3 3-3",
+	"lane_slight_left": "M16 21V14L5 3M5 11V3H13",
+	"lane_slight_right": "M8 21V14L19 3M19 11V3H11",
 	"swap": "M2 8h19l-5-5M22 16H3l5 5",
 	"width": "M2 5v14M22 5v14M5 12h14m-4-4 4 4-4 4M9 8l-4 4 4 4",
 	"move": "M2 12h20M12 2v20M9 5l3-3 3 3M9 19l3 3 3-3M5 9l-3 3 3 3m14-6 3 3-3 3",
@@ -116,7 +144,10 @@ static func icon(name: String, size: int, color: Color) -> Texture2D:
 	var key := "%s|%d|%s" % [name, size, color.to_html(true)]
 	if _icon_cache.has(key):
 		return _icon_cache[key]
-	var path := String(ICONS.get(name, ICONS["circle"]))
+	if not ICONS.has(name):
+		push_warning("Unknown HUD icon: " + name)
+		return null
+	var path := String(ICONS[name])
 	var filled := name == "play" or name == "pointer"
 	var svg := ""
 	if filled:
@@ -250,9 +281,10 @@ static func style_option(option: OptionButton, radius: int = RADIUS_SMALL, pad_h
 # @AI:FN <=style_option, inspector pages ; dark popup menu with orange hover row
 static func style_popup_menu(menu: PopupMenu) -> void:
 	menu.add_theme_stylebox_override(&"panel", flat_box(COLOR_PANEL, COLOR_BORDER, 8, 1, 6.0, 6.0))
-	menu.add_theme_stylebox_override(&"hover", flat_box(COLOR_ACCENT, COLOR_ACCENT, RADIUS_SMALL, 0, 8.0, 4.0))
+	menu.add_theme_stylebox_override(&"hover", flat_box(COLOR_TILE_HOVER, COLOR_TILE_HOVER, RADIUS_SMALL, 0, 8.0, 4.0))
+	menu.add_theme_constant_override(&"v_separation", 12)
 	menu.add_theme_color_override(&"font_color", COLOR_TEXT)
-	menu.add_theme_color_override(&"font_hover_color", COLOR_ON_ACCENT)
+	menu.add_theme_color_override(&"font_hover_color", COLOR_TEXT)
 	menu.add_theme_color_override(&"font_disabled_color", COLOR_DIM)
 	menu.add_theme_font_size_override(&"font_size", FONT_SMALL + 1)
 

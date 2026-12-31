@@ -10,34 +10,28 @@ script = ExtResource("1_row")
 [node name="Check" type="CheckBox" parent="."]
 unique_name_in_owner = true
 layout_mode = 2
-custom_minimum_size = Vector2(26, 0)
-
-[node name="Title" type="Label" parent="."]
-unique_name_in_owner = true
-layout_mode = 2
 size_flags_horizontal = 3
-mouse_filter = 2
-theme_override_colors/font_color = Color(0.88, 0.88, 0.9, 1)
-theme_override_font_sizes/font_size = 13
+mouse_default_cursor_shape = 2
 clip_text = true
+theme_override_font_sizes/font_size = 14
 
 [node name="Lane" type="LineEdit" parent="."]
 unique_name_in_owner = true
 layout_mode = 2
-custom_minimum_size = Vector2(84, 0)
+custom_minimum_size = Vector2(76, 32)
 tooltip_text = "渠化车道宽 3~6 m"
 script = ExtResource("2_number")
 
 [node name="Taper" type="LineEdit" parent="."]
 unique_name_in_owner = true
 layout_mode = 2
-custom_minimum_size = Vector2(84, 0)
+custom_minimum_size = Vector2(76, 32)
 tooltip_text = "渐变段长 5~40 m"
 script = ExtResource("2_number")
 
 [node name="Island" type="LineEdit" parent="."]
 unique_name_in_owner = true
 layout_mode = 2
-custom_minimum_size = Vector2(84, 0)
+custom_minimum_size = Vector2(76, 32)
 tooltip_text = "导流岛宽 0.5~2 m"
 script = ExtResource("2_number")

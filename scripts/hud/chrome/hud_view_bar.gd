@@ -108,13 +108,10 @@ func _tint_icon(button: Button, icon_name: String, color: Color) -> void:
 
 # @AI:FN <=_ready ; menu item IDs match ViewAction
 func _build_view_menu() -> void:
-	_view_menu.add_theme_stylebox_override(&"panel", HudChromeStyle.flat_box(HudChromeStyle.COLOR_PANEL, HudChromeStyle.COLOR_BORDER, HudChromeStyle.RADIUS_SMALL, 1, 6.0, 6.0))
-	_view_menu.add_theme_stylebox_override(&"hover", HudChromeStyle.flat_box(Color(1.0, 1.0, 1.0, 0.07), Color(0.0, 0.0, 0.0, 0.0), HudChromeStyle.RADIUS_SMALL - 2, 0, 6.0, 3.0))
-	_view_menu.add_theme_font_size_override(&"font_size", HudChromeStyle.FONT_SMALL)
-	_view_menu.add_theme_color_override(&"font_color", HudChromeStyle.COLOR_TEXT_SOFT)
-	_view_menu.add_theme_color_override(&"font_hover_color", Color.WHITE)
+	HudChromeStyle.style_popup_menu(_view_menu)
+	var icons := ["map", "cube", "target"]
 	for mode in VIEW_LABELS.size():
-		_view_menu.add_item(VIEW_LABELS[mode], mode)
+		_view_menu.add_icon_item(HudChromeStyle.icon(icons[mode], 17, HudChromeStyle.COLOR_TEXT_SOFT), VIEW_LABELS[mode], mode)
 
 
 # @AI:FN <=ViewButton.pressed ; drop the menu under the pill

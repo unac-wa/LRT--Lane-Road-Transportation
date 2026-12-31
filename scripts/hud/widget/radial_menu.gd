@@ -34,9 +34,11 @@ enum Action {
 	BUILD, SELECT, PICK,
 }
 
-const LABELS := ["取消", "手动画线", "插入节点", "删节点", "导向连接", "设置标线",
-	"编辑车道", "道路替换", "复制参数", "编辑高程", "删除道路", "反向行驶",
-	"修改类型", "插入车道", "删除车道", "信号配时", "交口形状", "建造", "选择", "吸管"]
+const LABELS := ["取消", "画标线", "加节点", "删节点", "导向线", "标线","车道", "替换道路", "照此建造", "曲线高程", "拆除", "反向",
+	"车道类型", "加车道", "删车道", "信号配时", "路口形状", "建造", "选择", "吸管"]
+const ICONS := ["close", "draw", "node", "node_remove", "link", "mark", "road",
+	"swap", "copy", "curve", "trash", "reverse", "grid", "plus", "minus",
+	"signal", "cross", "road", "pointer", "pick"]
 
 
 func configure(mode: int, lane: bool) -> void:
@@ -55,11 +57,10 @@ func configure(mode: int, lane: bool) -> void:
 
 
 const COLOR_SHADOW := Color(0.0, 0.0, 0.0, 0.18)
-const COLOR_SLOT := Color(0.09, 0.09, 0.098, 0.95)
-const COLOR_HOVER := Color(0.945, 0.49, 0.125, 0.98)
-const COLOR_BORDER := Color(0.28, 0.28, 0.3, 0.9)
-const COLOR_LABEL := Color(0.95, 0.95, 0.95)
-const COLOR_LABEL_SHADOW := Color(0.0, 0.0, 0.0, 0.65)
+const COLOR_SLOT := HudChromeStyle.COLOR_PANEL
+const COLOR_HOVER := HudChromeStyle.COLOR_ACCENT
+const COLOR_BORDER := HudChromeStyle.COLOR_BORDER
+const COLOR_LABEL := HudChromeStyle.COLOR_TEXT
 
 var _center := Vector2.ZERO
 var _open := false
@@ -181,8 +182,8 @@ func _draw() -> void:
 		_draw_sector(angle, inner + _ring_push + lift + inset, outer + lift - inset,
 			gap + INACTIVE_GAP * dim, _sector_step,
 			Color(tint, tint.a * sector_alpha), Color(COLOR_BORDER, COLOR_BORDER.a * sector_alpha))
-		_draw_label(LABELS[_actions[i]], angle, label_radius + lift,
-			Color.BLACK if hovered else COLOR_LABEL, sector_alpha)
+		_draw_label(_actions[i], angle, label_radius + lift,
+			HudChromeStyle.COLOR_ON_ACCENT if hovered else COLOR_LABEL, sector_alpha)
 	if not _open:
 		return
 	var cancel_alpha := lerpf(1.0, INACTIVE_ALPHA, _ring_push / RING_PUSH)
@@ -212,13 +213,14 @@ func _draw_sector(mid_deg: float, inner: float, outer: float, gap: float, width_
 	draw_polyline(closed, outline, 1.5, true)
 
 
-func _draw_label(text: String, mid_deg: float, radius: float, tint: Color, alpha: float) -> void:
+func _draw_label(action: int, mid_deg: float, radius: float, tint: Color, alpha: float) -> void:
 	var font := get_theme_default_font()
 	if font == null:
 		return
 	var width := OUTER_RADIUS - INNER_RADIUS
 	var mid := deg_to_rad(mid_deg)
 	var anchor := _center + Vector2(cos(mid), sin(mid)) * radius
-	var origin := anchor + Vector2(-width * 0.5, font.get_ascent(FONT_SIZE) * 0.5)
-	draw_string(font, origin + Vector2(0.0, 1.5), text, HORIZONTAL_ALIGNMENT_CENTER, width, FONT_SIZE, Color(COLOR_LABEL_SHADOW, COLOR_LABEL_SHADOW.a * alpha))
-	draw_string(font, origin, text, HORIZONTAL_ALIGNMENT_CENTER, width, FONT_SIZE, Color(tint, tint.a * alpha))
+	var icon := HudChromeStyle.icon(ICONS[action], 21, tint)
+	draw_texture(icon, anchor + Vector2(-10.5, -22), Color(Color.WHITE, alpha))
+	var origin := anchor + Vector2(-width * 0.5, 17)
+	draw_string(font, origin, LABELS[action], HORIZONTAL_ALIGNMENT_CENTER, width, FONT_SIZE, Color(tint, alpha))

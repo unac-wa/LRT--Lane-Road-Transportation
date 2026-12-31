@@ -13,7 +13,6 @@ extends VBoxContainer
 @onready var copy: Button = %Copy
 @onready var paste: Button = %Paste
 @onready var save: Button = %Save
-@onready var save_plan: Button = %SavePlan
 
 
 # @AI:FN <=signal_page.gd ; finish typing before an action reads committed numbers

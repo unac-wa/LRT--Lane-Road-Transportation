@@ -1,6 +1,8 @@
 class_name BuildPreview
 extends RefCounted
 
+const ReadoutData = preload("res://scripts/game/app/model/build_readout_data.gd")
+
 # @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
 #@ai:role=build_preview_sampling|deps=build_mode.gd|callers=main_base.gd:_build_preview_points|risk=2
 #@ai:tags=build,preview,ghost,bezier,arc,complex,transition
@@ -27,8 +29,7 @@ static func curve_points(mode: int, staged: PackedVector3Array, to: Vector3) -> 
 # @AI:FN <=main_base.gd:_build_preview_points ; G2 transition ghost from two resolved arm tangents
 static func transition_points(from: Vector3, to: Vector3, head_dir: Vector3, head_kappa: float, tail_dir: Vector3, tail_kappa: float) -> PackedVector3Array:
 	var plan := BuildMode.transition_g2(from, to, head_dir, tail_dir, head_kappa, tail_kappa)
-	var offsets: PackedVector3Array = plan["offsets"]
-	return BuildMode.sample_curve(from, from + offsets[0], to + offsets[1], to)
+	return BuildMode.sample_curve(from, from + plan.offset_a, to + plan.offset_b, to)
 
 
 static func horizontal_length(points: PackedVector3Array) -> float:
@@ -88,7 +89,9 @@ static func project_centerline(camera: Camera3D, parts: Array[PackedVector3Array
 	return centerline
 
 
-static func segment_label(camera: Camera3D, points: PackedVector3Array, index: int, color: Color, width: float) -> Dictionary:
+static func segment_label(camera: Camera3D, points: PackedVector3Array, index: int, color: Color, width: float) -> ReadoutData.Segment:
+	if points.size() < 2:
+		return null
 	var length := horizontal_length(points)
 	var remaining := length * 0.5
 	var center := points[0]
@@ -101,14 +104,42 @@ static func segment_label(camera: Camera3D, points: PackedVector3Array, index: i
 			break
 		remaining -= span
 	if camera.is_position_behind(center) or camera.is_position_behind(points[0]) or camera.is_position_behind(points[-1]):
-		return {}
+		return null
 	var screen := camera.unproject_position(center)
 	var edge := center + side * width * 0.5
 	var clearance := screen.distance_to(camera.unproject_position(edge)) if not camera.is_position_behind(edge) else 0.0
-	return {
-		"a": camera.unproject_position(points[0]), "b": camera.unproject_position(points[-1]),
-		"center": screen, "clearance": clearance, "length": length, "index": index, "color": color,
-	}
+	var label := ReadoutData.Segment.new()
+	label.a = camera.unproject_position(points[0])
+	label.b = camera.unproject_position(points[-1])
+	label.center = screen
+	label.clearance = clearance
+	label.length = length
+	label.index = index
+	label.color = color
+	return label
+
+
+static func measure(from: Vector3, to: Vector3, ghost: PackedVector3Array, width: float,
+		start_height: float, end_height: float) -> ReadoutData.Metrics:
+	var delta := to - from
+	var chord := RoadGeometry.flat_distance(from, to)
+	var length := horizontal_length(ghost) if ghost.size() > 1 else chord
+	var bearing := fposmod(rad_to_deg(atan2(delta.x, delta.z)), 360.0)
+	var rise := end_height - start_height
+	var grade := "—" if length < RoadGeometry.EPS else "%+.2f%%" % (100.0 * rise / length)
+	var metrics := ReadoutData.Metrics.new()
+	metrics.length = "长度 %.2f m" % length
+	if ghost.size() > 1:
+		metrics.length = "弧长 ≈ %.2f m   弦长 %.2f m" % [length, chord]
+	metrics.bearing = "方位 %.2f°" % bearing
+	metrics.width = "路宽 %.2f m" % width
+	metrics.start = "起点标高 %.2f m" % start_height
+	metrics.end = "终点标高 %.2f m" % end_height
+	metrics.grade = "平均坡度 %s   高差 %+.2f m" % [grade, rise]
+	if ghost.size() > 2:
+		metrics.curve = curve_caption(ghost)
+	metrics.footer = "%s · %.2f°" % [metrics.length, bearing]
+	return metrics
 
 
 static func curve_caption(points: PackedVector3Array) -> String:

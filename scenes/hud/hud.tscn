@@ -56,13 +56,11 @@ layout_mode = 1
 [node name="JunctionMapButton" type="Button" parent="HUDRoot/HUDStack" unique_id=1276647097]
 unique_name_in_owner = true
 visible = false
-custom_minimum_size = Vector2(158, 36)
+custom_minimum_size = Vector2(38, 38)
 layout_mode = 0
-tooltip_text = "打开路口俯视图，编辑导向连线、信号灯、斑马线和待行区 (J)"
+tooltip_text = "打开路口图  (J)"
 focus_mode = 0
 mouse_default_cursor_shape = 2
-theme_type_variation = &"PrimaryButton"
-text = "路口俯视编辑"
 
 [node name="JunctionGizmoHint" type="Label" parent="HUDRoot/HUDStack"]
 unique_name_in_owner = true

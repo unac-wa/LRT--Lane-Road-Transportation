@@ -17,6 +17,7 @@ func _ready() -> void:
 		_app.graph.add_edge(_junction, _app.graph.add_node(direction * 75.0))
 	_app.graph.set_junction_lights(_junction, false)
 	_app.graph.set_junction_crosswalk(_junction, false)
+	await _wait_for(func() -> bool: return _app.builder.geometry_settled())
 	_app._selected_node = _junction
 	_app._update_info()
 	var hud := _app.hud
@@ -32,6 +33,7 @@ func _ready() -> void:
 		return
 	_editor = hud._junction_editor
 	_page = hud._signal_page
+	await _test_junction_controls(hud)
 	hud.open_section(RoadHUD.Tab.SIGNAL)
 	await get_tree().process_frame
 	_click(_page._map_edit)
@@ -58,6 +60,49 @@ func _ready() -> void:
 		return job.phase == MeshJob.RebuildPhase.IDLE and job.pending_delay < 0.0
 	)
 	_finish()
+
+
+func _test_junction_controls(hud: RoadHUD) -> void:
+	hud.open_section(RoadHUD.Tab.JUNCTION)
+	var page := hud._junction_page
+	await get_tree().process_frame
+	await get_tree().process_frame
+	await _capture("junction")
+	_check(page._lights_check.is_visible_in_tree() and not page._transition_median_check.visible,
+		"four-way junction shows signal controls without transition settings")
+	if page._arm_edges.is_empty():
+		_check(false, "junction arm rows populated")
+		return
+	var arm := page._arm_rows[page._arm_edges[0]]
+	var was_checked := arm.check.button_pressed
+	_click(arm.check, Vector2(arm.check.size.x - 5.0, arm.check.size.y * 0.5))
+	_check(arm.check.button_pressed != was_checked, "clicking the road name toggles the arm")
+	_click(arm.check)
+	_click(page._details_toggle)
+	_check(not page._details_body.visible and page._lights_check.is_visible_in_tree()
+		and page._channel_header.is_visible_in_tree(), "offset fold leaves other controls available")
+	_click(page._details_toggle)
+	hud.open_section(RoadHUD.Tab.MARKINGS)
+	await get_tree().process_frame
+	await get_tree().process_frame
+	var markings := hud._junction_markings
+	var row := markings._crosswalk_rows.values()[0] as CrosswalkRow
+	_check(row.road_name.text.contains("#"), "crosswalk row identifies its road")
+	_check(not markings._section.visible and markings._crosswalk_body.is_visible_in_tree(),
+		"empty marking group leaves crosswalks directly available")
+	_click(row.road_name)
+	await get_tree().process_frame
+	_check(row.length_field.has_focus(), "road name edits the corresponding crossing width")
+	row.length_field.release_focus()
+	await _capture("crosswalk")
+
+
+func _capture(label: String) -> void:
+	var path := OS.get_environment("ROAD_UI_TEST")
+	if path.is_empty() or DisplayServer.get_name() == "headless":
+		return
+	await RenderingServer.frame_post_draw
+	get_viewport().get_texture().get_image().save_png(path.path_join(label + ".png"))
 
 
 func _test_individual_controls() -> void:
@@ -116,9 +161,10 @@ func _test_individual_controls() -> void:
 	_check(_page.get_draft().phases.size() == count, "removing a phase updates plan structure")
 	_click(_editor._back)
 	_check(_editor.visible and _editor.is_close_confirmation_open(), "returning with edits requires a decision")
-	_editor.dismiss_close_confirmation()
+	await _click_scrolled(_editor.get_node("%Continue"))
 	_check(_editor.visible and _page.is_dirty(), "canceling the confirmation retains the draft")
-	_click(_editor._save)
+	await _click_scrolled(_editor._save)
+	await _capture("map")
 
 
 func _test_plan_shortcuts() -> void:
@@ -200,6 +246,7 @@ func _test_inspector(phase: int, key: String, copied_timing: Vector3) -> void:
 		await _click_scrolled(_page._details_toggle)
 	_check(_page.current_phase() == phase, "map and inspector share the selected phase")
 	var line := _page._phase_row
+	await _capture("signal")
 	await _edit_number(line.green, "33.7")
 	await _click_scrolled(line.paste)
 	_check(_timing(phase).is_equal_approx(copied_timing), "inspector can paste timing copied from the map")
@@ -277,12 +324,26 @@ func _test_narrow() -> void:
 	scroll.button_index = MOUSE_BUTTON_WHEEL_DOWN
 	scroll.pressed = true
 	get_viewport().push_input(scroll, true)
+	scroll.pressed = false
+	get_viewport().push_input(scroll, true)
 	await get_tree().process_frame
 	_check(_editor._sidebar.scroll_vertical > 0, "mouse wheel scrolls the sidebar on a narrow window")
 	var bounds := _editor.get_global_rect()
 	_check(_editor._back.is_visible_in_tree() and bounds.encloses(_editor._back.get_global_rect())
 		and _editor._save.is_visible_in_tree() and bounds.encloses(_editor._save.get_global_rect()),
 		"navigation and save stay reachable on a narrow window")
+	var phase := _page.current_phase()
+	var timing := _timing(phase)
+	_page.set_timing(42.5, timing.y, timing.z)
+	await _click_scrolled(_editor._back)
+	await get_tree().process_frame
+	await get_tree().process_frame
+	_check(_editor.is_close_confirmation_open() and bounds.encloses(_editor._save.get_global_rect()),
+		"inline exit controls fit on a narrow window")
+	await _capture("exit")
+	_click(_editor._save)
+	_check(not _editor.visible and is_equal_approx(_saved_plan().phases[phase].green, 42.5),
+		"save and return commits the pending signal plan")
 
 
 func _find_lane(kind: String, edge := -1, start := 0) -> int:

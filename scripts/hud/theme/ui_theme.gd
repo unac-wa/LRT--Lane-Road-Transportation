@@ -9,26 +9,26 @@ extends RefCounted
 # @AI:HAZARD Button styles cascade into CheckBox: every blank state is reset to StyleBoxEmpty
 
 # @AI:VAR palette + metrics: mirrored by hud_base COLOR_*; one theme for every widget
-const COLOR_BG := Color("#151515")
-const COLOR_PANEL := Color("#242424")
-const COLOR_PANEL_HOVER := Color("#393939")
-const COLOR_CONTROL := Color("#303030")
-const COLOR_INPUT := Color("#2b2b2f")
-const COLOR_INPUT_SHADE := Color("#19191c")
-const COLOR_INPUT_READ_ONLY := Color("#242427")
-const COLOR_BORDER := Color(0.286, 0.286, 0.306)
-const COLOR_BORDER_SOFT := Color(0.22, 0.22, 0.235)
-const COLOR_TEXT := Color("#e8e8e8")
-const COLOR_TEXT_DIM := Color("#a0a0a0")
-const COLOR_ACCENT := Color("#ff8018")
-const COLOR_ACCENT_HOVER := Color("#ff9d42")
-const COLOR_ACCENT_DEEP := Color(0.76, 0.35, 0.06)
-const COLOR_ON_ACCENT := Color(0.09, 0.055, 0.02)
+const COLOR_BG := HudChromeStyle.COLOR_HEADER
+const COLOR_PANEL := HudChromeStyle.COLOR_TILE
+const COLOR_PANEL_HOVER := HudChromeStyle.COLOR_TILE_HOVER
+const COLOR_CONTROL := HudChromeStyle.COLOR_PANEL
+const COLOR_INPUT := HudChromeStyle.COLOR_TILE
+const COLOR_INPUT_SHADE := HudChromeStyle.COLOR_BORDER
+const COLOR_INPUT_READ_ONLY := HudChromeStyle.COLOR_PANEL
+const COLOR_BORDER := HudChromeStyle.COLOR_BORDER
+const COLOR_BORDER_SOFT := HudChromeStyle.COLOR_BORDER_SOFT
+const COLOR_TEXT := HudChromeStyle.COLOR_TEXT
+const COLOR_TEXT_DIM := HudChromeStyle.COLOR_MUTED
+const COLOR_ACCENT := HudChromeStyle.COLOR_ACCENT
+const COLOR_ACCENT_HOVER := HudChromeStyle.COLOR_ACCENT_HOVER
+const COLOR_ACCENT_DEEP := HudChromeStyle.COLOR_ACCENT_PRESSED
+const COLOR_ON_ACCENT := HudChromeStyle.COLOR_ON_ACCENT
 const COLOR_DANGER := Color(0.86, 0.28, 0.22)
 const COLOR_DANGER_HOVER := Color(0.96, 0.38, 0.3)
 const COLOR_DANGER_DEEP := Color(0.6, 0.16, 0.12)
-const RADIUS := 5
-const RADIUS_SMALL := 4
+const RADIUS := HudChromeStyle.RADIUS_TILE
+const RADIUS_SMALL := HudChromeStyle.RADIUS_SMALL
 const FONT_SIZE := 15
 const PAD_H := 10.0
 const PAD_V := 5.0
@@ -133,6 +133,9 @@ static func _style_checks(theme: Theme) -> void:
 	theme.set_color(&"font_disabled_color", &"CheckBox", COLOR_TEXT_DIM.darkened(0.35))
 	theme.set_font_size(&"font_size", &"CheckBox", FONT_SIZE)
 	theme.set_constant(&"h_separation", &"CheckBox", 8)
+	theme.set_icon(&"checked", &"CheckBox", HudChromeStyle.icon("checked", 20, COLOR_ACCENT))
+	theme.set_icon(&"unchecked", &"CheckBox", HudChromeStyle.icon("unchecked", 20, COLOR_TEXT_DIM))
+	theme.set_icon(&"arrow", &"OptionButton", HudChromeStyle.icon("down", 16, COLOR_TEXT_DIM))
 
 
 
@@ -150,12 +153,7 @@ static func _style_inputs(theme: Theme) -> void:
 
 
 static func _input_box(bg: Color) -> StyleBoxFlat:
-	var box := _box(bg, COLOR_INPUT_SHADE, 1, RADIUS_SMALL, OPTION_PAD_H, 4.0)
-	# The shadow fades into the fill and is strongest at the upper edge.
-	box.border_blend = true
-	box.border_width_top = 3
-	box.border_width_bottom = 0
-	return box
+	return _box(bg, COLOR_INPUT_SHADE, 1, RADIUS_SMALL, OPTION_PAD_H, 5.0)
 
 
 # @AI:BLOCK tags=slider,track,grabber
@@ -224,14 +222,14 @@ static func _bar_box(color: Color) -> StyleBoxFlat:
 # @AI:FN <=build ; dropdown / tooltip / menu surfaces
 static func _style_popups(theme: Theme) -> void:
 	theme.set_stylebox(&"panel", &"PopupMenu", _box(COLOR_CONTROL, COLOR_BORDER, 1, RADIUS, OPTION_PAD_H, 4.0))
-	theme.set_stylebox(&"hover", &"PopupMenu", _box(COLOR_ACCENT, COLOR_ACCENT, 0, RADIUS_SMALL, OPTION_PAD_H, 4.0))
+	theme.set_stylebox(&"hover", &"PopupMenu", _box(COLOR_PANEL_HOVER, COLOR_PANEL_HOVER, 0, RADIUS_SMALL, OPTION_PAD_H, 4.0))
 	theme.set_stylebox(&"separator", &"PopupMenu", _line_box(COLOR_BORDER_SOFT))
 	theme.set_color(&"font_color", &"PopupMenu", COLOR_TEXT)
-	theme.set_color(&"font_hover_color", &"PopupMenu", COLOR_ON_ACCENT)
+	theme.set_color(&"font_hover_color", &"PopupMenu", COLOR_TEXT)
 	theme.set_color(&"font_accelerator_color", &"PopupMenu", COLOR_TEXT_DIM)
 	theme.set_color(&"font_disabled_color", &"PopupMenu", COLOR_TEXT_DIM.darkened(0.4))
 	theme.set_font_size(&"font_size", &"PopupMenu", FONT_SIZE)
-	theme.set_constant(&"v_separation", &"PopupMenu", 6)
+	theme.set_constant(&"v_separation", &"PopupMenu", 12)
 
 	theme.set_stylebox(&"panel", &"PopupPanel", _box(COLOR_CONTROL, COLOR_BORDER, 1, RADIUS, OPTION_PAD_H, 4.0))
 	theme.set_stylebox(&"panel", &"TooltipPanel", _box(Color(0.08, 0.08, 0.09, 0.98), COLOR_BORDER, 1, RADIUS_SMALL, 8.0, 4.0))
@@ -277,17 +275,17 @@ static func _style_variations(theme: Theme) -> void:
 	theme.set_font_size(&"font_size", &"PrimaryButton", FONT_SIZE)
 
 	theme.set_type_variation(&"DangerButton", &"Button")
-	theme.set_stylebox(&"normal", &"DangerButton", _box(COLOR_PANEL, COLOR_DANGER, 1, RADIUS))
+	theme.set_stylebox(&"normal", &"DangerButton", _box(COLOR_PANEL, COLOR_BORDER, 1, RADIUS))
 	theme.set_stylebox(&"hover", &"DangerButton", _box(COLOR_DANGER, COLOR_DANGER_HOVER, 1, RADIUS))
 	theme.set_stylebox(&"pressed", &"DangerButton", _box(COLOR_DANGER_DEEP, COLOR_DANGER_DEEP, 1, RADIUS))
 	theme.set_stylebox(&"hover_pressed", &"DangerButton", _box(COLOR_DANGER_HOVER, COLOR_DANGER_HOVER, 1, RADIUS))
 	theme.set_stylebox(&"disabled", &"DangerButton", _box(COLOR_CONTROL, COLOR_BORDER_SOFT, 1, RADIUS))
 	theme.set_stylebox(&"focus", &"DangerButton", _focus_box())
-	theme.set_color(&"font_color", &"DangerButton", COLOR_DANGER_HOVER)
+	theme.set_color(&"font_color", &"DangerButton", HudChromeStyle.COLOR_DANGER)
 	theme.set_color(&"font_hover_color", &"DangerButton", Color.WHITE)
 	theme.set_color(&"font_pressed_color", &"DangerButton", Color.WHITE)
 	theme.set_color(&"font_hover_pressed_color", &"DangerButton", Color.WHITE)
-	theme.set_color(&"font_focus_color", &"DangerButton", COLOR_DANGER_HOVER)
+	theme.set_color(&"font_focus_color", &"DangerButton", HudChromeStyle.COLOR_DANGER)
 	theme.set_color(&"font_disabled_color", &"DangerButton", COLOR_TEXT_DIM.darkened(0.35))
 	theme.set_font_size(&"font_size", &"DangerButton", FONT_SIZE)
 

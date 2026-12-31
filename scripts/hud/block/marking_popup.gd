@@ -29,6 +29,14 @@ var _drag_offset := Vector2.ZERO
 # @AI:BLOCK tags=build,fields
 # @AI:FN <=hud.gd:_attach_blocks ; fill the scene rows, then listen to the bus
 func build() -> void:
+	var skin := HudChromeStyle.panel_box()
+	skin.set_content_margin_all(12)
+	add_theme_stylebox_override(&"panel", skin)
+	for option: OptionButton in [_form, _pattern, _color]:
+		HudChromeStyle.style_option(option, 7, 10, 7)
+	_length.bind_hit_area(_length_row)
+	HudChromeStyle.style_soft_tile(_delete)
+	_delete.add_theme_color_override(&"font_color", HudChromeStyle.COLOR_DANGER)
 	gui_input.connect(_on_gui_input)
 	# @AI:INVARIANT option index == RoadEdge.MarkingForm
 	HudStyle.fill_marking_form_option(_form)
@@ -67,6 +75,7 @@ func _on_popup_requested(pos: Vector2, _title: String, form: int, pattern: int, 
 	_length_row.visible = is_crosswalk
 	_curve_value.text = "%d %%" % int(_curve.value)
 	_delete.text = "隐藏斑马线" if is_crosswalk else "删除标线"
+	HudChromeStyle.set_button_icon(_delete, "ban" if is_crosswalk else "trash", 16, HudChromeStyle.COLOR_DANGER)
 	_delete.visible = can_delete
 	_is_dragging = false
 	visible = true
@@ -79,6 +88,8 @@ func _on_popup_requested(pos: Vector2, _title: String, form: int, pattern: int, 
 
 # @AI:FN <=HudMarkingBus.popup_closed ; hide the quick editor
 func _on_popup_closed() -> void:
+	for option: OptionButton in [_form, _pattern, _color]:
+		option.get_popup().hide()
 	visible = false
 	_is_dragging = false
 

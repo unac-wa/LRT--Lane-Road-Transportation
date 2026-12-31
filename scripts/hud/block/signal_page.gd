@@ -59,8 +59,15 @@ var _clipboard := Vector3(-1.0, 0.0, 0.0)
 
 # @AI:FN <=hud.gd:_attach_blocks
 func build() -> void:
-	_details_toggle.toggled.connect(_set_fold.bind(_details_toggle, _editor, "详细配时与车道指令"))
-	_monitor_toggle.toggled.connect(_set_fold.bind(_monitor_toggle, _monitor_box, "全部路口实时监控"))
+	HudChromeStyle.style_primary(_map_edit)
+	HudChromeStyle.set_button_icon(_map_edit, "map", 18, HudChromeStyle.COLOR_ON_ACCENT)
+	HudChromeStyle.style_option(_phase_select)
+	HudChromeStyle.style_soft_tile(_add_phase, HudChromeStyle.RADIUS_SMALL, 8, 6)
+	HudChromeStyle.style_soft_tile(_remove_phase, HudChromeStyle.RADIUS_SMALL, 8, 6)
+	HudChromeStyle.set_button_icon(_add_phase, "plus", 16, Color.WHITE)
+	HudChromeStyle.set_button_icon(_remove_phase, "trash", 16, HudChromeStyle.COLOR_DANGER)
+	_bind_fold(_details_toggle, _editor)
+	_bind_fold(_monitor_toggle, _monitor_box)
 	_map_edit.pressed.connect(_on_map_edit_requested)
 	HudJunctionBus.junction_arms_changed.connect(_on_junction_arms_changed)
 	HudJunctionBus.junction_arms_cleared.connect(set_map_available.bind(false))
@@ -71,20 +78,30 @@ func build() -> void:
 	_phase_row.paste.pressed.connect(paste_timing)
 	_phase_row.paste.disabled = true
 	_phase_row.save.pressed.connect(_on_save_pressed.bind(false))
-	_phase_row.save_plan.pressed.connect(save_plan)
 	for field in [_phase_row.red, _phase_row.yellow, _phase_row.green]:
+		field.bind_hit_area(field.get_parent())
+		HudChromeStyle.style_line_edit(field, HudChromeStyle.RADIUS_SMALL, 8, 5)
 		field.validator = _valid_signal_time
 		field.value_changed.connect(_on_time_changed)
 	_phase_row.red.input_rejected.connect(_on_time_rejected.bind("全红"))
 	_phase_row.yellow.input_rejected.connect(_on_time_rejected.bind("黄灯"))
 	_phase_row.green.input_rejected.connect(_on_time_rejected.bind("绿灯"))
+	draft_changed.connect(_refresh_feedback)
+	_refresh_feedback()
 	HudSignalBus.signal_editor_changed.connect(_on_editor_changed)
 	HudSignalBus.signal_monitor_changed.connect(_on_monitor_changed)
 
 
 # @AI:FN <=detail and monitor buttons
-func _set_fold(expanded: bool, button: Button, body: VBoxContainer, title: String) -> void:
-	button.text = "%s %s" % ["▾" if expanded else "▸", title]
+func _bind_fold(button: Button, body: VBoxContainer) -> void:
+	HudChromeStyle.style_soft_tile(button)
+	button.icon_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	button.toggled.connect(_set_fold.bind(button, body))
+	_set_fold(button.button_pressed, button, body)
+
+
+func _set_fold(expanded: bool, button: Button, body: VBoxContainer) -> void:
+	HudChromeStyle.set_button_icon(button, "down" if expanded else "right", 16, Color.WHITE)
 	body.visible = expanded
 
 
@@ -102,7 +119,7 @@ func set_map_available(available: bool) -> void:
 # @AI:FN <=signal plan and junction availability updates
 func _refresh_availability_hint() -> void:
 	_hint.visible = _draft == null
-	_hint.text = "此路口信号灯未启用，可在路口图上启用。" if not _map_edit.disabled else "选择三岔及以上的路口。"
+	_hint.text = "请在路口图中开启信号灯" if not _map_edit.disabled else "请选择三岔及以上路口"
 
 
 # @AI:FN <=map edit button ; complete pending inspector text before entering the map
@@ -127,6 +144,12 @@ func is_dirty() -> bool:
 
 
 # @AI:FN =>map editor ; priority mirrors the inspection panel
+func _refresh_feedback() -> void:
+	_error_label.visible = not _error_label.text.is_empty()
+	_conflict.visible = not _error_label.visible and not _conflict.text.is_empty()
+	_status_label.visible = not _error_label.visible and not _conflict.visible and not _status_label.text.is_empty()
+
+
 func feedback() -> String:
 	if _draft == null:
 		return ""
@@ -360,7 +383,7 @@ func add_phase(duplicate_current := false) -> void:
 		_draft.add_phase()
 		for lane in _lanes:
 			_draft.set_lane_mode(_draft.phases.size() - 1, lane.key, SignalPlan.Mode.STOP)
-		_status_label.text = "已新增相位，点击保存方案提交"
+		_status_label.text = "已新增相位"
 	_phase_index = _draft.phases.size() - 1
 	_phase_structure_dirty = true
 	_dirty_phases[_phase_index] = true
@@ -388,7 +411,7 @@ func remove_phase() -> void:
 	_phase_index = mini(_phase_index, _draft.phases.size() - 1)
 	_phase_structure_dirty = true
 	_error_label.text = ""
-	_status_label.text = "已删除相位，点击保存方案提交"
+	_status_label.text = "已删除相位"
 	_refresh_phase_select()
 	_fill_phase()
 	draft_changed.emit()
@@ -463,9 +486,8 @@ func _sync_dirty_phase(index: int) -> void:
 # @AI:FN <=draft edits and save ; labels reflect the draft even when the running plan differs
 func _refresh_draft_actions() -> void:
 	_conflict.text = _crosswalk_warning()
-	_conflict.visible = not _conflict.text.is_empty()
 	_cycle_label.text = "周期 %.1f 秒 · %d 个相位%s" % [
-		_draft.cycle_length(), _draft.phases.size(), " · 有未保存修改" if is_dirty() else "",
+		_draft.cycle_length(), _draft.phases.size(), " · 未保存" if is_dirty() else "",
 	]
 	for index in _draft.phases.size():
 		var title := "相位 %d%s" % [index + 1, " *" if _dirty_phases.has(index) else ""]
@@ -483,7 +505,7 @@ func _crosswalk_warning() -> String:
 			walking[lane.edge] = true
 	for lane in _lanes:
 		if lane.kind != "walk" and walking.has(lane.edge) and _draft.lane_mode(_phase_index, lane.key, lane.arm) != SignalPlan.Mode.STOP:
-			return "道路 #%d 的行人和来车会同时通过斑马线，建议分相位放行。" % lane.edge
+			return "道路 #%d 的行人和车辆同时放行，请检查相位" % lane.edge
 	return ""
 
 
@@ -546,7 +568,7 @@ func _on_monitor_changed(rows: Array) -> void:
 					states = entry.get("states", {})
 					var window := int(entry.get("state", SignalPlan.State.RED))
 					var name_text := "全红" if window == SignalPlan.State.RED else SIGNAL_STATE_LABELS[window]
-					_live_phase.text = "运行相位 %d · %s剩余 %.1f 秒" % [int(entry.get("index", 0)) + 1, name_text, float(entry.get("remaining", 0.0))]
+					_live_phase.text = "运行相位 %d · %s %.1f 秒" % [int(entry.get("index", 0)) + 1, name_text, float(entry.get("remaining", 0.0))]
 					_live_phase.add_theme_color_override(&"font_color", SIGNAL_STATE_COLORS[window])
 				else:
 					_live_phase.text = "信号机已停止"

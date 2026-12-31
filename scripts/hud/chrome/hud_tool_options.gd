@@ -17,7 +17,10 @@ extends PanelContainer
 @onready var _line_curve_slider: HSlider = %LineCurveSlider
 
 # @AI:VAR replace sub-mode: arm check, target preset and keep width
-@onready var _replace_check: CheckBox = %ReplaceCheck
+@onready var _paint_button: Button = %PaintButton
+@onready var _replace_check: Button = %ReplaceCheck
+@onready var _paint_settings: VBoxContainer = %PaintSettings
+@onready var _replace_row: VBoxContainer = %ReplaceRow
 @onready var _replace_option: OptionButton = %ReplaceOption
 @onready var _replace_keep_check: CheckBox = %ReplaceKeepCheck
 
@@ -60,21 +63,26 @@ func _panel_style() -> StyleBoxFlat:
 func _style_controls() -> void:
 	var options: Array[OptionButton] = [_line_form_option, _line_pattern_option, _line_color_option, _replace_option]
 	for option in options:
-		_style_option(option)
-	var checks: Array[CheckBox] = [_replace_check, _replace_keep_check, _auto_junction_check]
-	for check in checks:
+		HudChromeStyle.style_option(option, 7, 10, 8)
+		if option != _replace_option:
+			var label := option.get_parent().get_child(0) as Label
+			label.mouse_filter = Control.MOUSE_FILTER_STOP
+			label.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+			label.gui_input.connect(_on_caption_click.bind(option))
+	for check: CheckBox in [_replace_keep_check, _auto_junction_check]:
 		_style_check(check)
+		check.custom_minimum_size.y = 30.0
+	var group := ButtonGroup.new()
+	for button: Button in [_paint_button, _replace_check]:
+		HudChromeStyle.style_toggle_tile(button)
+		button.button_group = group
+		HudChromeStyle.set_button_icon(button, "mark" if button == _paint_button else "swap", 17, Color.WHITE)
+	_paint_button.set_pressed_no_signal(true)
 
 
-# @AI:FN <=_style_controls ; tile skin with small text and no focus ring
-func _style_option(option: OptionButton) -> void:
-	HudChromeStyle.style_tile(option, HudChromeStyle.RADIUS_SMALL, 10.0, 5.0)
-	option.add_theme_font_size_override(&"font_size", HudChromeStyle.FONT_SMALL)
-	option.add_theme_color_override(&"font_color", HudChromeStyle.COLOR_TEXT_SOFT)
-	option.add_theme_color_override(&"font_hover_color", HudChromeStyle.COLOR_TEXT)
-	option.add_theme_color_override(&"font_pressed_color", HudChromeStyle.COLOR_TEXT)
-	option.add_theme_color_override(&"font_hover_pressed_color", HudChromeStyle.COLOR_TEXT)
-	option.add_theme_color_override(&"font_focus_color", HudChromeStyle.COLOR_TEXT_SOFT)
+func _on_caption_click(event: InputEvent, option: OptionButton) -> void:
+	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and event.pressed:
+		option.show_popup()
 
 
 # @AI:FN <=_style_controls ; checkbox text matches the option tint, orange when checked
@@ -111,7 +119,8 @@ func _wire_line_options() -> void:
 
 # @AI:FN <=_ready ; replace sub-mode rows
 func _wire_replace() -> void:
-	_replace_check.toggled.connect(_on_replace_toggled)
+	_paint_button.pressed.connect(_on_replace_toggled.bind(false))
+	_replace_check.pressed.connect(_on_replace_toggled.bind(true))
 	_replace_option.item_selected.connect(_on_replace_preset_selected)
 	_replace_keep_check.toggled.connect(_on_replace_keep_width_toggled)
 
@@ -139,6 +148,8 @@ func _on_tool_state_changed(tool: int) -> void:
 	visible = is_line or is_build
 	_line_section.visible = is_line
 	_build_section.visible = is_build
+	custom_minimum_size.x = 334.0 if is_line else 0.0
+	reset_size()
 
 
 # @AI:FN <=_on_tool_state_changed ; a dropdown popup is a Window and would outlive the hidden panel
@@ -191,7 +202,7 @@ func _on_line_curve_state_changed(percent: float) -> void:
 # @AI:BLOCK tags=replace
 # @AI:FN <=replace check ; arms the click/box replacement flow
 func _on_replace_toggled(on: bool) -> void:
-	if _is_syncing:
+	if _is_syncing or _replace_row.visible == on:
 		return
 	HudBuildBus.replace_mode_toggled.emit(on)
 
@@ -213,17 +224,25 @@ func _on_replace_keep_width_toggled(on: bool) -> void:
 # @AI:FN <=HudBuildBus.replace_mode_state_changed ; mirror the check without an echo
 func _on_replace_mode_state_changed(on: bool) -> void:
 	_is_syncing = true
+	_paint_button.set_pressed_no_signal(not on)
 	_replace_check.set_pressed_no_signal(on)
+	_paint_settings.visible = not on
+	_replace_row.visible = on
+	reset_size()
 	_is_syncing = false
 
 
 # @AI:FN <=HudBuildBus.road_presets_changed ; replace dropdown mirrors the live preset rows
 func _on_road_presets_changed(presets: Array) -> void:
+	var selected := _replace_option.selected
+	var previous := _replace_ids[selected] if selected >= 0 and selected < _replace_ids.size() else ""
 	_replace_option.clear()
 	_replace_ids.clear()
 	for preset in presets:
 		_replace_option.add_item(preset.name)
 		_replace_ids.append(preset.id)
+	if previous in _replace_ids:
+		_replace_option.select(_replace_ids.find(previous))
 
 
 # @AI:BLOCK tags=auto.junction

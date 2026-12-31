@@ -8,20 +8,45 @@ extends RoadBuilderInput
 # @AI:INVARIANT _process order: autosave -> sim -> signal UI -> shadow range -> hover pick
 # @AI:INVARIANT _ready renders one frame of ground and sky before any graph is built
 
-const PlanState = preload("res://scripts/building/building_plan_state.gd")
-
-# @AI:VAR exported scene tuning; the main.tscn root is the only instance
-@export_group("Debug")
-# @AI:VAR log switch + frame probe: the probe prints one CPU/GPU split line every 2 s
-@export var log_enabled := true
-@export var perf_probe := false
-# @AI:VAR boot content: the demo network fills a scene that has no default save
+@export_group("全局调试")
+@export_subgroup("启动与存档")
+## 启动时读取自动存档或默认档位。
+@export var load_startup_save := true
+## 没有恢复存档时生成示例路网。
 @export var spawn_demo_network := true
+## 控制闲置和关闭窗口时的自动保存。手动存档仍通过存档面板操作。
+@export var autosave_enabled := true
+
+@export_subgroup("运行与性能")
+## 关闭时暂停车流、行人和信号时钟，路网编辑仍会刷新模拟数据。
+@export var simulation_running := true
+## 拖动时每秒可启动的道路网格重建次数。上一批未完成时合并新位置。
+@export_range(15, 120, 1, "suffix:Hz") var drag_mesh_rebuild_hz := MeshPipeline.DEFAULT_DRAG_REBUILD_HZ:
+	set(value):
+		drag_mesh_rebuild_hz = clampi(value, 15, 120)
+		if is_node_ready():
+			builder.set_drag_rebuild_frequency(drag_mesh_rebuild_hz)
+## 关闭时在主线程求解建筑接入，用于对照性能和排查线程问题。
+@export var background_building_access := true:
+	set(value):
+		background_building_access = value
+		if is_node_ready():
+			_buildings.background_access_enabled = value
+## 输出项目运行日志。
+@export var log_enabled := true:
+	set(value):
+		log_enabled = value
+		if _boot_done:
+			Log.set_enabled(value)
+## 定期输出帧耗时及卡顿峰值。
+@export var perf_probe := false
 
 @export_group("UI")
 # @AI:VAR readout throttles: monitor rows and FPS at 4 Hz, the plan refills only on a real change
 @export var signal_ui_interval := 0.25
 @export var perf_ui_interval := 0.25
+
+const PlanState = preload("res://scripts/building/building_plan_state.gd")
 
 # @AI:VAR sim controller from main.tscn: owns the lane table and the fixed-step systems
 @onready var sim_world: SimWorld = %SimWorld
@@ -30,6 +55,7 @@ const PlanState = preload("res://scripts/building/building_plan_state.gd")
 @onready var sim_view: SimView = %SimView
 @onready var _pedestrian_view := preload("res://scripts/game/app/pedestrian_view.gd").new()
 var _walk_revision := 0
+var _resume_sim_after_drag := false
 
 # @AI:VAR boot gate: false while _ready waits for the first rendered frame
 var _boot_done := false
@@ -64,6 +90,8 @@ func _ready() -> void:
 	add_child(_buildings)
 	add_child(_pedestrian_view)
 	_buildings.setup(hud.building_panel, builder, graph)
+	_buildings.background_access_enabled = background_building_access
+	builder.set_drag_rebuild_frequency(drag_mesh_rebuild_hz)
 	_buildings.walks_published.connect(sim_world.publish_walks)
 	_buildings.committed.connect(_on_buildings_committed)
 	_buildings.sidewalk_requested.connect(_start_sidewalk)
@@ -101,7 +129,8 @@ func _ready() -> void:
 	# a black window would otherwise cover the whole boot
 	await get_tree().process_frame
 	# @AI:WHY boot slot first: a saved default scene must win over the demo network
-	if not _try_load_default_slot() and spawn_demo_network:
+	var restored := load_startup_save and _try_load_default_slot()
+	if not restored and spawn_demo_network:
 		_create_demo_network()
 	_push_default_params()
 	_update_markers()
@@ -113,7 +142,7 @@ func _ready() -> void:
 
 # @AI:FN <=window close ; persist the live session so the next boot reopens it
 func _notification(what: int) -> void:
-	if what == NOTIFICATION_WM_CLOSE_REQUEST and _boot_done:
+	if what == NOTIFICATION_WM_CLOSE_REQUEST and _boot_done and autosave_enabled:
 		_save_on_close()
 
 
@@ -206,15 +235,24 @@ func _process_frame(_delta: float) -> void:
 		return
 	# @AI:WHY first: autosave keeps ticking even while the cursor is over the HUD
 	_flush_shape_preview()
-	if not _shape_drag_active() and not hud.is_dragging_wait_curve():
+	var shape_dragging := _shape_drag_active()
+	if shape_dragging:
+		if not _resume_sim_after_drag:
+			hud.place_junction_button(Vector2.INF)
+			_hover_marker.hide()
+		_resume_sim_after_drag = true
+	elif _resume_sim_after_drag and builder.geometry_settled():
+		_resume_sim_after_drag = false
+	if not shape_dragging and not hud.is_dragging_wait_curve():
 		_buildings.refresh_roads(true)
-	_tick_autosave()
+	if autosave_enabled:
+		_tick_autosave()
 	if _radial_pending and not _radial_shown and Time.get_ticks_msec() - _right_press_time >= 300:
 		_open_context_wheel()
 	# @AI:WHY before the hover gate: the sim clock must keep running while the cursor rests
-	if sim_world != null:
+	if sim_world != null and not _resume_sim_after_drag:
 		var sim_start := Time.get_ticks_usec()
-		if not _auto_pause or not _editing_active():
+		if simulation_running and (not _auto_pause or not _editing_active()):
 			sim_world.advance(_delta)
 		else:
 			sim_world.refresh_paused_network()
@@ -235,6 +273,8 @@ func _process_frame(_delta: float) -> void:
 			if sim_usec >= PERF_SPIKE_USEC:
 				print("PERF SPIKE sim %.2fms cars=%d" % [sim_usec / 1000.0, sim_world.vehicles.count()])
 	# @AI:WHY before the hover early return: the signal panel must refresh while the cursor rests
+	if shape_dragging:
+		return
 	_tick_signal_ui(_delta)
 	if hud.is_junction_editor_open():
 		return
@@ -397,10 +437,7 @@ func _refresh_build_ghost(hit: PointHit) -> void:
 	if not hint.is_empty():
 		caption += ("\n" if hint.contains("\n") else "  ·  ") + hint
 	var camera := camera_rig.get_camera()
-	var labels: Array[Dictionary] = []
-	var centerline := PackedVector2Array()
-	var metrics: Dictionary[String, String] = {}
-	var start_marker := Vector2.INF
+	var readout := ReadoutData.new()
 	if origin.is_finite():
 		var start := _snap_point(origin)
 		var ghost := _build_preview_points(start, destination, placement.arm)
@@ -435,14 +472,15 @@ func _refresh_build_ghost(hit: PointHit) -> void:
 				material.set_shader_parameter(&"rim_color", Color(tint, 0.9))
 		else:
 			_bridge_preview.clear()
-		labels = _show_preview_segments(parts, camera)
-		centerline = BuildPreview.project_centerline(camera, parts)
+		readout.segments = _show_preview_segments(parts, camera)
+		readout.centerline = BuildPreview.project_centerline(camera, parts)
 		if parts.size() > 1:
 			caption += "   ·   预计切分 %d 段" % parts.size()
-		metrics = _update_measure(origin, destination, ghost)
+		readout.metrics = BuildPreview.measure(origin, destination, ghost, _build_width(), _preview_height_a, _preview_height_b)
+		hud.set_measure(readout.metrics.footer)
 		start.y = _preview_height_a
 		if not camera.is_position_behind(start):
-			start_marker = camera.unproject_position(start)
+			readout.start = camera.unproject_position(start)
 		if snapped:
 			caption += _snap_adjustment(_constraint_origin(), placement)
 		if _build_mode != BuildMode.Kind.TRANSITION and _dimensions.active >= 0:
@@ -453,13 +491,10 @@ func _refresh_build_ghost(hit: PointHit) -> void:
 		hud.set_measure("")
 	var end := destination
 	end.y = _preview_height_b
-	var guides := _build_guides(camera, origin, end)
+	readout.points = _build_guides(camera, origin, end)
+	readout.editing_dimensions = _dimensions.active >= 0
 	var marker := Vector2.INF if camera.is_position_behind(end) else camera.unproject_position(end)
-	HudBuildBus.readout_changed.emit(level, caption, marker, {
-		"editing_dimensions": _dimensions.active >= 0,
-		"points": guides, "segments": labels, "centerline": centerline,
-		"metrics": metrics, "start": start_marker,
-	})
+	HudBuildBus.readout_changed.emit(level, caption, marker, readout)
 	_readout_visible = true
 
 
@@ -478,30 +513,6 @@ func _ramp_hint(placement: BuildPlacement, at_b: bool) -> String:
 	if port.speed_lane:
 		hint += "\n目标 %.1f m / 可用 %.1f m" % [port.target_m, port.actual_m]
 	return hint
-
-
-func _update_measure(from: Vector3, to: Vector3, ghost: PackedVector3Array) -> Dictionary[String, String]:
-	var delta := to - from
-	var chord := RoadGeometry.flat_distance(from, to)
-	var length := BuildPreview.horizontal_length(ghost) if ghost.size() > 1 else chord
-	var bearing := fposmod(rad_to_deg(atan2(delta.x, delta.z)), 360.0)
-	var rise := _preview_height_b - _preview_height_a
-	var grade := "—" if length < RoadGeometry.EPS else "%+.2f%%" % (100.0 * rise / length)
-	var span := "长度 %.2f m" % length
-	if ghost.size() > 1:
-		span = "弧长 ≈ %.2f m   弦长 %.2f m" % [length, chord]
-	var metrics: Dictionary[String, String] = {
-		"length": span,
-		"bearing": "方位 %.2f°" % bearing,
-		"width": "路宽 %.2f m" % _build_width(),
-		"start": "起点标高 %.2f m" % _preview_height_a,
-		"end": "终点标高 %.2f m" % _preview_height_b,
-		"grade": "平均坡度 %s   高差 %+.2f m" % [grade, rise],
-	}
-	if ghost.size() > 2:
-		metrics["curve"] = BuildPreview.curve_caption(ghost)
-	hud.set_measure("%s · %.2f°" % [span, bearing])
-	return metrics
 
 
 func _snap_adjustment(origin: Vector3, placement: BuildPlacement) -> String:

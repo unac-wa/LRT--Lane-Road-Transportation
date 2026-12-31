@@ -18,13 +18,13 @@ const Preview := preload("res://scripts/hud/inspector/marking_preview.gd")
 # @AI:VAR metrics: 1920x1080 design units, inner page width about 404 px
 const PREVIEW_HEIGHT := 136.0
 const FORM_COLUMNS := 4
-const TILE_HEIGHT := 60.0
+const TILE_HEIGHT := 52.0
 const OPTION_HEIGHT := 34.0
 const ROW_LABEL_WIDTH := 64.0
 const SECTION_SEPARATION := 8
 
 # @AI:VAR labels + hints: short tile captions, index == RoadEdge.MarkingForm
-const FORM_TILE_LABELS: PackedStringArray = ["自动", "无", "实线", "4-6线", "6-9线", "3-9线", "2-4线", ".6-.3线", ".5-.5线", "1-1线", "2-2线"]
+const FORM_TILE_LABELS: PackedStringArray = ["自动", "不画", "实线", "4 / 6", "6 / 9", "3 / 9", "2 / 4", "0.6 / 0.3", "0.5 / 0.5", "1 / 1", "2 / 2"]
 const ICON_STATES: PackedStringArray = ["icon_normal_color", "icon_hover_color", "icon_pressed_color", "icon_hover_pressed_color", "icon_focus_color", "icon_disabled_color"]
 
 # @AI:VAR swatch texture cache: MarkingColor id -> generated circle icon
@@ -38,7 +38,6 @@ var _preview: Preview
 var _form_buttons: Array[Button] = []
 var _form_glyphs: Array[Preview.Glyph] = []
 var _form_labels: Array[Label] = []
-var _form_dots: Array[Panel] = []
 
 # @AI:VAR pattern + colour toggles: index == RoadEdge.MarkingPattern / MarkingColor
 var _pattern_buttons: Array[Button] = []
@@ -198,13 +197,12 @@ func _current_color(slot: int) -> int:
 
 
 # @AI:BLOCK tags=form.tile,pattern,color,sync
-# @AI:FN <=_sync_ui ; pressed state, accent label, dot and mini stroke of every form tile
+# @AI:FN <=_sync_ui ; pressed state, accent label and mini stroke of every form tile
 func _sync_form_tiles(form: int, spec: Vector3i) -> void:
 	var paint: Color = Preview.paint_color(spec.y)
 	for i in _form_buttons.size():
 		var selected := i == form
 		_form_buttons[i].set_pressed_no_signal(selected)
-		_form_dots[i].visible = selected
 		_form_labels[i].add_theme_color_override(&"font_color", HudChromeStyle.COLOR_ACCENT_HOVER if selected else HudChromeStyle.COLOR_TEXT_SOFT)
 		if selected:
 			_form_labels[i].add_theme_font_override(&"font", HudChromeStyle.bold_font(0.4))
@@ -229,13 +227,13 @@ func _sync_color_buttons(color: int) -> void:
 func _sync_info(form: int) -> void:
 	var width_cm := roundi(MeshMarkingRules.LINE_WIDTH * 100.0)
 	if form == RoadEdge.MarkingForm.NONE:
-		_info_label.text = "线宽 %d cm · 不绘制" % width_cm
+		_info_label.text = "不画标线"
 		return
 	var shape := MarkingCatalog.dash_shape(form)
 	if shape.x <= 0.0:
 		_info_label.text = "线宽 %d cm · 实线" % width_cm
 		return
-	_info_label.text = "线宽 %d cm · 虚线 %.2f m / 间隔 %.2f m" % [width_cm, shape.x, shape.y]
+	_info_label.text = "线宽 %d cm · 画 %s m，空 %s m" % [width_cm, String.num(shape.x, 2), String.num(shape.y, 2)]
 
 
 # @AI:BLOCK tags=emit,marking
@@ -335,39 +333,25 @@ func marking_label(slot: int) -> String:
 			return "人行横道(起点端)"
 		RoadEdge.SLOT_CROSSWALK_B:
 			return "人行横道(终点端)"
-	return "车道分界 %02d" % slot
+	return "车道分界 %02d" % (_lane_count - slot) if slot > 0 and slot < _lane_count else "标线"
 
 
 # @AI:FN <=_sync_ui ; friendly edit position wording for the header, e.g. 车道 03 / 04 之间
 func _position_text(slot: int) -> String:
-	if slot >= 1:
-		return "车道 %02d / %02d 之间" % [slot, slot + 1]
-	match slot:
-		RoadEdge.SLOT_LANE_LEFT:
-			return "车道组左缘线"
-		RoadEdge.SLOT_LANE_RIGHT:
-			return "车道组右缘线"
-		RoadEdge.SLOT_CURB_LEFT:
-			return "左路缘线"
-		RoadEdge.SLOT_CURB_RIGHT:
-			return "右路缘线"
-		RoadEdge.SLOT_STOP_LINE:
-			return "停止线"
-		RoadEdge.SLOT_CROSSWALK_A:
-			return "人行横道(起点端)"
-		RoadEdge.SLOT_CROSSWALK_B:
-			return "人行横道(终点端)"
-	return "未选择"
+	if slot >= 1 and slot < _lane_count:
+		var left := _lane_count - slot
+		return "车道 %02d / %02d 之间" % [left, left + 1]
+	return marking_label(slot) if slot != 0 else "未选择"
 
 
-# @AI:BLOCK tags=ui.build,title,preview,hint
-# @AI:FN <=_ensure_ui ; title row with the orange edit position, preview and hint line
+# @AI:BLOCK tags=ui.build,title,preview
+# @AI:FN <=_ensure_ui ; title row with the orange edit position and preview
 func _build_header_section() -> VBoxContainer:
 	var section := VBoxContainer.new()
 	section.add_theme_constant_override(&"separation", SECTION_SEPARATION)
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override(&"separation", 8)
-	var title := _make_title("选择标线")
+	var title := _make_title("标线位置")
 	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	row.add_child(title)
 	_position_label = Label.new()
@@ -382,32 +366,12 @@ func _build_header_section() -> VBoxContainer:
 	_preview = Preview.new()
 	_preview.custom_minimum_size = Vector2(0, PREVIEW_HEIGHT)
 	_preview.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_preview.tooltip_text = "单击选择,双击切换线型"
+	_preview.tooltip_text = "单击选中，双击换线型"
 	_preview.slot_picked.connect(_on_preview_picked)
 	_preview.hover_changed.connect(_on_preview_hover)
 	_preview.form_cycle_requested.connect(_on_preview_cycle_form)
 	section.add_child(_preview)
-	section.add_child(_build_hint_row())
 	return section
-
-
-# @AI:FN <=_build_header_section ; pointer icon + hint text under the preview
-func _build_hint_row() -> HBoxContainer:
-	var row := HBoxContainer.new()
-	row.add_theme_constant_override(&"separation", 7)
-	var icon := TextureRect.new()
-	HudChromeStyle.set_icon(icon, "pointer", 15, HudChromeStyle.COLOR_MUTED)
-	icon.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	row.add_child(icon)
-	var label := Label.new()
-	label.text = "点击线条切换编辑位置"
-	label.add_theme_font_size_override(&"font_size", HudChromeStyle.FONT_SMALL)
-	label.add_theme_color_override(&"font_color", HudChromeStyle.COLOR_MUTED)
-	label.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	row.add_child(label)
-	return row
 
 
 # @AI:FN <=_build_header_section, _build_form_section ; bold white section title
@@ -434,7 +398,7 @@ func _make_row_label(text: String) -> Label:
 
 
 # @AI:BLOCK tags=ui.build,form.tile,info
-# @AI:FN <=_ensure_ui ; 线型 title + compact info readout + four column grid of every MarkingForm
+# @AI:FN <=_ensure_ui ; 线型 title + compact info readout + basic choices followed by dash lengths
 func _build_form_section() -> VBoxContainer:
 	var section := VBoxContainer.new()
 	section.add_theme_constant_override(&"separation", SECTION_SEPARATION)
@@ -451,18 +415,24 @@ func _build_form_section() -> VBoxContainer:
 	_info_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	row.add_child(_info_label)
 	section.add_child(row)
+	var basic := HBoxContainer.new()
+	basic.add_theme_constant_override(&"separation", 8)
+	section.add_child(basic)
+	for form in RoadEdge.MarkingForm.DASH_4_6:
+		basic.add_child(_make_form_tile(form))
+	section.add_child(_make_row_label("虚线长度 / 间隔（米）"))
 	var grid := GridContainer.new()
 	grid.columns = FORM_COLUMNS
 	grid.add_theme_constant_override(&"h_separation", 8)
 	grid.add_theme_constant_override(&"v_separation", 8)
 	grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	for form in RoadEdge.MARKING_FORM_COUNT:
+	for form in range(RoadEdge.MarkingForm.DASH_4_6, RoadEdge.MARKING_FORM_COUNT):
 		grid.add_child(_make_form_tile(form))
 	section.add_child(grid)
 	return section
 
 
-# @AI:FN <=_build_form_section ; one toggle tile: mini stroke + short label + selected dot
+# @AI:FN <=_build_form_section ; one toggle tile: mini stroke + short label
 func _make_form_tile(form: int) -> Button:
 	var button := Button.new()
 	button.custom_minimum_size = Vector2(0, TILE_HEIGHT)
@@ -476,10 +446,11 @@ func _make_form_tile(form: int) -> Button:
 	box.add_theme_constant_override(&"separation", 4)
 	button.add_child(box)
 	box.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	box.offset_top = 7.0
-	box.offset_bottom = -5.0
+	box.offset_top = 2.0
+	box.offset_bottom = -2.0
 	var glyph: Preview.Glyph = Preview.Glyph.new()
-	glyph.custom_minimum_size = Vector2(0, 22)
+	glyph.custom_minimum_size = Vector2(0, 16)
+	glyph.visible = form != RoadEdge.MarkingForm.NONE
 	glyph.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	glyph.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	box.add_child(glyph)
@@ -490,21 +461,9 @@ func _make_form_tile(form: int) -> Button:
 	label.add_theme_color_override(&"font_color", HudChromeStyle.COLOR_TEXT_SOFT)
 	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	box.add_child(label)
-	var dot := Panel.new()
-	dot.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	dot.add_theme_stylebox_override(&"panel", HudChromeStyle.flat_box(HudChromeStyle.COLOR_ACCENT, Color(0.0, 0.0, 0.0, 0.0), 3, 0))
-	dot.anchor_left = 1.0
-	dot.anchor_right = 1.0
-	dot.offset_left = -13.0
-	dot.offset_right = -7.0
-	dot.offset_top = 7.0
-	dot.offset_bottom = 13.0
-	dot.visible = false
-	button.add_child(dot)
 	_form_buttons.append(button)
 	_form_glyphs.append(glyph)
 	_form_labels.append(label)
-	_form_dots.append(dot)
 	return button
 
 
@@ -513,7 +472,7 @@ func _make_form_tile(form: int) -> Button:
 func _build_pattern_row() -> HBoxContainer:
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override(&"separation", 7)
-	row.add_child(_make_row_label("线型样式"))
+	row.add_child(_make_row_label("组合"))
 	var group := HBoxContainer.new()
 	group.add_theme_constant_override(&"separation", 7)
 	group.size_flags_horizontal = Control.SIZE_EXPAND_FILL

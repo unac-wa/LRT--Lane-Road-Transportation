@@ -12,7 +12,7 @@ const ITEM_RADIUS := 10
 const ICON_SIZE := 24
 
 # @AI:VAR item palette: idle icon and label tint, active uses COLOR_ON_ACCENT on the orange tile
-const COLOR_IDLE := Color("#c5ccd4")
+const COLOR_IDLE := HudChromeStyle.COLOR_TEXT_SOFT
 
 # @AI:VAR bold face: active label uses a heavier weight, generated once
 static var _bold_font: FontVariation
@@ -72,7 +72,7 @@ func _panel_style() -> StyleBoxFlat:
 # @AI:FN <=_ready ; cache icon/label children and style every item button
 func _bind_items() -> void:
 	_buttons.assign([_select_button, _build_button, _delete_button, _line_button, _split_button, _merge_button, _edge_merge_button, _eyedropper_button, _building_button])
-	_icon_names = PackedStringArray(["pointer", "road", "trash", "mark", "node", "merge", "node", "pick", "building"])
+	_icon_names = PackedStringArray(["pointer", "road", "trash", "mark", "node", "merge", "node_remove", "pick", "building"])
 	_tool_ids = PackedInt32Array([
 		RoadHUD.Tool.SELECT,
 		RoadHUD.Tool.BUILD,
@@ -194,7 +194,7 @@ func _sync_tool(tool: int) -> void:
 func _sync_display(on: bool) -> void:
 	_display_button.set_pressed_no_signal(on)
 	var color := HudChromeStyle.COLOR_ACCENT if on else COLOR_IDLE
-	_apply_colors(_display_icon, _display_label, "layers", color, false)
+	_apply_colors(_display_icon, _display_label, "status", color, false)
 
 
 # @AI:FN <=_sync_tool ; tint the icon and label, bold the active label
@@ -220,3 +220,15 @@ static func _bold_face() -> Font:
 		_bold_font.base_font = ThemeDB.fallback_font
 		_bold_font.variation_embolden = 0.6
 	return _bold_font
+
+
+# At high UI zoom keep every tool reachable without scrolling.
+func fit_height(height: float) -> void:
+	var compact := height < 835.0
+	$Body.add_theme_constant_override(&"separation", 2 if compact else 5)
+	var items := _buttons.duplicate()
+	items.append(_display_button)
+	for button: Button in items:
+		button.get_node("Content/Label").visible = not compact
+		button.custom_minimum_size = Vector2(44, 32) if compact else Vector2(68, 60)
+	reset_size()

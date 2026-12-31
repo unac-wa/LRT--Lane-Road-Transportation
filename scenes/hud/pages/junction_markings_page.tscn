@@ -4,122 +4,121 @@
 [ext_resource type="Script" path="res://scripts/hud/widget/collapse_arrow.gd" id="2_arrow"]
 [ext_resource type="PackedScene" path="res://scenes/hud/save_confirm_button.tscn" id="3_confirm"]
 
-[node name="JunctionMarkingsPage" type="VBoxContainer"]
+[node name="JunctionMarkingsPage" type="MarginContainer"]
 script = ExtResource("1_page")
+theme_override_constants/margin_top = 12
+theme_override_constants/margin_left = 20
+theme_override_constants/margin_right = 20
+theme_override_constants/margin_bottom = 12
+
+[node name="Content" type="VBoxContainer" parent="."]
+layout_mode = 2
 theme_override_constants/separation = 8
 
-[node name="Section" type="VBoxContainer" parent="."]
+[node name="Section" type="VBoxContainer" parent="Content"]
 unique_name_in_owner = true
 layout_mode = 2
 theme_override_constants/separation = 8
 
-[node name="MarkingHeader" type="HBoxContainer" parent="Section"]
+[node name="MarkingHeader" type="HBoxContainer" parent="Content/Section"]
+custom_minimum_size = Vector2(0, 36)
 unique_name_in_owner = true
 layout_mode = 2
 mouse_default_cursor_shape = 2
 theme_override_constants/separation = 6
 
-[node name="AccentBar" type="ColorRect" parent="Section/MarkingHeader"]
-custom_minimum_size = Vector2(3, 12)
-layout_mode = 2
-size_flags_vertical = 4
-mouse_filter = 2
-color = Color(0.945, 0.49, 0.125, 1)
-
-[node name="Title" type="Label" parent="Section/MarkingHeader"]
+[node name="Title" type="Label" parent="Content/Section/MarkingHeader"]
 layout_mode = 2
 size_flags_horizontal = 3
 mouse_filter = 2
-theme_override_colors/font_color = Color(0.95, 0.55, 0.18, 1)
 theme_override_font_sizes/font_size = 14
 text = "路口标线"
 
-[node name="Spacer" type="Control" parent="Section/MarkingHeader"]
+[node name="Spacer" type="Control" parent="Content/Section/MarkingHeader"]
 layout_mode = 2
 size_flags_horizontal = 3
 mouse_filter = 2
 
-[node name="MarkingArrow" type="Control" parent="Section/MarkingHeader"]
+[node name="MarkingArrow" type="Control" parent="Content/Section/MarkingHeader"]
 unique_name_in_owner = true
 layout_mode = 2
 mouse_filter = 2
 script = ExtResource("2_arrow")
 tint = Color(0.52, 0.52, 0.55, 1)
 
-[node name="MarkingBody" type="VBoxContainer" parent="Section"]
+[node name="MarkingBody" type="VBoxContainer" parent="Content/Section"]
 unique_name_in_owner = true
 layout_mode = 2
 theme_override_constants/separation = 8
 
-[node name="MarkingScroll" type="ScrollContainer" parent="Section/MarkingBody"]
+[node name="NoMarkings" type="Label" parent="Content/Section/MarkingBody"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_font_sizes/font_size = 14
+text = "暂无路口标线"
+
+[node name="MarkingScroll" type="ScrollContainer" parent="Content/Section/MarkingBody"]
 unique_name_in_owner = true
 custom_minimum_size = Vector2(0, 168)
 layout_mode = 2
 horizontal_scroll_mode = 0
 
-[node name="MarkingBox" type="VBoxContainer" parent="Section/MarkingBody/MarkingScroll"]
+[node name="MarkingBox" type="VBoxContainer" parent="Content/Section/MarkingBody/MarkingScroll"]
 unique_name_in_owner = true
 layout_mode = 2
 size_flags_horizontal = 3
 theme_override_constants/separation = 8
 
-[node name="ClearButton" parent="Section/MarkingBody" instance=ExtResource("3_confirm")]
+[node name="ClearButton" parent="Content/Section/MarkingBody" instance=ExtResource("3_confirm")]
 unique_name_in_owner = true
 visible = false
 custom_minimum_size = Vector2(0, 34)
 layout_mode = 2
 size_flags_horizontal = 3
-action_text = "清除所有"
-action_tooltip = "清除本节点全部路口/过渡段标线,斑马线不受影响"
+action_text = "清除路口标线"
+action_tooltip = "保留斑马线"
 requires_confirmation = true
 
-[node name="CrosswalkSection" type="VBoxContainer" parent="Section/MarkingBody"]
+[node name="CrosswalkSection" type="VBoxContainer" parent="Content"]
 unique_name_in_owner = true
 layout_mode = 2
 theme_override_constants/separation = 8
 
-[node name="CrosswalkHeader" type="HBoxContainer" parent="Section/MarkingBody/CrosswalkSection"]
+[node name="CrosswalkHeader" type="HBoxContainer" parent="Content/CrosswalkSection"]
+custom_minimum_size = Vector2(0, 36)
 unique_name_in_owner = true
 layout_mode = 2
 mouse_default_cursor_shape = 2
 theme_override_constants/separation = 6
 
-[node name="AccentBar" type="ColorRect" parent="Section/MarkingBody/CrosswalkSection/CrosswalkHeader"]
-custom_minimum_size = Vector2(3, 12)
-layout_mode = 2
-size_flags_vertical = 4
-mouse_filter = 2
-color = Color(0.945, 0.49, 0.125, 1)
-
-[node name="Title" type="Label" parent="Section/MarkingBody/CrosswalkSection/CrosswalkHeader"]
+[node name="Title" type="Label" parent="Content/CrosswalkSection/CrosswalkHeader"]
 layout_mode = 2
 size_flags_horizontal = 3
 mouse_filter = 2
-theme_override_colors/font_color = Color(0.95, 0.55, 0.18, 1)
 theme_override_font_sizes/font_size = 14
 text = "斑马线"
 
-[node name="Spacer" type="Control" parent="Section/MarkingBody/CrosswalkSection/CrosswalkHeader"]
+[node name="Spacer" type="Control" parent="Content/CrosswalkSection/CrosswalkHeader"]
 layout_mode = 2
 size_flags_horizontal = 3
 mouse_filter = 2
 
-[node name="CrosswalkArrow" type="Control" parent="Section/MarkingBody/CrosswalkSection/CrosswalkHeader"]
+[node name="CrosswalkArrow" type="Control" parent="Content/CrosswalkSection/CrosswalkHeader"]
 unique_name_in_owner = true
 layout_mode = 2
 mouse_filter = 2
 script = ExtResource("2_arrow")
 tint = Color(0.52, 0.52, 0.55, 1)
 
-[node name="CrosswalkBody" type="VBoxContainer" parent="Section/MarkingBody/CrosswalkSection"]
+[node name="CrosswalkBody" type="VBoxContainer" parent="Content/CrosswalkSection"]
 unique_name_in_owner = true
 layout_mode = 2
 theme_override_constants/separation = 8
 
-[node name="CrosswalkGrid" type="GridContainer" parent="Section/MarkingBody/CrosswalkSection/CrosswalkBody"]
+[node name="CrosswalkGrid" type="GridContainer" parent="Content/CrosswalkSection/CrosswalkBody"]
 unique_name_in_owner = true
 layout_mode = 2
 size_flags_horizontal = 3
-columns = 2
+columns = 1
 theme_override_constants/h_separation = 8
 theme_override_constants/v_separation = 8

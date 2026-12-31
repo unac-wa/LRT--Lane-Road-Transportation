@@ -870,37 +870,34 @@ func _update_info(reload_lanes: bool = true) -> void:
 			hud.clear_lanes()
 			_sync_lane_highlight()
 		if _tool == RoadHUD.Tool.BUILD:
-			var build_hint := "%s · %s" % [BuildMode.LABELS[_build_mode], BuildMode.TIPS[_build_mode]]
+			var build_hint := ""
 			if walk_mode:
-				build_hint = "人行道 · 宽 %.1f m\n可连接其他人行道或垂直接入道路侧边" % _build_width()
+				build_hint = "人行道宽 %.1f m" % _build_width()
 			if _is_curve_mode():
 				var need: int = BuildMode.CLICKS[_build_mode]
 				var step := mini(_curve_points.size() + 1, need)
-				build_hint += "\n第 %d/%d 步: %s" % [step, need, _curve_step_label(step, need)]
+				build_hint += "  %d/%d  %s" % [step, need, _curve_step_label(step, need)]
 			elif _build_mode == BuildMode.Kind.TRANSITION and not _transition_first.is_empty():
-				build_hint += "\n已选第一条道路端点,再点击另一条道路的端点"
+				build_hint += "  选择另一条路的端点"
 			var constraint_hint := _build_constraints.hint()
 			if not constraint_hint.is_empty():
-				build_hint += "\n" + constraint_hint
-			if _build_mode == BuildMode.Kind.STRAIGHT:
-				build_hint += "\n点击起点和终点，连续模式会沿用上一段终点"
-			build_hint += "\n右键退一步，Esc 取消当前建造"
-			hud.set_info(build_hint)
+				build_hint += "  " + constraint_hint
+			hud.set_info(build_hint.strip_edges())
 		elif _tool == RoadHUD.Tool.SELECT:
-			hud.set_info("点击路段后再点车道。按住 Shift 或 Ctrl 追加选择或拖动框选")
+			hud.set_info("Shift / Ctrl 加选或框选")
 		elif _tool == RoadHUD.Tool.BUILDING:
-			hud.set_info("建筑 · 左键落点或选择，右键退一步，Esc 取消")
+			hud.set_info("")
 		elif _tool == RoadHUD.Tool.SPLIT:
-			hud.set_info("增节点: 点击道路在点击处插入节点")
+			hud.set_info("点击道路添加节点")
 		elif _tool == RoadHUD.Tool.LINE:
 			if _replace_active:
-				hud.set_info("单击替换一条路，拖框批量替换。松开左键应用，右键或 Esc 取消拖框")
+				hud.set_info("单击替换一条路，拖框批量替换")
 			elif _line_first.is_empty():
-				hud.set_info("手动画线: 点击青色顶点选起点,再点另一个顶点连线\n顶点涵盖过渡段与路口端面,类型与弧度在顶部可选\n悬停标线高亮,点击可快捷改类型\n右键或 Esc 取消")
+				hud.set_info("点击青色端点画线，点击已有标线修改")
 			else:
-				hud.set_info("已选起点顶点,再点击另一个顶点完成连线\n右键或 Esc 取消")
+				hud.set_info("选择标线终点")
 		elif _tool == RoadHUD.Tool.MERGE:
-			hud.set_info("删节点: 点击两段道路之间的节点,合为一段并删除该节点")
+			hud.set_info("点击中间节点，连接两段道路")
 		elif _tool == RoadHUD.Tool.EYEDROPPER:
 			if _eyedropper != null and _eyedropper.has_snapshot():
 				hud.set_info("%s\n点击任意道路重新吸取" % _eyedropper.snapshot_label())
@@ -909,13 +906,13 @@ func _update_info(reload_lanes: bool = true) -> void:
 		else:
 			hud.set_info("点击节点或路段将其删除")
 	if _tool == RoadHUD.Tool.BUILD and (_selected_edge != -1 or _selected_node != -1):
-		hud.set_info("%s · %s" % [BuildMode.LABELS[_build_mode], BuildMode.TIPS[_build_mode]])
+		hud.set_info(_build_constraints.hint())
 	# @AI:WHY merge hint wins: the staged node pick must stay readable over the junction panel text
 	if _tool == RoadHUD.Tool.NODE_MERGE:
 		if _node_merge_first == -1:
-			hud.set_info("合并节点: 先后点击两个节点,合并为一个路口\n只登记路口,不改变道路与任何网格")
+			hud.set_info("依次选择两个节点，合成一个路口")
 		else:
-			hud.set_info("已选节点 #%d,再点击另一个节点\n两个节点将合并为一个统一的路口" % _node_merge_first)
+			hud.set_info("已选节点 #%d，选择另一个节点" % _node_merge_first)
 	if _batch.ids.size() > 1 and _batch.ids.has(_selected_edge):
 		hud.set_info("已选 %d 条道路 · 批量调整路面、纵断面、车道宽度与类型" % _batch.ids.size())
 	# 首次选择道路时 set_selection_mode 才会实例化检查器。
@@ -1002,13 +999,15 @@ func _build_junction_arms(nid: int) -> Array[JunctionArmEntry]:
 	var incidents := graph.junction_incident_edges(nid)
 	incidents.sort()
 	for eid in incidents:
+		var edge := graph.edges[eid]
 		var face := builder.get_arm_face(nid, eid)
-		if face == null:
+		if face == null and (edge.is_sidewalk() or graph.junction_degree(nid) < 2):
 			continue
 		var arm := JunctionArmEntry.new(eid, _arm_at_b(nid, eid))
 		arm.label = "道路 #%d · %s端" % [eid, "B" if arm.at_b else "A"]
-		arm.lateral = face.lateral
-		arm.slide = face.slide
+		# The mesh can still be pending on the first selection.
+		arm.lateral = face.lateral if face != null else edge.get_offset(arm.at_b)
+		arm.slide = face.slide if face != null else edge.get_slide(arm.at_b)
 		arms.append(arm)
 	return arms
 
