@@ -1,6 +1,6 @@
-# RoadBuilder
+# L.R.T
 
-Warning: most of the project have been completed by AI(GPT & DS). If you hate AI, please think twice before trying it.
+Warning: most of the project have been completed by AI.
 
 简体中文 | [English](README.en.md)
 
