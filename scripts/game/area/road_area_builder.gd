@@ -97,8 +97,12 @@ func _mark_dirty() -> void:
 
 
 # @AI:FN <=_mark_dirty ; rebuild at most once per REBUILD_MIN_INTERVAL_MSEC
+# Keep the published collision shapes throughout a live drag. The pending
+# edges already include all preview jobs and flush against the final curves.
 func _process(_delta: float) -> void:
 	if not _dirty:
+		return
+	if builder != null and not builder.geometry_settled():
 		return
 	if Time.get_ticks_msec() - _last_rebuild_msec < REBUILD_MIN_INTERVAL_MSEC:
 		return

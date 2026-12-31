@@ -21,12 +21,30 @@ var geometry_error := ""
 var paint_only := false
 var sink := PaintSink.new()
 
-# @AI:SCHEMA edge_results[]: eid:int ; curve:CurveSample ; parts:Dictionary[layer -> SurfaceBuilder]
-# @AI:SCHEMA edge_results[].paint_only: bool, present only on a paint-only task (merge keeps base parts)
-# @AI:VAR a null curve result still carries paint_only: the merge clears the old marking coverage
-var edge_results: Array[Dictionary] = []
-# @AI:SCHEMA node_results[]: nid:int ; parts:Dictionary ; crosswalks:Dictionary
-var node_results: Array[Dictionary] = []
+var edge_results: Array[EdgeResult] = []
+var node_results: Array[NodeResult] = []
+
+
+class EdgeResult:
+	var edge_id: int
+	var curve: CurveSample
+	var parts: Dictionary
+
+	func _init(id: int, sample: CurveSample, surfaces: Dictionary) -> void:
+		edge_id = id
+		curve = sample
+		parts = surfaces
+
+
+class NodeResult:
+	var node_id: int
+	var parts: Dictionary
+	var crosswalks: Dictionary
+
+	func _init(id: int, surfaces: Dictionary, zebra_surfaces: Dictionary) -> void:
+		node_id = id
+		parts = surfaces
+		crosswalks = zebra_surfaces
 
 
 # @AI:FN <=road_mesh_builder._dispatch_mesh

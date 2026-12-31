@@ -168,10 +168,19 @@ func _collect_deck() -> void:
 func _collect_roads(graph: RoadGraph, source: Callable, node_info: Dictionary, edge_query: Callable) -> void:
 	var candidates: Dictionary[int, bool] = {}
 	if edge_query.is_valid():
+		var margin := maxf(absf(deck_width.x), absf(deck_width.y)) + FOOTING_RADIUS + 24.0
+		# The index queries a rectangle. Group adjacent rings to query fewer
+		# cells while still covering curved spans and filtering exact bounds below.
+		const RINGS_PER_QUERY := 48
 		for rows: Array[Footprint.Ring] in _rows:
-			for index in range(rows.size() - 1):
-				var margin := maxf(absf(deck_width.x), absf(deck_width.y)) + FOOTING_RADIUS + 24.0
-				for eid: int in edge_query.call(rows[index].center, rows[index + 1].center, margin):
+			for start in range(0, rows.size() - 1, RINGS_PER_QUERY):
+				var box := Rect2(PointUtil.point_to_xz(rows[start].center), Vector2.ZERO)
+				var end := mini(start + RINGS_PER_QUERY, rows.size() - 1)
+				for i in range(start + 1, end + 1):
+					box = box.expand(PointUtil.point_to_xz(rows[i].center))
+				var a := Vector3(box.position.x, 0.0, box.position.y)
+				var b := Vector3(box.end.x, 0.0, box.end.y)
+				for eid: int in edge_query.call(a, b, margin):
 					candidates[eid] = true
 	else:
 		for eid in graph.edges:

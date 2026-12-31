@@ -231,7 +231,7 @@ const SECTOR_SIZES: Array[int] = [32, 64, 128, 256, 512]
 
 # @AI:VAR drawing ownership: finest slot a part can own, = BASE_CELL >> MAX_LEVEL, metres
 # @AI:SYNC sector/sector_grid.gd:MAX_LEVEL ; a deeper subdivision must lower this value and SECTOR_SIZES
-const OWNER_SLOT := 32
+const OWNER_SLOT := MeshChunkMath.OWNER_SLOT
 
 # @AI:VAR part handle: kind in the high bits so one index table serves edges, nodes and zebras
 const PART_EDGE := 0
@@ -301,7 +301,8 @@ var selected_lane_highlight := -1
 var arrow_stickers: Dictionary[int, Texture2D] = {}
 var arrow_sticker_layers: Dictionary[int, SectorLayer] = {}
 # Calculated during setup so node mesh workers only read numeric texture proportions.
-var wait_arrow_aspects: Dictionary[String, float] = {}
+var wait_arrow_straight_aspect := 0.0
+var wait_arrow_left_aspect := 0.0
 
 # @AI:VAR overlay chunk plan: custom lines + arrow stickers on the sector base cell grid
 # @AI:SCHEMA overlay_layers: id:int -> SectorLayer ; overlay_cells: id:int -> (cell:Vector2i -> SurfaceBuilder)

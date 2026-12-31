@@ -220,7 +220,7 @@ func setup(g: RoadGraph) -> void:
 		_pipeline.rebuild_finished.connect(_on_rebuild_finished)
 	if not _pipeline.rebuild_rejected.is_connected(mesh_rebuild_rejected.emit):
 		_pipeline.rebuild_rejected.connect(mesh_rebuild_rejected.emit)
-	publisher.setup(_ctx.parts, _ctx.sector_index)
+	publisher.setup(_ctx.sector_index)
 	planner.setup(get_viewport(), publisher, _ctx.sector_index)
 	_ctx.info_cache.info.clear()
 	_ctx.info_cache.dirty = true
@@ -252,17 +252,15 @@ func setup(g: RoadGraph) -> void:
 	bike_tint.set_shader_parameter(&"tint_luma", 0.22)
 	_median_green = SectorLayer.new(self, "MedianGreen", ProceduralTextures.median_green_material(), true)
 	_median_rail = SectorLayer.new(self, "MedianRail", ProceduralTextures.median_rail_material(), true)
-	publisher.sector_layers = {
-		LAYER_ASPHALT: _asphalt,
-		LAYER_SIDEWALK: _sidewalk,
-		LAYER_WHITE: _markings_white,
-		LAYER_YELLOW: _markings_yellow,
-		LAYER_ORANGE: _markings_orange,
-		LAYER_BUS: _tint_bus,
-		LAYER_BIKE: _tint_bike,
-		LAYER_MEDIAN_GREEN: _median_green,
-		LAYER_MEDIAN_RAIL: _median_rail,
-	}
+	publisher.bind_layer(LAYER_ASPHALT, _asphalt)
+	publisher.bind_layer(LAYER_SIDEWALK, _sidewalk)
+	publisher.bind_layer(LAYER_WHITE, _markings_white)
+	publisher.bind_layer(LAYER_YELLOW, _markings_yellow)
+	publisher.bind_layer(LAYER_ORANGE, _markings_orange)
+	publisher.bind_layer(LAYER_BUS, _tint_bus)
+	publisher.bind_layer(LAYER_BIKE, _tint_bike)
+	publisher.bind_layer(LAYER_MEDIAN_GREEN, _median_green)
+	publisher.bind_layer(LAYER_MEDIAN_RAIL, _median_rail)
 	var selection_material := ProceduralTextures.marker_material(Color(1.0, 0.62, 0.2, 0.03))
 	# Transparent sorting uses the whole mesh's origin, so keep the road tint below the lane tint.
 	selection_material.render_priority = -1
@@ -337,19 +335,21 @@ func _setup_arrow_stickers() -> void:
 
 
 func _setup_wait_arrow_layers() -> void:
-	_ctx.wait_arrow_aspects.clear()
-	var layers := {
-		Lane.Arrow.STRAIGHT: MeshContext.LAYER_WAIT_ARROW_STRAIGHT,
-		Lane.Arrow.LEFT: MeshContext.LAYER_WAIT_ARROW_LEFT,
-	}
-	for arrow: int in layers:
+	_ctx.wait_arrow_straight_aspect = 0.0
+	_ctx.wait_arrow_left_aspect = 0.0
+	for arrow: int in [Lane.Arrow.STRAIGHT, Lane.Arrow.LEFT]:
 		var key := _ctx.arrow_sticker_key(arrow, MeshContext.WAIT_ARROW_MAX_LENGTH)
 		var texture: Texture2D = _ctx.arrow_stickers.get(key)
 		if texture == null or texture.get_height() <= 0:
 			continue
-		var layer: String = layers[arrow]
-		_ctx.wait_arrow_aspects[layer] = float(texture.get_width()) / float(texture.get_height())
-		publisher.sector_layers[layer] = SectorLayer.new(self, "WaitArrow%d" % arrow, _ctx.arrow_sticker_layers[key].material)
+		var aspect := float(texture.get_width()) / float(texture.get_height())
+		var layer := MeshContext.LAYER_WAIT_ARROW_STRAIGHT
+		if arrow == Lane.Arrow.LEFT:
+			layer = MeshContext.LAYER_WAIT_ARROW_LEFT
+			_ctx.wait_arrow_left_aspect = aspect
+		else:
+			_ctx.wait_arrow_straight_aspect = aspect
+		publisher.bind_layer(layer, SectorLayer.new(self, "WaitArrow%d" % arrow, _ctx.arrow_sticker_layers[key].material))
 
 
 # @AI:FN <=job/mesh_pipeline.gd:rebuild_finished ; the facade owns the only public rebuild signal
@@ -491,6 +491,10 @@ func set_dragging(value: bool) -> void:
 
 
 # @AI:FN <=main_base.gd:_sync_builder_dragging ; geometry handles use a separate rebuild interval
+func set_drag_rebuild_frequency(hz: int) -> void:
+	_pipeline.drag_rebuild_interval_usec = floori(1000000.0 / clampi(hz, 15, 120))
+
+
 func set_geometry_dragging(value: bool) -> void:
 	_pipeline.set_geometry_dragging(value)
 
@@ -714,14 +718,14 @@ func get_transition_seams(nid: int) -> Array[Dictionary]:
 	var end_specs := _marks.arm_marking_specs(node.arms[1], 1.0)
 	if start_specs.is_empty() or end_specs.is_empty():
 		return seams
-	var seen: Dictionary[String, bool] = {}
+	var seen: Dictionary[Vector4i, bool] = {}
 	for pairing in _marks.pair_specs(start_specs, end_specs):
 		var from_spec: SeamSpec = pairing["from"]
 		var to_spec: SeamSpec = pairing["to"]
 		# @AI:WHY deleted seam: a NONE override paints nothing, so its HUD row must vanish
 		if _ctx.graph.get_transition_form(nid, from_spec.edge, from_spec.slot, to_spec.edge, to_spec.slot) == RoadEdge.MarkingForm.NONE:
 			continue
-		var id := "%d:%d|%d:%d" % [from_spec.edge, from_spec.slot, to_spec.edge, to_spec.slot]
+		var id := Vector4i(from_spec.edge, from_spec.slot, to_spec.edge, to_spec.slot)
 		if seen.has(id):
 			continue
 		seen[id] = true

@@ -1115,7 +1115,8 @@ func _build_median_strip(curve: CurveSample, span: Vector2, from_offset: float, 
 # @AI:WHY shared body: edge strips and transition bands must loft identically
 func build_median_strip_points(lo_points: PackedVector3Array, hi_points: PackedVector3Array, kind: int, builder: SurfaceBuilder, caps: bool) -> void:
 	if mini(lo_points.size(), hi_points.size()) >= 2:
-		MedianStrip.new(lo_points, hi_points, builder).build(kind, caps)
+		var preview := ctx != null and ctx.snap != null and ctx.snap.preview_medians
+		MedianStrip.new(lo_points, hi_points, builder).build(kind, caps, preview)
 
 
 const MedianStrip := preload("res://scripts/mesh/road/paint/median_strip.gd")

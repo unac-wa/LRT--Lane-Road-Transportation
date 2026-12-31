@@ -34,10 +34,16 @@ const PERF_SPIKE := MeshJob.PERF_SPIKE
 const REBUILD_DELAY_MAX := MeshJob.REBUILD_DELAY_MAX
 const REBUILD_CONTINUOUS_MS := MeshJob.REBUILD_CONTINUOUS_MS
 const REBUILD_SLOW_MS := MeshJob.REBUILD_SLOW_MS
-const DRAG_REBUILD_INTERVAL_USEC := 16667
+const DEFAULT_DRAG_REBUILD_HZ := 60
+var drag_rebuild_interval_usec := floori(1000000.0 / DEFAULT_DRAG_REBUILD_HZ)
 var _last_drag_rebuild_usec := 0
 var _geometry_dragging := false
-var _rebuild_on_next_change := false
+var _preview_median_edges: Dictionary[int, bool] = {}
+var _preview_median_nodes: Dictionary[int, bool] = {}
+var _active_dirty: Dictionary = {}
+var _active_deleted: Dictionary = {}
+var _rejected_dirty: Dictionary = {}
+var _rejected_deleted: Dictionary = {}
 var _previous_info: Dictionary[int, NodeInfo] = {}
 var _previous_tangents: Dictionary[int, Dictionary] = {}
 var _previous_seams: Dictionary[int, bool] = {}
@@ -76,8 +82,14 @@ func set_geometry_dragging(value: bool) -> void:
 		_last_drag_rebuild_usec = Time.get_ticks_usec()
 		# 按下前已经排队的更新也合并进首次拖动，避免连续启动两个任务。
 		if job.phase == MeshJob.RebuildPhase.IDLE and job.pending_delay >= 0.0:
-			job.pending_delay = DRAG_REBUILD_INTERVAL_USEC / 1000000.0
+			job.pending_delay = drag_rebuild_interval_usec / 1000000.0
+	elif not value and _geometry_dragging:
+		_last_drag_rebuild_usec = 0
+		if job.pending_delay >= 0.0:
+			job.pending_delay = 0.0
 	_geometry_dragging = value
+	if not value:
+		_queue_median_detail()
 
 
 # @AI:FN <=rebuild, _on_graph_changed ; idle -> start, busy -> restart once after the job
@@ -100,7 +112,7 @@ func _drag_rebuild_delay_seconds(now_usec: int) -> float:
 	if _last_drag_rebuild_usec <= 0:
 		return 0.0
 	var elapsed := now_usec - _last_drag_rebuild_usec
-	return maxf(0.0, float(DRAG_REBUILD_INTERVAL_USEC - elapsed) / 1000000.0)
+	return maxf(0.0, float(drag_rebuild_interval_usec - elapsed) / 1000000.0)
 
 
 # @AI:FN <=road_graph.changed (connected in setup) ; marks state only, never builds inline
@@ -128,12 +140,17 @@ func tick(delta: float) -> void:
 			print("PERF IDLE lod=%.2fms compose=%.2fms overlay=%.2fms queue=%d" % [(probe_lod - probe_start) / 1000.0, (probe_compose - probe_lod) / 1000.0, (done - probe_compose) / 1000.0, planner.compose_pending()])
 	if job.pending_delay < 0.0:
 		return
-	job.pending_delay -= delta
-	if job.pending_delay > 0.0:
-		return
+	var now := Time.get_ticks_usec()
+	if _geometry_dragging:
+		if _drag_rebuild_delay_seconds(now) > 0.0:
+			return
+	else:
+		job.pending_delay -= delta
+		if job.pending_delay > 0.0:
+			return
 	job.pending_delay = -1.0
 	if ctx.dragging:
-		_last_drag_rebuild_usec = Time.get_ticks_usec()
+		_last_drag_rebuild_usec = now
 	_begin_rebuild()
 	# @AI:WHY same frame: starting the job and waiting for the next frame costs a visible step
 	_step_rebuild()
@@ -162,6 +179,9 @@ func _begin_rebuild() -> void:
 	job.start_ms = Time.get_ticks_msec()
 	var dirty := ctx.graph.take_dirty()
 	var deleted := ctx.graph.take_deleted()
+	_restore_rejected_scope(dirty, deleted)
+	_active_dirty = dirty
+	_active_deleted = deleted
 	job.deleted_edges = PackedInt32Array()
 	job.deleted_nodes = PackedInt32Array()
 	for eid: int in deleted["edges"]:
@@ -170,8 +190,7 @@ func _begin_rebuild() -> void:
 	for nid: int in deleted["nodes"]:
 		if not ctx.graph.nodes.has(nid):
 			job.deleted_nodes.append(nid)
-	job.all = bool(dirty["all"]) or not ctx.parts.ready or _rebuild_on_next_change
-	_rebuild_on_next_change = false
+	job.all = bool(dirty["all"]) or not ctx.parts.ready
 	job.edges = PackedInt32Array()
 	job.nodes = PackedInt32Array()
 	job.paint = PackedInt32Array()
@@ -197,6 +216,24 @@ func _begin_rebuild() -> void:
 	job.custom = job.all or bool(dirty.get("custom", false)) or _custom_links_touched()
 	Log.debug("mesh rebuild begin edges=%d nodes=%d all=%s" % [job.edges.size(), job.nodes.size(), str(job.all)], "road_mesh_builder", "_begin_rebuild")
 	job.phase = MeshJob.RebuildPhase.COLLECT
+
+
+func _restore_rejected_scope(dirty: Dictionary, deleted: Dictionary) -> void:
+	if _rejected_dirty.is_empty():
+		return
+	dirty["all"] = dirty["all"] or _rejected_dirty["all"]
+	dirty["custom"] = dirty["custom"] or _rejected_dirty["custom"]
+	var all_decals: bool = (dirty["decal"] and dirty["decal_edges"].is_empty()) \
+		or (_rejected_dirty["decal"] and _rejected_dirty["decal_edges"].is_empty())
+	dirty["decal"] = dirty["decal"] or _rejected_dirty["decal"]
+	for key: String in ["edges", "nodes", "face_nodes", "paint_edges", "decal_edges"]:
+		dirty[key] = _merge_ids(dirty[key], _rejected_dirty[key])
+	if all_decals:
+		dirty["decal_edges"] = PackedInt32Array()
+	for key: String in ["edges", "nodes"]:
+		deleted[key] = _merge_ids(deleted[key], _rejected_deleted[key])
+	_rejected_dirty = {}
+	_rejected_deleted = {}
 
 
 # @AI:FN <=_begin_rebuild all branch ; whole ctx.graph in edge-then-node draw order
@@ -446,7 +483,7 @@ func _step_rebuild() -> void:
 					_apply_arrow_paint_fallback()
 				job.upload_layers.clear()
 				for layer in UPLOAD_MARKING_LAYERS:
-					if publisher.dirty_layers.has(layer):
+					if publisher.layer_is_dirty(layer):
 						job.upload_layers.append(layer)
 				job.cursor = 0
 				job.phase = MeshJob.RebuildPhase.UPLOAD_MARKINGS
@@ -498,14 +535,26 @@ func _reject_rebuild(error: String) -> void:
 	_previous_seams = {}
 	job.clear_scope()
 	job.phase = MeshJob.RebuildPhase.IDLE
-	_rebuild_on_next_change = true
+	# Validation fails before publication. Keep the old mesh and retry only
+	# the consumed scope when fresh edits arrive.
+	_rejected_dirty = _active_dirty
+	_rejected_deleted = _active_deleted
+	_active_dirty = {}
+	_active_deleted = {}
 	rebuild_rejected.emit(error)
 	if job.restart_pending:
 		job.restart_pending = false
 		_schedule_rebuild(false)
 
 
-static func pending_geometry(graph: RoadGraph) -> MeshPipeline:
+static func _merge_ids(ids: PackedInt32Array, extra: PackedInt32Array) -> PackedInt32Array:
+	for id in extra:
+		if not ids.has(id):
+			ids.append(id)
+	return ids
+
+
+static func pending_geometry(graph: RoadGraph, extra: Dictionary = {}) -> MeshPipeline:
 	# Build confirmation derives the same scoped faces without reading or editing a running job.
 	var check := MeshPipeline.new()
 	check.ctx = MeshContext.new()
@@ -515,7 +564,11 @@ static func pending_geometry(graph: RoadGraph) -> MeshPipeline:
 	check.node_paint = MeshNodePaint.new()
 	check.node_paint.ctx = check.ctx
 	check.node_paint.job = check.job
-	check._merge_dirty_scope(graph.pending_geometry())
+	var dirty := graph.pending_geometry()
+	if not extra.is_empty():
+		for key: String in ["edges", "nodes", "face_nodes"]:
+			dirty[key] = _merge_ids(dirty[key], extra[key])
+	check._merge_dirty_scope(dirty)
 	if check.job.edges.is_empty() and check.job.nodes.is_empty() and check.job.face_nodes.is_empty():
 		return null
 	check._seed_member_info()
@@ -617,7 +670,50 @@ func _connection_error() -> String:
 	return ""
 
 
+# Record only published median parts. A job that was in flight at mouse-up
+# can still publish silhouettes before the final detail pass.
+func _record_preview_medians() -> void:
+	if not ctx.snap.preview_medians:
+		return
+	for task in job.tasks:
+		for result in task.edge_results:
+			if _has_median_surface(result.parts):
+				_preview_median_edges[result.edge_id] = true
+		for result in task.node_results:
+			if _has_median_surface(result.parts):
+				_preview_median_nodes[result.node_id] = true
+
+
+func _has_median_surface(parts: Dictionary) -> bool:
+	for layer in [MeshContext.LAYER_MEDIAN_RAIL, MeshContext.LAYER_MEDIAN_GREEN]:
+		var surface: SurfaceBuilder = parts.get(layer)
+		if surface != null and not surface.is_empty():
+			return true
+	return false
+
+
+func _queue_median_detail() -> void:
+	if _preview_median_edges.is_empty() and _preview_median_nodes.is_empty():
+		return
+	var changed := false
+	for eid in _preview_median_edges:
+		if ctx.graph.edges.has(eid):
+			ctx.graph.mark_edge(eid, false)
+			changed = true
+	for nid in _preview_median_nodes:
+		if ctx.graph.nodes.has(nid):
+			ctx.graph.mark_node_face(nid)
+			changed = true
+	_preview_median_edges.clear()
+	_preview_median_nodes.clear()
+	if changed:
+		_schedule_rebuild(false)
+
+
 func _begin_publication() -> void:
+	_record_preview_medians()
+	_active_dirty = {}
+	_active_deleted = {}
 	_previous_info = {}
 	_previous_tangents = {}
 	_previous_seams = {}
@@ -682,6 +778,8 @@ func _finish_rebuild() -> void:
 	flush_selection()
 	marks.rebuild_highlight()
 	# @AI:WHY after the flush: listeners read the settled curve cache, never a half merged job
+	if not _geometry_dragging:
+		_queue_median_detail()
 	rebuild_finished.emit()
 	# @AI:WHY restart also while dragging: the mesh must keep following the cursor
 	if job.restart_pending:
@@ -753,6 +851,7 @@ func _scope_layers() -> int:
 func _freeze_snapshot() -> void:
 	var frozen := MeshSnapshot.new()
 	frozen.relaxed_build = ctx.graph.relaxed_build
+	frozen.preview_medians = _geometry_dragging
 	frozen.info = job.info
 	frozen.nodes = ctx.graph.nodes.duplicate()
 	frozen.node_heights = ctx.graph.node_heights.duplicate()

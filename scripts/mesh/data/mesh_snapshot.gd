@@ -10,6 +10,7 @@ extends RefCounted
 
 var info: Dictionary[int, NodeInfo] = {}
 var relaxed_build := false
+var preview_medians := false
 
 var nodes: Dictionary[int, Vector3] = {}
 var edges: Dictionary[int, RoadEdge] = {}

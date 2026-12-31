@@ -14,7 +14,7 @@ var _road_node_handle_drag := false
 var _shape_screen_grab := Vector2.ZERO
 var _last_shape_frame := -1
 var _pending_shape_screen := Vector2.INF
-var _bridge_drag_error := ""
+var _bridge_drag_scope: Dictionary = {}
 
 
 func _begin_curve_handle_drag(index: int) -> bool:
@@ -229,11 +229,11 @@ func _flush_shape_preview(force := false) -> void:
 				graph.move_node(_drag_member, _drag_target)
 		_road_overlay.preview_node(graph, member, _drag_target, _dragging_member < 0)
 	if not graph.node_heights.is_empty():
-		var plans := builder.bridges.preview_edit()
-		var note := _bridge_preview.show_plans(plans, graph, true)
-		_bridge_drag_error = note if _bridge_preview.level == BuildHint.Level.ERROR else ""
-		if not note.is_empty():
-			hud.set_info(note)
+		# A mesh job can consume the dirty IDs before mouse-up. Keep the last
+		# nonempty scope so release validation samples the final live positions.
+		var scope := graph.pending_geometry()
+		if not scope.edges.is_empty() or not scope.nodes.is_empty() or not scope.face_nodes.is_empty():
+			_bridge_drag_scope = scope
 
 
 func _begin_shape_history() -> void:
@@ -249,11 +249,15 @@ func _finish_shape_drag(commit: bool) -> void:
 	_last_shape_frame = -1
 	var changed := _drag_started or _shape_history_open
 	var selected_endpoint := _drag_member if commit and _road_node_handle_drag and not changed else -1
+	var edited_arm := _dragging_arm.is_active()
 	var had_road_handle := _road_node_handle_drag or _dragging_handle != HandleId.NONE
-	if commit and not _bridge_drag_error.is_empty():
-		commit = false
-		hud.set_info(_bridge_drag_error + "，已恢复原道路")
-	_bridge_drag_error = ""
+	if commit and not _bridge_drag_scope.is_empty():
+		for plan in builder.bridges.preview_edit(_bridge_drag_scope):
+			if not plan.unsupported_spans.is_empty():
+				commit = false
+				hud.set_info(builder.bridges.support_error(plan) + "，已恢复原道路")
+				break
+	_bridge_drag_scope = {}
 	_bridge_preview.clear()
 	if _shape_history_open:
 		if commit:
@@ -282,8 +286,14 @@ func _finish_shape_drag(commit: bool) -> void:
 	if changed or had_road_handle:
 		_road_overlay.clear()
 		_update_markers()
-		if commit:
-			_update_info(selected_endpoint >= 0)
+		if selected_endpoint >= 0:
+			_update_info()
+		elif commit:
+			# A shape edit preserves the selected entity and its inspector rows.
+			# Publication updates alignment and bridge fields from the new mesh.
+			if edited_arm and graph.nodes.has(_selected_node):
+				hud.set_junction_arms(_build_junction_arms(_selected_node))
+			_refresh_network_stats()
 
 
 # @AI:FN <=_line_click replace branch ; one click swaps the road under the cursor

@@ -103,14 +103,13 @@ func _run_mesh_task(task: MeshTask) -> void:
 			var curve: CurveSample = node_paint.sample_edge(eid, ctx.snap.info, false)
 			if curve == null:
 				# @AI:WHY still report: a too-short edge must drop its stale curve and paint on merge
-				task.edge_results.append({"eid": eid, "curve": null, "parts": {}, "paint_only": task.paint_only})
+				task.edge_results.append(MeshTask.EdgeResult.new(eid, null, {}))
 				continue
 			edge_paint.build_edge(paint, eid, curve, task.paint_only)
 			var edge_row := paint.take_parts()
 			if not task.paint_only and task.geometry_error.is_empty() and edge_feeds_connection(ctx, curve):
 				task.geometry_error = structural_surface_error("路段 #%d" % eid, edge_row, ctx.snap.relaxed_build, ctx.snap_edge(eid).is_sidewalk())
-			paint.layers.clear()
-			task.edge_results.append({"eid": eid, "curve": curve, "parts": edge_row, "paint_only": task.paint_only})
+			task.edge_results.append(MeshTask.EdgeResult.new(eid, curve, edge_row))
 		return
 	for nid in task.batch:
 		_build_node(nid, task, paint)
@@ -135,8 +134,7 @@ func _build_node(nid: int, task: MeshTask, paint: MeshPaintJob) -> void:
 	var parts := paint.take_parts()
 	if node.is_junction() and task.geometry_error.is_empty():
 		task.geometry_error = structural_surface_error("节点 #%d 的连接" % nid, parts, ctx.snap.relaxed_build, node_paint.is_sidewalk_node(node))
-	task.node_results.append({"nid": nid, "parts": parts, "crosswalks": crosswalk_row})
-	paint.layers.clear()
+	task.node_results.append(MeshTask.NodeResult.new(nid, parts, crosswalk_row))
 
 
 static func edge_feeds_connection(context: MeshContext, curve: CurveSample) -> bool:
@@ -163,40 +161,40 @@ static func structural_surface_error(owner: String, parts: Dictionary, relaxed :
 # @AI:FN <=publish_mesh ; main thread only: merge one edge or node result at a time
 func _merge_task_result(task: MeshTask, index: int) -> void:
 	if task.kind == MeshTask.Kind.EDGE:
-		_merge_edge_result(task.edge_results[index])
+		_merge_edge_result(task.edge_results[index], task.paint_only)
 		return
 	_merge_node_result(task.node_results[index])
 
 
 # @AI:FN <=_merge_task_result ; curve cache, part cache and the layer mask of one edge result
 # @AI:WHY full mask: a geometry task rebuilds every layer of that edge, medians included
-func _merge_edge_result(result: Dictionary) -> void:
-	var eid := int(result["eid"])
-	var curve: CurveSample = result["curve"]
+func _merge_edge_result(result: MeshTask.EdgeResult, paint_only: bool) -> void:
+	var eid := result.edge_id
+	var curve := result.curve
 	if curve == null:
 		ctx.edge_curves.erase(eid)
 		# @AI:WHY empty paint: a vanished marking row must clear the old coverage of its cells
-		if result.get("paint_only", false):
+		if paint_only:
 			_merge_paint_parts(eid, {})
 		return
-	if result.get("paint_only", false):
-		_merge_paint_parts(eid, result["parts"])
+	if paint_only:
+		_merge_paint_parts(eid, result.parts)
 		if not ctx.edge_curves.has(eid):
 			ctx.edge_curves[eid] = curve
 		return
 	ctx.edge_curves[eid] = curve
-	var edge_row: Dictionary = result["parts"]
+	var edge_row := result.parts
 	ctx.parts.edge_parts[eid] = edge_row
 	publisher.index_part(PART_EDGE, eid, edge_row, LAYER_MASK_ALL)
 
 
 # @AI:FN <=_merge_task_result ; hull, zebra and their index records of one node result
-func _merge_node_result(result: Dictionary) -> void:
-	var nid := int(result["nid"])
-	var node_row: Dictionary = result["parts"]
+func _merge_node_result(result: MeshTask.NodeResult) -> void:
+	var nid := result.node_id
+	var node_row := result.parts
 	ctx.parts.node_parts[nid] = node_row
 	publisher.index_part(PART_NODE, nid, node_row, LAYER_MASK_ALL)
-	var crosswalks: Dictionary = result["crosswalks"]
+	var crosswalks := result.crosswalks
 	if crosswalks.is_empty():
 		return
 	ctx.parts.crosswalk_parts[nid] = crosswalks

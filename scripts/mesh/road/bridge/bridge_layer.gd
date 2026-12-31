@@ -94,10 +94,10 @@ func validate_pending(job: MeshJob, sampler: MeshNodePaint) -> String:
 	return ""
 
 
-func preview_edit() -> Array[Plan]:
+func preview_edit(extra: Dictionary = {}) -> Array[Plan]:
 	if _ctx.graph.node_heights.is_empty():
 		return []
-	var check := MeshPipeline.pending_geometry(_ctx.graph)
+	var check := MeshPipeline.pending_geometry(_ctx.graph, extra)
 	if check == null:
 		return []
 	return _pending_plans(check.job, check.node_paint)

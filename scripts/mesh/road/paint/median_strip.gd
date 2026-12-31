@@ -35,11 +35,14 @@ func _init(lo: PackedVector3Array, hi: PackedVector3Array, builder: SurfaceBuild
 			_normal_sign = 1.0
 
 
-func build(kind: int, caps: bool) -> void:
+func build(kind: int, caps: bool, preview := false) -> void:
 	var length := _distance[-1]
 	if length < RoadGeometry.EPS:
 		return
 	var rail := Lane.is_rail(kind)
+	if preview:
+		_build_silhouette(kind, _builder)
+		return
 	var highway := kind == Lane.Kind.MEDIAN_HIGHWAY
 	var count := maxi(1, roundi(length / (3.0 if rail else 4.0)))
 	var step := length / count
@@ -109,7 +112,10 @@ func _place(model: Template, start: float, step: float, side := 0) -> void:
 func _build_mid(kind: int) -> void:
 	if _builder.mid_detail == null:
 		_builder.mid_detail = SurfaceBuilder.new()
-	var mid := _builder.mid_detail
+	_build_silhouette(kind, _builder.mid_detail)
+
+
+func _build_silhouette(kind: int, mid: SurfaceBuilder) -> void:
 	var green := kind == Lane.Kind.MEDIAN_GREEN
 	var highway := kind == Lane.Kind.MEDIAN_HIGHWAY
 	var color := Color(0.012, 0.265, 0.117) if highway else Color(0.55, 0.59, 0.65)

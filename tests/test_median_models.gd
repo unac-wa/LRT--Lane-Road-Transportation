@@ -57,12 +57,41 @@ func _ready() -> void:
 	if not _check_posts() or not _check_lod(builder.publisher):
 		get_tree().quit(1)
 		return
+	if not await _check_drag_median(builder, graph, graph.edges.keys()[0], MeshContext.LAYER_MEDIAN_RAIL) \
+			or not await _check_drag_median(builder, graph, graph.edges.keys()[2], MeshContext.LAYER_MEDIAN_GREEN):
+		push_error("Expected a simplified median during drag and full detail after release")
+		get_tree().quit(1)
+		return
 	if OS.get_cmdline_user_args().has("bench"):
 		_benchmark()
 	elif not OS.get_cmdline_user_args().is_empty():
 		await _preview(OS.get_cmdline_user_args()[0])
 	print("median models: ALL PASS")
 	get_tree().quit()
+
+
+func _check_drag_median(builder: RoadMeshBuilder, graph: RoadGraph, eid: int, layer: String) -> bool:
+	var nid: int = graph.edges[eid].b
+	var original: SurfaceBuilder = builder.parts.edge_parts[eid][layer]
+	builder.set_dragging(true)
+	builder.set_geometry_dragging(true)
+	graph.move_node(nid, graph.nodes[nid] + Vector3(0, 0, 2))
+	var preview: SurfaceBuilder = original
+	for frame in 240:
+		await get_tree().process_frame
+		preview = builder.parts.edge_parts[eid][layer]
+		if preview != original:
+			break
+	builder.set_dragging(false)
+	builder.set_geometry_dragging(false)
+	for frame in 240:
+		await get_tree().process_frame
+		if builder.geometry_settled():
+			break
+	var final: SurfaceBuilder = builder.parts.edge_parts[eid][layer]
+	print(layer, " vertices before/drag/after ", original._verts.size(), "/", preview._verts.size(), "/", final._verts.size())
+	return builder.geometry_settled() and preview != original and final != preview \
+		and not preview.is_empty() and preview._verts.size() * 4 < final._verts.size()
 
 
 func _narrow_bed() -> bool:

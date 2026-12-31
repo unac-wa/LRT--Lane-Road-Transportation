@@ -29,7 +29,7 @@ const TARGET_MERGE_LENGTH := 36.0
 const TARGET_DIVERGE_LENGTH := 30.0
 
 # @AI:VAR reasons logged once per rep + reason so a broken ramp never spams the log
-static var _warned: Dictionary[String, bool] = {}
+static var _warned: Dictionary[int, PackedStringArray] = {}
 
 
 # @AI:SCHEMA Port: edge_id:int ; at_a:bool ; trim:float ; center:Vector3 ; outward:Vector3 ; lateral:Vector3 ; face_offset:float ; half_width:float ; lane_offsets:PackedFloat32Array ; grade:float ; sidewalk_plus:float ; sidewalk_minus:float
@@ -701,10 +701,13 @@ static func _config_value(key: String, fallback: float) -> float:
 # @AI:FN <=build ; one log line per rep + reason
 static func _warn_once(p_rep: int, reason_text: String) -> void:
 	var reason_final := reason_text if not reason_text.is_empty() else "unknown"
-	var key := "%d:%s" % [p_rep, reason_final]
-	if _warned.has(key):
+	var reasons: PackedStringArray
+	if _warned.has(p_rep):
+		reasons = _warned[p_rep]
+	if reasons.has(reason_final):
 		return
-	_warned[key] = true
+	reasons.append(reason_final)
+	_warned[p_rep] = reasons
 	Log.warn("ramp plan fallback rep=%d reason=%s" % [p_rep, reason_final], "ramp", "build")
 
 

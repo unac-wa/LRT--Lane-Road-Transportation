@@ -11,6 +11,22 @@ const LAYER_ORDER: PackedStringArray = [
 	"median_green", "median_rail", "wait_arrow_straight", "wait_arrow_left",
 ]
 const PART_KIND_SHIFT := 24
+const OWNER_SLOT := 32
+
+
+# @AI:WHY box centre: a surface can cross base cells but has exactly one drawing owner
+static func owner_slot(box: AABB) -> Vector2i:
+	var centre := box.get_center()
+	return Vector2i(floori(centre.x / OWNER_SLOT), floori(centre.z / OWNER_SLOT))
+
+
+# @AI:INVARIANT only slots wholly contained by the chunk can compose here
+static func owner_slots_in_chunk(chunk_size: float, key: Vector2i) -> Rect2i:
+	var origin := Vector2(key) * chunk_size
+	var first := Vector2i((origin / OWNER_SLOT).ceil())
+	var last := Vector2i(((origin + Vector2.ONE * (chunk_size - OWNER_SLOT)) / OWNER_SLOT).floor())
+	return Rect2i(first, last - first + Vector2i.ONE)
+
 
 
 # @AI:FN <=upload/mesh_sector_publisher.gd:_mark_chunks_dirty, upload/mesh_lod_planner.gd:_rebuild_visible_plan ; chunk keys covering a world XZ rect

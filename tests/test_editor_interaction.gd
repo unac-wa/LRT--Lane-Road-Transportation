@@ -566,12 +566,17 @@ func _test_drag_rebuild_interval() -> void:
 	_app.builder.set_dragging(true)
 	_app.builder.set_geometry_dragging(true)
 	pipeline._schedule_rebuild(false)
-	_check(job.pending_delay >= 0.015 and job.pending_delay <= 0.017,
-		"drag mesh rebuild waits for the 60 Hz interval")
-	job.pending_delay = -1.0
+	_check(job.pending_delay >= 0.0 and job.pending_delay <= 0.0167
+		and pipeline.drag_rebuild_interval_usec == 16666,
+		"drag mesh rebuild coalesces moves at a 60 Hz maximum")
 	_app.builder.set_dragging(false)
 	_app.builder.set_geometry_dragging(false)
 	pipeline.set_geometry_dragging(false)
+	_check(job.pending_delay == 0.0, "release immediately schedules the final mesh")
+	job.pending_delay = -1.0
+	_app.drag_mesh_rebuild_hz = 90
+	_check(pipeline.drag_rebuild_interval_usec == 11111, "Inspector frequency changes the drag interval at runtime")
+	_app.drag_mesh_rebuild_hz = MeshPipeline.DEFAULT_DRAG_REBUILD_HZ
 
 
 func _check(ok: bool, message: String) -> void:

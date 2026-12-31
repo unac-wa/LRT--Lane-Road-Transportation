@@ -197,7 +197,9 @@ func _process_frame(_delta: float) -> void:
 		return
 	var now := Time.get_ticks_msec()
 	if _dirty:
-		if street_facilities and _mesh_builder != null and not _mesh_builder.geometry_settled():
+		# Keep existing trees and facilities visible until the final road
+		# curves have been published after an edit.
+		if _mesh_builder != null and not _mesh_builder.geometry_settled():
 			return
 		if now - _last_rebuild_msec < REBUILD_MIN_INTERVAL_MSEC:
 			return

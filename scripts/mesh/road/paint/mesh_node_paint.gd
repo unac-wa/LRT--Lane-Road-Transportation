@@ -18,6 +18,7 @@ var marks: MeshMarks
 var last_scope_nodes := PackedInt32Array()
 # @AI:VAR constant aliases: every value is defined in context/mesh_context.gd only
 const CURB_HEIGHT := MeshContext.CURB_HEIGHT
+const WaitAreaPaint = preload("res://scripts/mesh/road/paint/mesh_wait_area_paint.gd")
 const MARK_Y := MeshContext.MARK_Y
 const HULL_LIFT := MeshContext.HULL_LIFT
 const BAND_BOTTOM := MeshContext.BAND_BOTTOM
@@ -1279,7 +1280,6 @@ const CHANNEL_STEP := 1.0
 const CHANNEL_MIN_WIDTH := 0.05
 const CHANNEL_MIN_ISLAND := 0.3
 
-const JunctionPath = preload("res://scripts/core/road/junction_lane_path.gd")
 
 
 # @AI:FN <=road_mesh_junction._build_intersection_surface ; design paint after hull, bands and anchors
@@ -1297,7 +1297,7 @@ func _build_junction_design(nid: int, node: NodeInfo, asphalt: SurfaceBuilder, s
 	# @AI:WHY 渠化与待行区只属于真交口: 过渡段只采集端点
 	if node.is_junction():
 		_build_channelization(node, safe, asphalt, sidewalk, white)
-		_build_wait_areas(node, safe, white, paint)
+		WaitAreaPaint.draw(node, safe, white, paint)
 
 
 # @AI:FN <=_build_junction_design ; rep of the group this node renders for, plain node keeps its id
@@ -1396,76 +1396,6 @@ func _build_channelization(node: NodeInfo, design: JunctionDesign, asphalt: Surf
 		MeshRibbon.draw_solid_polyline(white, island_pts, LINE_WIDTH, MARK_Y)
 
 
-# @AI:BLOCK tags=junction.design,wait.area
-func _build_wait_areas(node: NodeInfo, design: JunctionDesign, white: SurfaceBuilder, paint: MeshPaintJob) -> void:
-	if design.wait_areas.is_empty():
-		return
-	var entries: Array[JunctionPath.End] = []
-	var exits: Array[JunctionPath.End] = []
-	for arm in node.arms:
-		if arm.absorbed:
-			continue
-		var edge := ctx.snap_edge(arm.edge_id)
-		var curve := ctx.snap_curve(arm.edge_id)
-		if edge != null and curve != null:
-			JunctionDesignRules.collect_wait_ends(arm, edge, curve, design, entries, exits)
-	for source in entries:
-		var path := JunctionPath.build(source, exits, design)
-		if path != null:
-			_draw_wait_area(path, source.width, white, paint)
-
-
-# 标线与车辆都在相同的弧长处取点，横向停车线垂直于局部行驶方向。
-func _draw_wait_area(path: JunctionPath.Wait, width: float, white: SurfaceBuilder, paint: MeshPaintJob) -> void:
-	var half := width * 0.5 - LINE_WIDTH
-	var stop := path.pose_at(path.stop)
-	var right := stop.basis.z * half
-	MeshRibbon.marking_quad(white, stop.origin - right, stop.origin + right, MeshContext.STOP_LINE_WIDTH, MARK_Y)
-	var shape := MeshMarkingRules.dash_shape(RoadEdge.MarkingForm.DASH_1_1)
-	var rail_end := path.stop - MeshContext.STOP_LINE_WIDTH * 0.5
-	for side in [-half, half]:
-		var points := PackedVector3Array()
-		for i in path.points.size():
-			if path.cum[i] >= rail_end:
-				break
-			points.append(path.points[i] + RoadGeometry.lateral(path.headings[i]).normalized() * side)
-		var end := path.pose_at(rail_end)
-		points.append(end.origin + end.basis.z * side)
-		MeshRibbon.draw_dashed_polyline(white, points, LINE_WIDTH, shape.x, shape.x + shape.y, MARK_Y)
-	_draw_wait_arrow(path, half - LINE_WIDTH * 0.5, paint)
-
-
-func _draw_wait_arrow(path: JunctionPath.Wait, available_half_width: float, paint: MeshPaintJob) -> void:
-	var layer := MeshContext.LAYER_WAIT_ARROW_LEFT if path.kind == JunctionDesign.WaitKind.LEFT else MeshContext.LAYER_WAIT_ARROW_STRAIGHT
-	var aspect: float = ctx.wait_arrow_aspects.get(layer, 0.0)
-	if aspect <= 0.0 or available_half_width <= RoadGeometry.EPS:
-		return
-	var length := minf(MeshContext.WAIT_ARROW_MAX_LENGTH, path.stop * 0.5)
-	length = minf(length, available_half_width * 2.0 / aspect)
-	var half_span := length * aspect * 0.5
-	var start := (path.stop - length) * 0.5
-	var surface: SurfaceBuilder = paint.layers.get(layer)
-	if surface == null:
-		surface = paint.layer(layer, SurfaceBuilder.MARKING_UV_SCALE)
-	var segments := ceili(length / JunctionPath.SAMPLE_STEP)
-	var lift := MARK_Y + MeshContext.ARROW_STICKER_LIFT
-	var tail := path.pose_at(start)
-	var v0 := 1.0
-	for segment in range(1, segments + 1):
-		var along := float(segment) / segments
-		var tip := path.pose_at(start + length * along)
-		var v1 := 1.0 - along
-		var tail_center := RoadGeometry.at_height(tail.origin, lift)
-		var tip_center := RoadGeometry.at_height(tip.origin, lift)
-		var tail_right := tail.basis.z * half_span
-		var tip_right := tip.basis.z * half_span
-		surface.add_band_quad(
-			tail_center - tail_right, tip_center - tip_right, tip_center + tip_right, tail_center + tail_right, UP,
-			Vector2(0.0, v0), Vector2(0.0, v1), Vector2(1.0, v1), Vector2(1.0, v0))
-		tail = tip
-		v0 = v1
-
-
 # @AI:VAR layer names of the MeshPaintJob tables: values defined in context/mesh_context.gd only
 const LAYER_ASPHALT := MeshContext.LAYER_ASPHALT
 const LAYER_SIDEWALK := MeshContext.LAYER_SIDEWALK
@@ -1478,7 +1408,7 @@ const LAYER_MEDIAN_GREEN := MeshContext.LAYER_MEDIAN_GREEN
 const LAYER_MEDIAN_RAIL := MeshContext.LAYER_MEDIAN_RAIL
 
 # @AI:FN <=job/mesh_dispatch.gd:_run_mesh_task ; one node of a task: hull, curb bands and seam paint
-# @AI:INVARIANT writes job.layers and job.sink only: the worker never sees a SectorLayer
+# @AI:INVARIANT writes paint buffers and job.sink only: the worker never sees a SectorLayer
 func build_node(paint: MeshPaintJob, nid: int) -> void:
 	var asphalt := paint.layer(LAYER_ASPHALT, SurfaceBuilder.ASPHALT_UV_SCALE)
 	var sidewalk := paint.layer(LAYER_SIDEWALK, SurfaceBuilder.SIDEWALK_UV_SCALE)

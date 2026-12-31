@@ -12,9 +12,8 @@ extends RefCounted
 var ctx: MeshContext
 # @AI:VAR frozen node info: snap.info while a job runs, main thread only for the inline path
 var info: Dictionary[int, NodeInfo] = {}
-# @AI:VAR target builders by layer name: the worker never sees a SectorLayer
-# @AI:SCHEMA layers: layer:String -> SurfaceBuilder
-var layers: Dictionary[String, SurfaceBuilder] = {}
+# @AI:VAR target builders indexed by MeshChunkMath.LAYER_ORDER
+var _layers: Array[SurfaceBuilder] = []
 # @AI:VAR pick caches of the finished task: anchors, seam paints, zebras, guide rows
 var sink: PaintSink = null
 
@@ -24,12 +23,15 @@ func setup(p_ctx: MeshContext, p_info: Dictionary[int, NodeInfo], p_sink: PaintS
 	ctx = p_ctx
 	info = p_info
 	sink = p_sink
+	_layers.resize(MeshChunkMath.LAYER_ORDER.size())
 
 
 # @AI:FN <=paint/mesh_edge_paint.gd:paint_edge ; register one layer builder of this task
 func layer(name: String, scale: float) -> SurfaceBuilder:
 	var builder := SurfaceBuilder.new(scale)
-	layers[name] = builder
+	var index := MeshChunkMath.LAYER_ORDER.find(name)
+	assert(index >= 0, "Unregistered mesh paint layer")
+	_layers[index] = builder
 	return builder
 
 
@@ -37,8 +39,14 @@ func layer(name: String, scale: float) -> SurfaceBuilder:
 # @AI:WHY empty parts are dropped: the cache must stay small on lane-only or paint-free edges
 func take_parts() -> Dictionary:
 	var parts := {}
-	for name: String in layers:
-		var builder: SurfaceBuilder = layers[name]
+	for index in _layers.size():
+		var builder := _layers[index]
 		if builder != null and not builder.is_empty():
-			parts[name] = builder
+			parts[MeshChunkMath.LAYER_ORDER[index]] = builder
+		_layers[index] = null
 	return parts
+
+
+func get_layer(name: String) -> SurfaceBuilder:
+	var index := MeshChunkMath.LAYER_ORDER.find(name)
+	return _layers[index] if index >= 0 else null

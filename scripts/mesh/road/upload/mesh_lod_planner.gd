@@ -258,7 +258,7 @@ func _apply_visibility(cam: Vector3) -> void:
 	_compose_cam = cam
 	_keep_pending_compose()
 	for layer in LAYER_ORDER:
-		var sector: SectorLayer = publisher.sector_layers.get(layer)
+		var sector := publisher.sector_layer(layer)
 		if sector == null:
 			continue
 		var bit := MeshChunkMath.layer_bit(layer)
@@ -329,7 +329,7 @@ func _chunk_distance(chunk: Vector3i) -> float:
 # @AI:FN <=_apply_visibility, drain_compose ; swap in every deferred chunk only once nothing waits
 func _flush_deferred_hides() -> void:
 	for layer in LAYER_ORDER:
-		var sector: SectorLayer = publisher.sector_layers.get(layer)
+		var sector := publisher.sector_layer(layer)
 		if sector != null:
 			sector.flush_deferred()
 	for id: int in overlay_layers:
