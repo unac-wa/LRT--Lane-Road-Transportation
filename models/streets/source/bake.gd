@@ -7,7 +7,7 @@ const MATERIAL := ROOT + "coating.res"
 func _init() -> void:
 	var groups := OS.get_cmdline_user_args()
 	if groups.is_empty():
-		groups = PackedStringArray(["lamps", "furniture", "signals", "signs", "wait_board"])
+		groups = PackedStringArray(["lamps", "furniture", "signals", "signs", "wait_board", "sedan"])
 	# Partial mesh rebuilds reuse the shared coating without rewriting other assets.
 	if groups.size() > 1 or not ResourceLoader.exists(MATERIAL):
 		var coating := ShaderMaterial.new()
@@ -70,7 +70,7 @@ func _bake(path: String, id: String, material: ShaderMaterial) -> bool:
 		var reduced := PackedInt32Array(data[2])
 		if reduced.is_empty() or reduced.size() % 3 != 0 or reduced.size() >= indices.size():
 			return false
-		lods[0.02] = reduced
+		lods[0.002 if id == "sedan" else 0.02] = reduced
 	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays, [], lods)
 	if id == "signal_wait":
 		var messages := Image.load_from_file(ROOT + "source/wait_board/05_text.png")
@@ -101,3 +101,4 @@ func _bake(path: String, id: String, material: ShaderMaterial) -> bool:
 	mesh.surface_set_material(0, material)
 	print(id, " triangles=", indices.size() / 3, " bounds=", mesh.get_aabb())
 	return ResourceSaver.save(mesh, ROOT + id + ".res", ResourceSaver.FLAG_COMPRESS) == OK
+

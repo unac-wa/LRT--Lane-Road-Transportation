@@ -3,7 +3,7 @@ extends Node3D
 
 const SIGNAL_VIEW_END := 900.0
 const SIGNAL_VIEW_END_MARGIN := 64.0
-const ARM_HEIGHT := 5.55
+const ARM_HEIGHT := 6.65
 const LENS_FRONT := 0.135
 const LENS_VIEW_END := 320.0
 const CAR := preload("res://models/streets/signal_car.res")
@@ -17,10 +17,8 @@ const LED := preload("res://models/streets/signal_led.gdshader")
 const STOP_ICON := preload("res://models/streets/signal_stop.res")
 const STRIDE_ICON := preload("res://models/streets/signal_stride.res")
 const CYCLE_ICON := preload("res://models/streets/signal_cycle.res")
-const VEHICLE_HEAD_HEIGHT := 4.98
-const PEDESTRIAN_HEAD_HEIGHT := 2.33
-const PEDESTRIAN_POST_HEIGHT := 2.80
-const PEDESTRIAN_POST_MESH_HEIGHT := 2.45
+const VEHICLE_HEAD_HEIGHT := ARM_HEIGHT - 0.57
+const PEDESTRIAN_HEAD_HEIGHT := 2.44
 
 
 class Approach:
@@ -128,9 +126,6 @@ func _build_approach(spec: SignalSpec) -> Approach:
 	if spec.has_crosswalk:
 		approach.right_pole = _make_part(root, POST)
 		approach.left_pole = _make_part(root, POST)
-		var post_scale := PEDESTRIAN_POST_HEIGHT / PEDESTRIAN_POST_MESH_HEIGHT
-		approach.right_pole.scale.y = post_scale
-		approach.left_pole.scale.y = post_scale
 		approach.pedestrians.append(_build_head(root, "CrosswalkRight", false, true))
 		approach.pedestrians.append(_build_head(root, "CrosswalkLeft", false, true))
 	return approach
@@ -206,13 +201,13 @@ func _place_approach(approach: Approach, spec: SignalSpec) -> void:
 			approach.other_arm.queue_free()
 			approach.other_arm = null
 	if spec.has_crosswalk:
-		approach.right_pole.position.x = spec.right_pole
-		approach.left_pole.position.x = spec.left_pole
+		approach.right_pole.position = Vector3(spec.right_pole, spec.right_base, 0)
+		approach.left_pole.position = Vector3(spec.left_pole, spec.left_base, 0)
 		var right := approach.pedestrians[0].root
-		right.position = Vector3(spec.right_pole - 0.18, PEDESTRIAN_HEAD_HEIGHT, 0.0)
+		right.position = Vector3(spec.right_pole - 0.18, spec.right_base + PEDESTRIAN_HEAD_HEIGHT, 0.0)
 		right.rotation.y = -PI * 0.5
 		var left := approach.pedestrians[1].root
-		left.position = Vector3(spec.left_pole + 0.18, PEDESTRIAN_HEAD_HEIGHT, 0.0)
+		left.position = Vector3(spec.left_pole + 0.18, spec.left_base + PEDESTRIAN_HEAD_HEIGHT, 0.0)
 		left.rotation.y = PI * 0.5
 
 

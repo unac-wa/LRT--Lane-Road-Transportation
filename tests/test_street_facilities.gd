@@ -214,6 +214,7 @@ func _preview(folder: String, signal_head: Node3D) -> void:
 	await _shot(folder, "signal", signal_head.to_global(Vector3(0.55, -0.42, 1.87)), signal_head.global_position)
 	await _shot(folder, "signal_arm", signal_head.to_global(Vector3(2.4, -2.8, 10)), signal_head.to_global(Vector3(3.6, -0.96, 0)))
 	await _shot(folder, "avenue", Vector3(37, 3.2, 5), Vector3(8, 3.7, 1))
+	await _scale_preview(folder)
 	await _shot(folder, "crossing", Vector3(0, 2.9, 10), Vector3(11, 3.5, 4))
 	await _shot(folder, "kerb", Vector3(24, 1.6, 10.2), Vector3(21, 1.1, 7.45))
 	await _shot(folder, "local", Vector3(12, 3.5, 111), Vector3(32, 3.4, 113))
@@ -243,3 +244,25 @@ func _shot(folder: String, id: String, eye: Vector3, target: Vector3) -> void:
 	timings.sort()
 	print(id, " GPU median ms ", timings[10], " visible props ", props.prop_count())
 	get_viewport().get_texture().get_image().save_png(folder.path_join(id + ".png"))
+
+func _scale_preview(folder: String) -> void:
+	var people := PedestrianStore.new()
+	var walkers := preload("res://scripts/game/app/pedestrian_view.gd").new()
+	add_child(walkers)
+	for x: float in [11.8, 15.8, 17.2]:
+		var id := people.alloc()
+		people.position[id] = Vector3(x, MeshContext.CURB_HEIGHT, 8.85)
+		people.direction[id] = Vector3.LEFT
+	walkers.sync(people)
+	var fleet := SimView.new()
+	fleet.setup(null)
+	add_child(fleet)
+	for i in 2:
+		var size := fleet._size_for(i)
+		var origin := Vector3(13 + 6*i, size.y * 0.5, 5.3)
+		fleet._multimesh.set_instance_transform(i, Transform3D(SimView._travel_basis(Vector3.LEFT, size), origin))
+	fleet._multimesh.visible_instance_count = 2
+	await _shot(folder, "scale", Vector3(2, 1.65, -9), Vector3(11, 2.85, 5))
+	await _shot(folder, "scale_curb", Vector3(6, 1.55, 10.4), Vector3(13, 1.48, 6.8))
+	fleet.queue_free()
+	walkers.queue_free()

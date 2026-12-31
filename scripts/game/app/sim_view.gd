@@ -4,10 +4,10 @@ extends Node3D
 # @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
 #@ai:role=sim_view|deps=sim_world.gd,lane_graph.gd,road_geometry.gd,curve_sample.gd|callers=main.gd|risk=2
 #@ai:tags=sim,view,vehicle,multimesh,box,placeholder,transform,lateral,heading,lane.change,turn,junction.gap,lod,cache
-# @AI:IMPL placeholder vehicles: one MultiMesh of unit boxes, per car scale carries the random size
+# @AI:IMPL vehicles: one MultiMesh of normalized sedans, per car scale carries the random size
 # @AI:INVARIANT read only: the view never writes a store column
 # @AI:INVARIANT lane centre uses the same lateral walk as the paint layer, so cars sit on the asphalt
-# @AI:INVARIANT the box long axis is X, so the basis puts X on the travel tangent, never -Z
+# @AI:INVARIANT the vehicle long axis is X, so the basis puts X on the travel tangent, never -Z
 # @AI:INVARIANT the junction arc is driven by s, never by a wall clock, so speed stays continuous
 # @AI:INVARIANT smoothness lives here: LOD only skips view updates, it never feeds back into the sim
 # @AI:CONSTRAINT no physics body, no per car Node: one draw call for the whole fleet
@@ -15,13 +15,13 @@ extends Node3D
 # @AI:VAR instance ceiling, kept above SimWorld.max_vehicles so the loop never overflows
 const MAX_INSTANCES := 1024
 
-# @AI:VAR placeholder box size range in metres: length, height, width
+# @AI:VAR passenger car size range in metres: length, height, width
 const WIDTH_MIN := 1.7
-const WIDTH_SPAN := 0.35
+const WIDTH_SPAN := 0.22
 const HEIGHT_MIN := 1.45
-const HEIGHT_SPAN := 0.35
+const HEIGHT_SPAN := 0.17
 const LENGTH_MIN := 4.2
-const LENGTH_SPAN := 1.3
+const LENGTH_SPAN := 0.85
 
 # @AI:VAR curve sampling step used to recover the tangent, in metres
 const HEADING_STEP := 0.5
@@ -146,26 +146,17 @@ func setup(p_sim: SimWorld) -> void:
 	_multimesh.transform_format = MultiMesh.TRANSFORM_3D
 	_multimesh.instance_count = MAX_INSTANCES
 	_multimesh.visible_instance_count = 0
-	_multimesh.mesh = _make_box()
+	_multimesh.mesh = preload("res://models/streets/sedan.res")
 	# @AI:WHY MultiMeshInstance3D: a plain MeshInstance3D has no multimesh slot
 	var node := MultiMeshInstance3D.new()
 	node.name = "Vehicles"
+	node.lod_bias = 8.0
 	node.multimesh = _multimesh
 	add_child(node)
 	_lane_table_id = 0
 	_lane_version = -1
 	_geoms.clear()
 	_curves.clear()
-
-
-# @AI:FN <=setup ; unit cube plus a flat grey material, scale comes from the instance basis
-func _make_box() -> BoxMesh:
-	var box := BoxMesh.new()
-	box.size = Vector3.ONE
-	var material := StandardMaterial3D.new()
-	material.albedo_color = Color(0.78, 0.79, 0.82)
-	box.material = material
-	return box
 
 
 # @AI:BLOCK tags=sync,lod,slot ; one pass per frame, writes only the instances that actually changed

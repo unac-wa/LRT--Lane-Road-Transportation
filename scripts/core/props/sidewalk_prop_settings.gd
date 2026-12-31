@@ -36,7 +36,7 @@ const SNAP_STEP := 0.25
 # @AI:VAR global switch + longitudinal/lateral layout
 # A missing lamp override selects the road-width preset.
 var lamps: FacilitySettings
-var enabled := true
+var enabled := false
 var spacing_m := SPACING_DEFAULT
 var margin_start_m := MARGIN_DEFAULT
 var margin_end_m := MARGIN_DEFAULT

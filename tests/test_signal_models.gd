@@ -42,11 +42,13 @@ func run_checks() -> void:
 	var bike: SignalUnit = approach.lanes[1]
 	var walk: SignalUnit = approach.pedestrians[0]
 	for head: SignalUnit in approach.pedestrians:
-		check(is_equal_approx(head.root.position.y, 2.33), "raised pedestrian head")
+		check(is_equal_approx(head.root.position.y, 2.44), "raised pedestrian head")
 	for post: MeshInstance3D in [approach.right_pole, approach.left_pole]:
 		var bounds := post.get_aabb()
 		check(is_zero_approx(post.position.y + bounds.position.y * post.scale.y), "pedestrian post starts at ground level")
-		check(is_equal_approx(bounds.end.y * post.scale.y, 2.80), "pedestrian post reaches raised head")
+		check(is_equal_approx(bounds.end.y * post.scale.y, 2.92), "pedestrian post reaches raised head")
+	check(car.root.position.y + TrafficLightSystem.CAR.get_aabb().position.y >= 5.5, "vehicle clearance")
+	check(car.root.position.y + TrafficLightSystem.WAIT_BOARD.get_aabb().position.y >= 5.5, "board clearance")
 	check(car.turn == -1 and is_equal_approx(car.deadline, 23.0), "arrow and timer")
 	check(is_equal_approx(system._display.get_shader_parameter(&"sim_seconds"), 18.0), "shared clock")
 	check(approach.arm.transform.basis.determinant() > 0.0 and approach.arm.transform.basis.x.x < 0, "cantilever orientation")

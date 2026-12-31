@@ -195,7 +195,7 @@ def arm():
 
 def mast(short):
     group("post" if short else "mast")
-    h, r = (2.45,.056) if short else (6.05,.105)
+    h, r = (2.92,.056) if short else (7.15,.115)
     tube("Tapered shaft", [(.02,1.18*r),(h-.018,.84*r)], paint)
     if block:
         return
@@ -207,7 +207,7 @@ def mast(short):
     tube("Brushed trim", [(boot-.026,1.45*r),(boot-.017,1.45*r)], alloy)
     tube("Crown", [(h-.041,.91*r),(h-.012,.91*r),(h,.70*r)], steel)
     if not short:
-        for z, height in ((5.42,.216),(5.94,.096)):
+        for z, height in ((6.52,.216),(7.04,.096)):
             tube("Arm collar", [(z-height*.5,.112),(z+height*.5,.112)], alloy)
             panel("Arm socket", 0, z, .181, height, -.276, -.067, paint, .014)
             panel("Arm end cap", 0, z, .206, height+.016, -.296, -.271, steel, .012)

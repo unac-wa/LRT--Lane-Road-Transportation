@@ -70,6 +70,8 @@ func _initialize() -> void:
 	_test_turn_heading()
 	_test_travel_basis()
 	print("sim view: %s" % ("ALL PASS" if _failures == 0 else "FAIL(%d)" % _failures))
+	_view.free()
+	_sim.free()
 	quit(0 if _failures == 0 else 1)
 
 

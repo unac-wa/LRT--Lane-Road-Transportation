@@ -72,3 +72,9 @@ finish.py 导出临时 mesh.json，按 Blender (X,Y,Z) 到 Godot (X,Z,-Y) 转换
 ~~~
 
 街道测试场景另输出 wait_allow.png、wait_stop.png 和 wait_dark.png，使用固定车道状态复现三种牌面。
+
+### 人车比例对照
+
+以米建模。悬臂横梁平直段相对杆底 6.65 m，机动车灯下沿 5.57 m，待行牌下沿 5.52 m。人行灯下沿距杆底 2.10 m，有人行道时两侧分别计入路缘高差。高度区间参考 [GB 14886-2016 第 7.5 节](https://gf.cabr-fire.com/m/article-56764.htm)，坡道与桥下净空仍需按场景检查。
+
+轿车 Blender 源文件在 source/sedan，按 4.616 × 1.86 × 1.50 m 制作，导出后归一化，SimView 按车辆编号设置实例尺寸。沿用单个 MultiMesh。执行该目录 build.py 后以 bake.gd -- sedan 重建。街道测试截图 scale 和 scale_curb 使用游戏内行人及车辆实例，分别从路口和路缘观察。

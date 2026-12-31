@@ -1337,6 +1337,8 @@ func _place_traffic_spec(spec: SignalSpec, node: NodeInfo, arm: ArmInfo, edge: R
 			spec.dir = tangent * step
 		spec.pos = RoadGeometry.point_at_station(curve, station) \
 			+ RoadGeometry.lateral(tangent) * curve.offset_at(station)
+	spec.right_base = CURB_HEIGHT if arm.sidewalk_right > 0.0 else 0.0
+	spec.left_base = CURB_HEIGHT if arm.sidewalk_left > 0.0 else 0.0
 	spec.right_pole = arm.half_width + clampf(arm.sidewalk_right * 0.45, 0.15, 1.3)
 	spec.left_pole = -(arm.half_width + clampf(arm.sidewalk_left * 0.45, 0.15, 1.3))
 	if not spec.lane_slots.is_empty():
