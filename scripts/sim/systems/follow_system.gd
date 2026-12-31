@@ -106,9 +106,6 @@ static var _step := 0
 # @AI:VAR acceleration scratch buffer, resized to the row count per tick
 static var _accel := PackedFloat32Array()
 
-# @AI:VAR per-store lane index: instance id -> {owner, order, member}; weakref drops recycled stores
-static var _caches: Dictionary[int, Dictionary] = {}
-
 # @AI:VAR front car of every occupied lane, refreshed once per tick instead of per car
 # @AI:WHY one table: spill and the exit gate ask for the same downstream leader, 2 dictionary walks per car
 static var _front := PackedInt32Array()
@@ -156,7 +153,9 @@ static func tick(store: VehicleStore, lane_graph: LaneGraph, dt: float, noise_st
 	if has_noise:
 		_prepare_noise(dt, noise_std)
 
-	var order := _sync_lane_index(store, lane_graph, _lane_cache(store))
+	var lane_limit := lane_graph.total_lanes if lane_graph != null else -1
+	store.lane_index.sync(store.lane, store.s, lane_limit)
+	var order := store.lane_index.order
 	_fill_front(lane_graph, order)
 	_prepare_lane_cache(lane_graph, barriers, order)
 
@@ -247,7 +246,7 @@ static func merge_leader(store: VehicleStore, lanes: LaneGraph, id: int) -> int:
 
 # @AI:BLOCK tags=front.table,spill,junction.gate ; one pass per tick over the occupied lanes
 # @AI:FN <=tick ; lane id -> smallest s id, cleared in place so no per tick allocation
-static func _fill_front(lanes: LaneGraph, order: Dictionary) -> void:
+static func _fill_front(lanes: LaneGraph, order: Dictionary[int, PackedInt32Array]) -> void:
 	if lanes == null:
 		return
 	var total := lanes.total_lanes
@@ -277,7 +276,7 @@ static func _front_of(lane_id: int) -> int:
 # @AI:BLOCK tags=lane_cache,turn.cap,junction.gate,barrier ; one pass per step over the occupied lanes
 # @AI:FN <=tick ; hoists every constant lane read of _turn_limit, _apply_exit_gate and _apply_barrier
 # @AI:WHY constant inside a step: one table beats a property read plus three method calls per car
-static func _prepare_lane_cache(lanes: LaneGraph, barriers: RefCounted, order: Dictionary) -> void:
+static func _prepare_lane_cache(lanes: LaneGraph, barriers: RefCounted, order: Dictionary[int, PackedInt32Array]) -> void:
 	if lanes == null:
 		return
 	var total := lanes.total_lanes
@@ -328,104 +327,17 @@ static func _hard_line(lane: int, line: float) -> bool:
 	return _lane_hard[lane] != 0 or line == _lane_inner_stop[lane]
 
 
-# @AI:BLOCK tags=lane_index,bucket,leader ; keep the previous order, so sorting costs only the new rows
-static func _sync_lane_index(store: VehicleStore, lanes: LaneGraph, cache: Dictionary) -> Dictionary:
-	var order: Dictionary = cache["order"]
-	var member: PackedInt32Array = cache["member"]
-	var rows := store.lane.size()
-	if member.size() != rows:
-		member.resize(rows)
-
-	# @AI:WHY bounds: a net rebuild remaps lane ids one step later, a stale id must not index the lane tables
-	var lane_total := lanes.total_lanes if lanes != null else -1
-	for lane in order.keys():
-		var car_ids: PackedInt32Array = order[lane]
-		var valid: bool = lane_total < 0 or lane < lane_total
-		var write := 0
-		for read in car_ids.size():
-			var id := car_ids[read]
-			if valid and store.lane[id] == lane:
-				# Reuse the packed array until a departure actually changes its contents.
-				if write != read:
-					car_ids[write] = id
-				write += 1
-			elif member[id] == lane + 1:
-				member[id] = 0
-		if write == 0:
-			order.erase(lane)
-		elif write != car_ids.size():
-			car_ids.resize(write)
-			order[lane] = car_ids
-
-	for id in rows:
-		var lane := store.lane[id]
-		if lane < 0 or (lane_total >= 0 and lane >= lane_total) or member[id] == lane + 1:
-			continue
-		# @AI:INVARIANT ascending s inside a lane, so index k+1 is the nearest car ahead
-		var car_ids: PackedInt32Array = order.get(lane, PackedInt32Array())
-		var pos := car_ids.size()
-		while pos > 0 and store.s[car_ids[pos - 1]] > store.s[id]:
-			pos -= 1
-		car_ids.insert(pos, id)
-		order[lane] = car_ids
-		member[id] = lane + 1
-	cache["member"] = member
-	return order
-
-
-# @AI:FN <=tick, prepare_lane_changes ; per-store index, a weakref tells a live store from a recycled instance id
-static func _lane_cache(store: VehicleStore) -> Dictionary:
-	var key := int(store.get_instance_id())
-	var cache: Dictionary = _caches.get(key, {})
-	var owner: WeakRef = cache.get("owner", null)
-	if owner != null and owner.get_ref() == store:
-		return cache
-	cache = {"owner": weakref(store), "order": {}, "member": PackedInt32Array()}
-	_caches[key] = cache
-	_prune_caches()
-	return cache
-
-
 # A standalone caller can start with a store that has never run a follow tick.
 static func prepare_lane_changes(store: VehicleStore, lanes: LaneGraph) -> void:
-	var cache := _lane_cache(store)
-	var member: PackedInt32Array = cache["member"]
-	if member.size() != store.lane.size():
-		_sync_lane_index(store, lanes, cache)
+	if not store.lane_index.tracks_slot_count(store.lane.size()):
+		var lane_limit := lanes.total_lanes if lanes != null else -1
+		store.lane_index.sync(store.lane, store.s, lane_limit)
 
 
-# Keep lane moves visible within the same tick. The caller provides the target car immediately ahead.
-# Target -1 removes the vehicle from the index when it leaves the network.
+# Keep lane moves visible within the same tick. Target -1 leaves the network.
 static func move_to_lane(store: VehicleStore, id: int, target: int, target_leader: int) -> void:
-	var cache := _lane_cache(store)
-	var order: Dictionary = cache["order"]
-	var member: PackedInt32Array = cache["member"]
-	if id >= member.size():
-		member.resize(store.lane.size())
-	var source := member[id] - 1
-	if source >= 0:
-		var source_ids: PackedInt32Array = order[source]
-		source_ids.remove_at(source_ids.find(id))
-		if source_ids.is_empty():
-			order.erase(source)
-		else:
-			order[source] = source_ids
-	if target >= 0:
-		var target_ids: PackedInt32Array = order.get(target, PackedInt32Array())
-		var insert_at := target_ids.find(target_leader) if target_leader >= 0 else target_ids.size()
-		target_ids.insert(insert_at, id)
-		order[target] = target_ids
-	member[id] = target + 1
-	cache["member"] = member
+	store.lane_index.move(id, target, target_leader, store.lane.size())
 	store.lane[id] = target
-
-
-# @AI:FN <=_lane_cache ; dead stores are dropped so the cache cannot grow without bound
-static func _prune_caches() -> void:
-	for key in _caches.keys():
-		var owner: WeakRef = _caches[key]["owner"]
-		if owner.get_ref() == null:
-			_caches.erase(key)
 
 
 # @AI:FN <=tick, change_system ; IDM acceleration, leader < 0 means free road
@@ -627,19 +539,13 @@ static func _apply_exit_gate(store: VehicleStore, id: int, lanes: LaneGraph, lan
 
 
 # @AI:FN <=collision_system ; lanes holding at least one car in the cached index, empty before the first tick
-static func occupied_lanes(store: VehicleStore) -> Array:
-	var cache: Dictionary = _caches.get(int(store.get_instance_id()), {})
-	if cache.is_empty():
-		return []
-	return cache["order"].keys()
+static func occupied_lanes(store: VehicleStore) -> Array[int]:
+	return store.lane_index.order.keys()
 
 
 # @AI:FN <=collision_system ; ascending s ids of one lane, the same list the leader pass uses
 static func lane_slice(store: VehicleStore, lane_id: int) -> PackedInt32Array:
-	var cache: Dictionary = _caches.get(int(store.get_instance_id()), {})
-	if cache.is_empty():
-		return PackedInt32Array()
-	return cache["order"].get(lane_id, PackedInt32Array())
+	return store.lane_index.lane_slice(lane_id)
 
 
 # @AI:FN <=_spill_pair, _apply_exit_gate, sim_world ; smallest s car of a lane, -1 when empty
@@ -654,29 +560,7 @@ static func front_on(store: VehicleStore, lane_id: int) -> int:
 
 # @AI:FN <=change_system ; leader and follower around a station, self excluded
 static func neighbors(store: VehicleStore, lane_id: int, s: float, skip_id: int = -1) -> Vector2i:
-	var cache: Dictionary = _caches.get(int(store.get_instance_id()), {})
-	if cache.is_empty():
-		return Vector2i(-1, -1)
-	var order: Dictionary = cache["order"]
-	var car_ids: PackedInt32Array = order.get(lane_id, PackedInt32Array())
-	var count := car_ids.size()
-	if count == 0:
-		return Vector2i(-1, -1)
-	var lo := 0
-	var hi := count
-	while lo < hi:
-		var mid := (lo + hi) >> 1
-		if store.s[car_ids[mid]] <= s:
-			lo = mid + 1
-		else:
-			hi = mid
-	var leader := car_ids[lo] if lo < count else -1
-	var follower := car_ids[lo - 1] if lo > 0 else -1
-	if leader == skip_id:
-		leader = car_ids[lo + 1] if lo + 1 < count else -1
-	if follower == skip_id:
-		follower = car_ids[lo - 2] if lo > 1 else -1
-	return Vector2i(leader, follower)
+	return store.lane_index.neighbors(lane_id, s, skip_id, store.s)
 
 
 # @AI:FN <=tick ; semi-implicit substeps with a frozen accel, so a large dt stays stable

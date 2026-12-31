@@ -10,6 +10,8 @@ const Roads := preload("res://scripts/building/building_roads.gd")
 const AccessLink = preload("res://scripts/building/access_link.gd")
 const RoadSnapshot = preload("res://scripts/building/road_snapshot.gd")
 const WalkQuery = preload("res://scripts/building/walk_query.gd")
+const WalkNetwork = preload("res://scripts/sim/walk_network.gd")
+const Polyline = preload("res://scripts/sim/util/polyline_3d.gd")
 const EPS := 0.002
 const SEAM_HEIGHT := 0.015
 const STREET_DISTANCE := 3.0
@@ -21,29 +23,6 @@ var _links := PackedInt32Array()
 var paths: Dictionary[int, PackedVector3Array] = {}
 
 
-class WalkSegment:
-	var a: int
-	var b: int
-	var edge: int
-	var span: Roads.SidewalkSpan
-	var cuts: Array[int] = []
-
-	func _init(first: int, last: int, owner: int, surface: Roads.SidewalkSpan) -> void:
-		a = first
-		b = last
-		edge = owner
-		span = surface
-
-
-class Attachment:
-	var node: int
-	var path: PackedVector3Array
-
-	func _init(vertex: int, connector: PackedVector3Array) -> void:
-		node = vertex
-		path = connector
-
-
 # A door whose own walk edge belongs to the visited block: the endpoint starts
 # the local network instead of following the street outward.
 class LocalDoor:
@@ -51,159 +30,13 @@ class LocalDoor:
 	var path: PackedVector3Array = PackedVector3Array()
 
 
-class WalkNetwork:
-	const CELL := 8.0
+class WalkPanel:
+	var triangles: PackedVector3Array
+	var edges: Dictionary[int, bool]
 
-	var points := PackedVector3Array()
-	var neighbors: Array[Array] = []
-	var segments: Array[WalkSegment] = []
-	var indices: Dictionary[Vector3i, int] = {}
-	var cells: Dictionary[Vector2i, Array] = {}
-	var seeds: Dictionary[int, PackedVector3Array] = {}
-	var half_width := 0.0
-	var costs := PackedFloat64Array()
-	var next := PackedInt32Array()
-	var heap_nodes := PackedInt32Array()
-	var heap_costs := PackedFloat64Array()
-
-	func vertex(point: Vector3) -> int:
-		var key := Vector3i((point / EPS).round())
-		var existing: int = indices.get(key, -1)
-		if existing >= 0:
-			return existing
-		var id := points.size()
-		points.append(point)
-		neighbors.append([])
-		indices[key] = id
-		return id
-
-	func add_segment(a: Vector3, b: Vector3, eid: int, span: Roads.SidewalkSpan) -> void:
-		var first := vertex(a)
-		var last := vertex(b)
-		if first == last:
-			return
-		var id := segments.size()
-		segments.append(WalkSegment.new(first, last, eid, span))
-		var lo := Vector2i((PedestrianGraph._xz(a).min(PedestrianGraph._xz(b)) / CELL).floor())
-		var hi := Vector2i((PedestrianGraph._xz(a).max(PedestrianGraph._xz(b)) / CELL).floor())
-		for y in range(lo.y, hi.y + 1):
-			for x in range(lo.x, hi.x + 1):
-				var cell := Vector2i(x, y)
-				if not cells.has(cell):
-					cells[cell] = []
-				cells[cell].append(id)
-
-	func nearby(point: Vector2, radius: float) -> Dictionary[int, bool]:
-		var extent := Vector2.ONE * radius
-		var lo := Vector2i(((point - extent) / CELL).floor())
-		var hi := Vector2i(((point + extent) / CELL).floor())
-		var found: Dictionary[int, bool] = {}
-		for y in range(lo.y, hi.y + 1):
-			for x in range(lo.x, hi.x + 1):
-				for id: int in cells.get(Vector2i(x, y), []):
-					found[id] = true
-		return found
-
-	func join_vertices(a: int, b: int) -> void:
-		if a == b:
-			return
-		neighbors[a].append(b)
-		neighbors[b].append(a)
-
-	func connect_segments() -> void:
-		for segment: WalkSegment in segments:
-			var start := points[segment.a]
-			var cuts := segment.cuts
-			cuts.sort_custom(func(a: int, b: int) -> bool:
-				return start.distance_squared_to(points[a]) < start.distance_squared_to(points[b])
-			)
-			var previous := segment.a
-			for id: int in cuts:
-				join_vertices(previous, id)
-				previous = id
-			join_vertices(previous, segment.b)
-
-	func add_seed(id: int, tail: PackedVector3Array) -> void:
-		if not seeds.has(id) or PedestrianGraph._length(tail) < PedestrianGraph._length(seeds[id]):
-			seeds[id] = tail
-
-	# Propagate from all viable exits once. Door approaches are one-way terminals.
-	func solve() -> void:
-		costs.resize(points.size())
-		costs.fill(INF)
-		next.resize(points.size())
-		next.fill(-1)
-		for id: int in seeds:
-			var cost := PedestrianGraph._length(seeds[id])
-			costs[id] = cost
-			_push(id, cost)
-		while not heap_nodes.is_empty():
-			var cost := heap_costs[0]
-			var id := _pop()
-			if cost > costs[id]:
-				continue
-			for neighbor: int in neighbors[id]:
-				var proposed := cost + points[id].distance_to(points[neighbor])
-				if proposed < costs[neighbor]:
-					costs[neighbor] = proposed
-					next[neighbor] = id
-					_push(neighbor, proposed)
-
-	func route(attachments: Array[Attachment]) -> PackedVector3Array:
-		var best: Attachment
-		var distance := INF
-		for attachment: Attachment in attachments:
-			var cost := costs[attachment.node] + PedestrianGraph._length(attachment.path)
-			if cost < distance:
-				best = attachment
-				distance = cost
-		if best == null:
-			return PackedVector3Array()
-		var path := best.path.duplicate()
-		var id := best.node
-		while next[id] >= 0:
-			PedestrianGraph._append_point(path, points[id])
-			id = next[id]
-		for point: Vector3 in seeds[id]:
-			PedestrianGraph._append_point(path, point)
-		return path
-
-	func _push(id: int, cost: float) -> void:
-		var index := heap_nodes.size()
-		heap_nodes.append(id)
-		heap_costs.append(cost)
-		while index > 0:
-			var parent := (index - 1) >> 1
-			if heap_costs[parent] <= cost:
-				break
-			heap_nodes[index] = heap_nodes[parent]
-			heap_costs[index] = heap_costs[parent]
-			index = parent
-		heap_nodes[index] = id
-		heap_costs[index] = cost
-
-	func _pop() -> int:
-		var id := heap_nodes[0]
-		var last := heap_nodes.size() - 1
-		var last_node := heap_nodes[last]
-		var last_cost := heap_costs[last]
-		heap_nodes.resize(last)
-		heap_costs.resize(last)
-		if last == 0:
-			return id
-		var index := 0
-		while index * 2 + 1 < last:
-			var child := index * 2 + 1
-			if child + 1 < last and heap_costs[child + 1] < heap_costs[child]:
-				child += 1
-			if last_cost <= heap_costs[child]:
-				break
-			heap_nodes[index] = heap_nodes[child]
-			heap_costs[index] = heap_costs[child]
-			index = child
-		heap_nodes[index] = last_node
-		heap_costs[index] = last_cost
-		return id
+	func _init(faces: PackedVector3Array, edge_set: Dictionary[int, bool]) -> void:
+		triangles = faces
+		edges = edge_set
 
 
 # A bare road graph has no published walking surfaces or doors. Keep the
@@ -301,24 +134,24 @@ static func _compile_block(graph: PedestrianGraph, network: WalkNetwork, doors: 
 		local_doors: Dictionary[int, LocalDoor], ids: Array, exits: Array, width: float, buildings: Roads.ObstacleIndex,
 		roads: Roads.ObstacleIndex) -> void:
 	for exit: PackedVector3Array in exits:
-		for attachment: Attachment in _attachments(network, _xz(exit[0]), width, buildings, roads, true):
+		for attachment: WalkNetwork.Attachment in _attachments(network, _xz(exit[0]), width, buildings, roads, true):
 			var tail := attachment.path.duplicate()
 			tail.reverse()
 			for i in range(1, exit.size()):
-				_append_point(tail, exit[i])
+				Polyline.append_point(tail, exit[i], EPS)
 			network.add_seed(attachment.node, tail)
-	if network.seeds.is_empty():
+	if not network.has_seeds():
 		return
 	var attachments: Dictionary[int, Array] = {}
 	for id: int in ids:
-		var choices: Array[Attachment] = []
+		var choices: Array[WalkNetwork.Attachment] = []
 		if local_doors.has(id):
 			var link: PackedVector3Array = local_doors[id].path
 			choices = _attachments(network, _xz(link[-1]), width, buildings, roads, true)
-			for attachment: Attachment in choices:
+			for attachment: WalkNetwork.Attachment in choices:
 				var path := link.duplicate()
 				for i in range(1, attachment.path.size()):
-					_append_point(path, attachment.path[i])
+					Polyline.append_point(path, attachment.path[i], EPS)
 				attachment.path = path
 		else:
 			choices = _attachments(network, doors[id], width, buildings, roads, false)
@@ -334,7 +167,7 @@ static func _compile_block(graph: PedestrianGraph, network: WalkNetwork, doors: 
 
 static func _walk_network(spans: Array, walks: Array, panels: Array,
 		buildings: Roads.ObstacleIndex, roads: Roads.ObstacleIndex) -> WalkNetwork:
-	var network := WalkNetwork.new()
+	var network := WalkNetwork.new(EPS)
 	for span: Roads.SidewalkSpan in spans:
 		network.half_width = maxf(network.half_width, 0.5 * maxf(
 			absf(span.start_width), absf(span.end_width)))
@@ -349,10 +182,8 @@ static func _walk_network(spans: Array, walks: Array, panels: Array,
 			if _clear(line[i - 1], line[i], buildings) and _clear(line[i - 1], line[i], roads):
 				network.add_segment(_xyz(line[i - 1], MeshContext.ROAD_Y),
 					_xyz(line[i], MeshContext.ROAD_Y), -1, null)
-	for panel: Dictionary in panels:
-		var triangles: PackedVector3Array = panel["triangles"]
-		var edges: Dictionary = panel["edges"]
-		_connect_panel(network, triangles, edges, buildings)
+	for panel: WalkPanel in panels:
+		_connect_panel(network, panel.triangles, panel.edges, buildings)
 	return network
 
 
@@ -367,21 +198,22 @@ static func _block_panels(roads: RoadSnapshot, owners: Dictionary[int, int]) -> 
 				continue
 			var block: int = owners[eid]
 			if not by_block.has(block):
-				by_block[block] = {}
-			var edges: Dictionary = by_block[block]
+				var edge_set: Dictionary[int, bool] = {}
+				by_block[block] = edge_set
+			var edges: Dictionary[int, bool] = by_block[block]
 			edges[eid] = true
 		for block: int in by_block:
-			var edges: Dictionary = by_block[block]
+			var edges: Dictionary[int, bool] = by_block[block]
 			if edges.size() < 2:
 				continue
 			if not result.has(block):
 				result[block] = []
-			result[block].append({"triangles": faces[nid], "edges": edges})
+			result[block].append(WalkPanel.new(faces[nid], edges))
 	return result
 
 
 # Use triangle edge midpoints as portals across the published sidewalk panel.
-static func _connect_panel(network: WalkNetwork, vertices: PackedVector3Array, edges: Dictionary,
+static func _connect_panel(network: WalkNetwork, vertices: PackedVector3Array, edges: Dictionary[int, bool],
 		buildings: Roads.ObstacleIndex) -> void:
 	for i in range(0, vertices.size() - 2, 3):
 		var a := vertices[i]
@@ -408,8 +240,8 @@ static func _connect_panel(network: WalkNetwork, vertices: PackedVector3Array, e
 
 
 static func _attachments(network: WalkNetwork, point: Vector2, width: float,
-		buildings: Roads.ObstacleIndex, roads: Roads.ObstacleIndex, entry: bool) -> Array[Attachment]:
-	var result: Array[Attachment] = []
+		buildings: Roads.ObstacleIndex, roads: Roads.ObstacleIndex, entry: bool) -> Array[WalkNetwork.Attachment]:
+	var result: Array[WalkNetwork.Attachment] = []
 	var reach := maxf(width * 0.5, network.half_width) + (0.0 if entry else Roads.DOOR_REACH) + EPS
 	for index: int in network.nearby(point, reach):
 		var segment := network.segments[index]
@@ -425,7 +257,7 @@ static func _attachments(network: WalkNetwork, point: Vector2, width: float,
 		var node := network.vertex(base)
 		if node != segment.a and node != segment.b:
 			segment.cuts.append(node)
-		result.append(Attachment.new(node, connector))
+		result.append(WalkNetwork.Attachment.new(node, connector))
 	return result
 
 
@@ -509,14 +341,14 @@ static func _street_path(raw: PackedVector3Array, frontage: Roads.FrontageIndex,
 			var moved := _extend_street(frontage.spans, cursor, t, direction, tail, buildings)
 			if moved < MIN_STREET_DISTANCE or moved + EPS < best_distance:
 				continue
-			if moved > best_distance + EPS or best.is_empty() or _length(tail) < _length(best):
+			if moved > best_distance + EPS or best.is_empty() or Polyline.length(tail) < Polyline.length(best):
 				best = tail
 				best_distance = moved
 	if best.is_empty():
 		return best
 	var path := raw.duplicate()
 	for i in range(1, best.size()):
-		_append_point(path, best[i])
+		Polyline.append_point(path, best[i], EPS)
 	return path
 
 
@@ -541,7 +373,7 @@ static func _extend_street(spans: Array, index: int, station: float, direction: 
 		if part.is_empty() or not _clear(a, b, buildings):
 			break
 		for point: Vector3 in part:
-			_append_point(tail, point)
+			Polyline.append_point(tail, point, EPS)
 		moved += span.length * advance
 		var next_index := index + direction
 		if next_index < span.run_first or next_index > span.run_last or next_index >= spans.size():
@@ -582,10 +414,10 @@ static func _surface_path(a: Vector2, b: Vector2, span: Roads.SidewalkSpan) -> P
 			return PackedVector3Array()
 		var height := lerpf(span.inner_a.y, span.outer_b.y, diagonal.mu)
 		if absf(height - lerpf(ay, by, diagonal.lambda)) > EPS * 0.1:
-			_append_point(path, _xyz(mid, height))
+			Polyline.append_point(path, _xyz(mid, height), EPS)
 	elif not is_finite(_surface_height(a.lerp(b, 0.5), span)):
 		return PackedVector3Array()
-	_append_point(path, _xyz(b, by))
+	Polyline.append_point(path, _xyz(b, by), EPS)
 	return path
 
 
@@ -634,18 +466,6 @@ static func _clear_link(path: PackedVector3Array, buildings: Roads.ObstacleIndex
 		if not _clear(a, b, buildings) or not _clear(a, b, roads):
 			return false
 	return true
-
-
-static func _append_point(path: PackedVector3Array, point: Vector3) -> void:
-	if path.is_empty() or path[-1].distance_squared_to(point) > EPS * EPS:
-		path.append(point)
-
-
-static func _length(path: PackedVector3Array) -> float:
-	var result := 0.0
-	for i in range(1, path.size()):
-		result += path[i - 1].distance_to(path[i])
-	return result
 
 
 static func _xz(point: Vector3) -> Vector2:

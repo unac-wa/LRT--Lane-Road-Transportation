@@ -5,7 +5,7 @@ extends RefCounted
 #@ai:role=sim.route_planner|deps=lane_graph.gd|callers=sim_world.gd,change_system.gd|risk=3
 #@ai:tags=sim,route,planner,dijkstra,edge.route,congestion,turn.cost,heap,cache
 # @AI:IMPL edge level Dijkstra over LaneGraph.next_states, one cached route per directed start and destination
-# @AI:IMPL own binary heap on Packed*Array: sort_custom would build a Variant array on every push
+# @AI:IMPL packed binary min heap preserves the 64-bit state id and cost precision
 # @AI:INVARIANT a route is the edge sequence from the start edge to the target edge, both included
 # @AI:INVARIANT congestion only biases the cost, the cache key ignores it, so a pair keeps one route
 # @AI:WHY the turn term needs turn_dot: two paths of equal length are ranked by how straight they go
@@ -44,15 +44,7 @@ var _keys: Dictionary[Vector3i, int] = {}
 # @AI:VAR congestion: edge id -> 0..1 density, missing means free flow
 var _congestion: Dictionary[int, float] = {}
 
-# @AI:VAR binary heap: parallel state / cost columns, root is the cheapest state
-# @AI:INVARIANT the state column is 64 bit: a state is (edge << 32) | exit node
-var _heap_state: PackedInt64Array = PackedInt64Array()
-# Dijkstra compares popped costs to float64 best costs. Float32 heap rounding can
-# increase a valid path cost enough to make the stale-entry check discard it.
-var _heap_cost := PackedFloat64Array()
-
-# @AI:VAR cost of the state returned by the last _heap_pop
-var _top_cost := 0.0
+var _heap := preload("res://scripts/sim/util/state_min_heap.gd").new()
 
 
 # @AI:FN <=sim_world, change_system ; edge route of a lane toward a target edge, NO_ROUTE when unsolved
@@ -130,13 +122,13 @@ func _search(lanes: LaneGraph, start: int, to_edge: int) -> PackedInt32Array:
 	var empty := PackedInt32Array()
 	var parents: Dictionary[int, int] = {}
 	var best: Dictionary[int, float] = {}
-	_heap_clear()
+	_heap.clear()
 	best[start] = 0.0
-	_heap_push(start, 0.0)
+	_heap.push(start, 0.0)
 	var expansions := 0
-	while _heap_state.size() > 0:
-		var state := _heap_pop()
-		var cost := _top_cost
+	while not _heap.is_empty():
+		var state := _heap.pop()
+		var cost := _heap.popped_cost
 		var known: float = best.get(state, INF)
 		if cost > known:
 			continue
@@ -146,7 +138,7 @@ func _search(lanes: LaneGraph, start: int, to_edge: int) -> PackedInt32Array:
 		var edge_id := LaneGraph.state_edge(state)
 		if state != start and edge_id == to_edge:
 			return _backtrack(parents, state)
-		for next_state in _next_states(lanes, state):
+		for next_state in lanes.next_states(state):
 			var next_edge := LaneGraph.state_edge(next_state)
 			var next_cost := cost + _enter_cost(lanes, edge_id, next_edge)
 			var seen: float = best.get(next_state, INF)
@@ -154,14 +146,8 @@ func _search(lanes: LaneGraph, start: int, to_edge: int) -> PackedInt32Array:
 				continue
 			best[next_state] = next_cost
 			parents[next_state] = state
-			_heap_push(next_state, next_cost)
+			_heap.push(next_state, next_cost)
 	return empty
-
-
-# @AI:FN <=_search ; downstream states of one state, already 64 bit and straightest first
-# @AI:INVARIANT the LaneGraph column is PackedInt64Array, so both halves of a state survive
-func _next_states(lanes: LaneGraph, state: int) -> PackedInt64Array:
-	return lanes.next_states(state)
 
 
 # @AI:FN <=_search ; free flow time of one edge plus the congestion bias and the turn penalty
@@ -196,59 +182,3 @@ func _store(key: Vector3i, route: PackedInt32Array) -> int:
 	var route_id := _routes.size() - 1
 	_keys[key] = route_id
 	return route_id
-
-
-# @AI:BLOCK tags=heap,binary,push,pop ; min heap over parallel Packed columns, no Variant sorting
-# @AI:FN <=_search ; reset the heap, the columns keep their capacity
-func _heap_clear() -> void:
-	_heap_state.clear()
-	_heap_cost.clear()
-
-
-# @AI:FN <=_search ; append one entry and sift it up to its cost rank
-func _heap_push(state: int, cost: float) -> void:
-	_heap_state.append(state)
-	_heap_cost.append(cost)
-	var index := _heap_state.size() - 1
-	while index > 0:
-		var parent := (index - 1) >> 1
-		if _heap_cost[parent] <= _heap_cost[index]:
-			break
-		_heap_swap(parent, index)
-		index = parent
-
-
-# @AI:FN <=_search ; remove the root, _top_cost carries its cost to the caller
-func _heap_pop() -> int:
-	var top := _heap_state[0]
-	_top_cost = _heap_cost[0]
-	var last := _heap_state.size() - 1
-	if last > 0:
-		_heap_state[0] = _heap_state[last]
-		_heap_cost[0] = _heap_cost[last]
-	_heap_state.resize(last)
-	_heap_cost.resize(last)
-	var index := 0
-	while true:
-		var left := index * 2 + 1
-		if left >= last:
-			break
-		var child := left
-		var right := left + 1
-		if right < last and _heap_cost[right] < _heap_cost[left]:
-			child = right
-		if _heap_cost[index] <= _heap_cost[child]:
-			break
-		_heap_swap(index, child)
-		index = child
-	return top
-
-
-# @AI:FN <=_heap_push, _heap_pop ; swap both columns at once, so state and cost stay aligned
-func _heap_swap(i: int, j: int) -> void:
-	var state := _heap_state[i]
-	_heap_state[i] = _heap_state[j]
-	_heap_state[j] = state
-	var cost := _heap_cost[i]
-	_heap_cost[i] = _heap_cost[j]
-	_heap_cost[j] = cost

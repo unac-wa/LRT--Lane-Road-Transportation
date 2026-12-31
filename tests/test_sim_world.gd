@@ -78,6 +78,7 @@ func _initialize() -> void:
 	_test_orphan_retire()
 	_test_stats()
 	print("sim world: %s" % ("ALL PASS" if _failures == 0 else "FAIL(%d)" % _failures))
+	_sim.free()
 	quit(0 if _failures == 0 else 1)
 
 

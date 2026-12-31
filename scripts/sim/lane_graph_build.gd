@@ -9,6 +9,14 @@ class_name LaneGraphBuild
 # @AI:INVARIANT no static state here: the version serial stays on LaneGraph.next_serial()
 # @AI:CONSTRAINT a static function never reaches an implicit instance: every table access goes through the table parameter
 
+const Columns = preload("res://scripts/sim/lane_graph_columns.gd")
+
+
+class StructuralDelta:
+	var removed := PackedInt32Array()
+	var added := PackedInt32Array()
+	var max_edge := 0
+
 
 # @AI:FN <=lane_graph.gd:build ; compile the road graph
 # @AI:IMPL prev is patched in place when the dirty set is small, else a fresh table is returned
@@ -20,9 +28,7 @@ static func build(graph, curve_of: Callable, dirty: Dictionary = {}, prev: LaneG
 	if prev != null and not bool(dirty.get("all", false)):
 		if bool(dirty.get("structural", false)):
 			var delta := _structural_delta(graph, prev)
-			var removed: PackedInt32Array = delta["removed"]
-			var added: PackedInt32Array = delta["added"]
-			if not removed.is_empty() or not added.is_empty():
+			if not delta.removed.is_empty() or not delta.added.is_empty():
 				if can_patch_structural(graph, dirty, prev, delta) and apply_structural_patch(prev, graph, curve_of, dirty, delta):
 					return prev
 				return full(graph, curve_of)
@@ -34,8 +40,18 @@ static func build(graph, curve_of: Callable, dirty: Dictionary = {}, prev: LaneG
 # @AI:FN <=build ; the reference pipeline: every edge, every node, every lane
 static func full(graph, curve_of: Callable) -> LaneGraph:
 	var table := LaneGraph.new()
-	var curves := _sample_curves(graph, curve_of)
-	_allocate(table, graph)
+	var curves: Dictionary[int, CurveSample] = {}
+	var max_edge := 0
+	for edge_id in graph.edges:
+		var id := int(edge_id)
+		max_edge = maxi(max_edge, id)
+		table._edge_ids[id] = true
+		if LaneGraphSource._is_sidewalk(graph.edges[id]):
+			continue
+		var curve: CurveSample = curve_of.call(id)
+		if curve != null and curve.total > 0.0:
+			curves[id] = curve
+	Columns.ensure_capacity(table, max_edge)
 	LaneGraphFill._ports(table, graph, curves)
 	LaneGraphFill._fill_lanes(table, graph, curves)
 	for key in table.ports:
@@ -46,19 +62,6 @@ static func full(graph, curve_of: Callable) -> LaneGraph:
 	_snapshot(table, graph)
 	table.version = LaneGraph.next_serial()
 	return table
-
-
-# @AI:FN <=full ; one curve sample per edge, edges without geometry are dropped
-static func _sample_curves(graph, curve_of: Callable) -> Dictionary:
-	var curves := {}
-	for edge_id in graph.edges:
-		if LaneGraphSource._is_sidewalk(graph.edges[edge_id]):
-			continue
-		var curve: CurveSample = curve_of.call(int(edge_id))
-		if curve == null or curve.total <= 0.0:
-			continue
-		curves[int(edge_id)] = curve
-	return curves
 
 
 # @AI:BLOCK tags=incremental,dirty.edge,dirty.node,can.patch ; patch the previous table instead of a full pass
@@ -99,20 +102,48 @@ static func can_patch(graph, dirty: Dictionary, prev: LaneGraph) -> bool:
 static func apply_patch(table: LaneGraph, graph, curve_of: Callable, dirty: Dictionary) -> bool:
 	var patch: PackedInt32Array = dirty.get("edges", PackedInt32Array())
 	var nodes: PackedInt32Array = dirty.get("nodes", PackedInt32Array())
-	var curves := {}
+	var curves: Dictionary[int, CurveSample] = {}
 	for edge_id in patch:
 		var curve: CurveSample = curve_of.call(edge_id)
 		if curve == null or curve.total <= 0.0:
 			return false
 		curves[edge_id] = curve
 	# @AI:BLOCK tags=port.key,junction.rep ; every touched bucket, old key of a patched arm included
-	var dirty_keys := {}
+	var dirty_keys: Dictionary[int, bool] = {}
 	for node in nodes:
 		dirty_keys[LaneGraphSource._key_of(graph, node)] = true
 		for edge_id in LaneGraphSource._incident_of(graph, node):
 			_add_old_keys(table, dirty_keys, edge_id)
 	for edge_id in patch:
 		_add_old_keys(table, dirty_keys, edge_id)
+	_collect_new_keys(graph, curves, dirty_keys)
+	if not _covers_arms(table, graph, curves, dirty_keys):
+		return false
+	_refill(table, graph, curve_of, curves, dirty_keys)
+	table.dirty_edges = _dirty_reach(table, curves, dirty_keys)
+	table.dirty_keys = _key_list(dirty_keys)
+	_snapshot(table, graph)
+	table.version = LaneGraph.next_serial()
+	return true
+
+
+static func _collect_new_keys(graph, curves: Dictionary[int, CurveSample], dirty_keys: Dictionary[int, bool]) -> void:
+	for edge_id: int in curves:
+		var keys := LaneGraphSource._keys_of(graph, curves[edge_id])
+		dirty_keys[keys.x] = true
+		dirty_keys[keys.y] = true
+
+
+# Validate before touching the published table so a rejected patch leaves it readable.
+static func _covers_arms(table: LaneGraph, graph, curves: Dictionary[int, CurveSample], dirty_keys: Dictionary[int, bool]) -> bool:
+	for key: int in dirty_keys:
+		if not _arms_covered(table, graph, curves, key):
+			return false
+	return true
+
+
+static func _refill(table: LaneGraph, graph, curve_of: Callable, curves: Dictionary[int, CurveSample],
+		dirty_keys: Dictionary[int, bool]) -> void:
 	for edge_id: int in curves:
 		var curve: CurveSample = curves[edge_id]
 		var keys := LaneGraphSource._keys_of(graph, curve)
@@ -120,13 +151,7 @@ static func apply_patch(table: LaneGraph, graph, curve_of: Callable, dirty: Dict
 		table.node_pos[keys.y] = LaneGraphSource._key_pos(graph, keys.y, curve.p3)
 		table.edge_nodes[edge_id] = keys
 		table.edge_len[edge_id] = curve.total
-		dirty_keys[keys.x] = true
-		dirty_keys[keys.y] = true
 	for key: int in dirty_keys:
-		if not _arms_covered(table, graph, curves, key):
-			return false
-	for key: int in dirty_keys:
-		# @AI:WHY again: a moved member shifts the group centre without any curve patch
 		var old_pos: Vector3 = table.node_pos.get(key, Vector3.ZERO)
 		table.node_pos[key] = LaneGraphSource._key_pos(graph, key, old_pos)
 		_rebuild_node(table, graph, curves, key)
@@ -142,18 +167,13 @@ static func apply_patch(table: LaneGraph, graph, curve_of: Callable, dirty: Dict
 		LaneGraphFill._link_gap_lane(table, lane_id)
 	for lane_id in refresh:
 		_turn_cap_lane(table, lane_id)
-	table.dirty_edges = _dirty_reach(table, curves, dirty_keys)
-	table.dirty_keys = _key_list(dirty_keys)
-	_snapshot(table, graph)
-	table.version = LaneGraph.next_serial()
-	return true
 
 
 # @AI:FN <=apply_patch ; lanes whose row depends on the patch: the dirty edges and every lane of a dirty key arm
 # @AI:WHY no exit filter: a stored exit_node may still hold the old physical id after a key change
-static func _refresh_set(table: LaneGraph, curves: Dictionary, dirty_keys: Dictionary) -> PackedInt32Array:
+static func _refresh_set(table: LaneGraph, curves: Dictionary[int, CurveSample], dirty_keys: Dictionary[int, bool]) -> PackedInt32Array:
 	var refresh := PackedInt32Array()
-	var seen := {}
+	var seen: Dictionary[int, bool] = {}
 	for edge_id: int in curves:
 		for slot in table.edge_slots[edge_id]:
 			var lane_id := LaneGraph.encode(edge_id, slot)
@@ -173,7 +193,7 @@ static func _refresh_set(table: LaneGraph, curves: Dictionary, dirty_keys: Dicti
 # @AI:FN <=apply_patch ; strip the old junction gap and the old routing, so the three passes can refill them
 # @AI:WHY key rewrite: entry/exit are port keys, a group join moves both without touching the geometry
 # @AI:WHY base length: the row outside a dirty edge is unchanged, only its gap must be re-measured
-static func _reset_rows(table: LaneGraph, graph, curves: Dictionary, refresh: PackedInt32Array) -> void:
+static func _reset_rows(table: LaneGraph, graph, curves: Dictionary[int, CurveSample], refresh: PackedInt32Array) -> void:
 	for lane_id in refresh:
 		var edge_id: int = table.edge_id_of[lane_id]
 		var ends: Vector2i = table.edge_nodes.get(edge_id, Vector2i(-1, -1))
@@ -197,9 +217,9 @@ static func _reset_rows(table: LaneGraph, graph, curves: Dictionary, refresh: Pa
 
 
 # @AI:FN <=apply_patch ; edge ids the view must forget: the patch plus every arm of a dirty key
-static func _dirty_reach(table: LaneGraph, curves: Dictionary, dirty_keys: Dictionary) -> PackedInt32Array:
+static func _dirty_reach(table: LaneGraph, curves: Dictionary[int, CurveSample], dirty_keys: Dictionary[int, bool]) -> PackedInt32Array:
 	var reach := PackedInt32Array()
-	var seen := {}
+	var seen: Dictionary[int, bool] = {}
 	for edge_id: int in curves:
 		seen[edge_id] = true
 		reach.append(edge_id)
@@ -215,7 +235,7 @@ static func _dirty_reach(table: LaneGraph, curves: Dictionary, dirty_keys: Dicti
 # @AI:FN <=apply_patch, LaneGraphFill._links ; replace the port list and the routing rows of one port key
 # @AI:WHY filter: a node that joins or leaves a group moves its arm to another key, the stale copy must go
 # @AI:WHY cached dirs: a non dirty arm keeps its outward direction, so no curve resample is paid
-static func _rebuild_node(table: LaneGraph, graph, curves: Dictionary, key: int) -> void:
+static func _rebuild_node(table: LaneGraph, graph, curves: Dictionary[int, CurveSample], key: int) -> void:
 	var old_ids: PackedInt32Array = table.ports.get(key, PackedInt32Array())
 	var old_dirs: PackedVector3Array = table.port_dirs.get(key, PackedVector3Array())
 	var ids := PackedInt32Array()
@@ -274,7 +294,7 @@ static func _arm_at(table: LaneGraph, edge_id: int, key: int) -> bool:
 
 # @AI:FN <=apply_patch ; add both stored port keys of one edge, so a bucket that lost this arm is visited
 # @AI:WHY old keys: when a node joins a group its arm moves to the rep bucket, the old bucket keeps a copy
-static func _add_old_keys(table: LaneGraph, dirty_keys: Dictionary, edge_id: int) -> void:
+static func _add_old_keys(table: LaneGraph, dirty_keys: Dictionary[int, bool], edge_id: int) -> void:
 	var ends: Vector2i = table.edge_nodes.get(edge_id, Vector2i(-1, -1))
 	if ends.x < 0:
 		return
@@ -286,7 +306,7 @@ static func _add_old_keys(table: LaneGraph, dirty_keys: Dictionary, edge_id: int
 # @AI:WHY net: a node that joins a group brings an arm no source here knows, so the full pass is safer
 # @AI:WHY sidewalk skipped: full drops a sidewalk edge from the port buckets, so it is never a missing arm
 # @AI:INVARIANT an edge with no curve row is ignored: it was never a port arm of any bucket
-static func _arms_covered(table: LaneGraph, graph, curves: Dictionary, key: int) -> bool:
+static func _arms_covered(table: LaneGraph, graph, curves: Dictionary[int, CurveSample], key: int) -> bool:
 	for edge_id in LaneGraphSource._arms_of(graph, key):
 		if table.edge_nodes.has(edge_id) or curves.has(edge_id) or _arm_at(table, edge_id, key):
 			continue
@@ -312,54 +332,6 @@ static func _edge_ids_of(graph) -> Dictionary[int, bool]:
 	for edge_id in graph.edges:
 		ids[int(edge_id)] = true
 	return ids
-
-
-# @AI:FN <=full ; size every column once, so lookups never resize
-static func _allocate(table: LaneGraph, graph) -> void:
-	var max_edge := 0
-	for edge_id in graph.edges:
-		max_edge = maxi(max_edge, int(edge_id))
-	table._max_edge = max_edge
-	table.total_lanes = (max_edge << LaneGraph.SLOT_BITS) | LaneGraph.SLOT_MASK
-	table.total_lanes += 1
-	table.length.resize(table.total_lanes)
-	table.trim_entry.resize(table.total_lanes)
-	table.next_gap.resize(table.total_lanes)
-	table.width.resize(table.total_lanes)
-	table.center.resize(table.total_lanes)
-	table.speed_limit.resize(table.total_lanes)
-	table.forward.resize(table.total_lanes)
-	table.edge_id_of.resize(table.total_lanes)
-	table.slot_of.resize(table.total_lanes)
-	table.next_lane.resize(table.total_lanes)
-	table.manual.resize(table.total_lanes)
-	table.left_lane.resize(table.total_lanes)
-	table.right_lane.resize(table.total_lanes)
-	table.cross_left.resize(table.total_lanes)
-	table.cross_right.resize(table.total_lanes)
-	table.entry_node.resize(table.total_lanes)
-	table.exit_node.resize(table.total_lanes)
-	table.stop_line.resize(table.total_lanes)
-	table.solid_s.resize(table.total_lanes)
-	table.arm_index.resize(table.total_lanes)
-	table.turn_cap.resize(table.total_lanes)
-	table.turn_side.resize(table.total_lanes)
-	table._in_p.resize(table.total_lanes)
-	table._out_p.resize(table.total_lanes)
-	table._in_t.resize(table.total_lanes)
-	table._out_t.resize(table.total_lanes)
-	table.speed_limit.fill(LaneGraph.DEFAULT_SPEED)
-	table.forward.fill(1)
-	table.edge_id_of.fill(-1)
-	table.slot_of.fill(-1)
-	table.next_lane.fill(-1)
-	table.left_lane.fill(-1)
-	table.right_lane.fill(-1)
-	table.entry_node.fill(-1)
-	table.exit_node.fill(-1)
-	table.stop_line.fill(LaneGraph.NO_STOP_LINE)
-	table.solid_s.fill(LaneGraph.NO_SOLID)
-	table.arm_index.fill(-1)
 
 
 # @AI:FN <=full ; comfort speed ceiling of every lane, the turn this lane feeds
@@ -411,35 +383,31 @@ static func _side_of(table: LaneGraph, key: int, from_edge: int, to_edge: int) -
 # @AI:SCHEMA delta: removed:PackedInt32Array ; added:PackedInt32Array ; max_edge:int
 # @AI:FN <=build, can_patch_structural, apply_structural_patch ; edge set difference against the last snapshot
 # @AI:WHY _edge_ids: edge_nodes skips sidewalks and degenerate curves, so it cannot tell a new edge from an old skip
-static func _structural_delta(graph, prev: LaneGraph) -> Dictionary:
-	var removed := PackedInt32Array()
-	for edge_id in prev._edge_ids:
+static func _structural_delta(graph, prev: LaneGraph) -> StructuralDelta:
+	var delta := StructuralDelta.new()
+	for edge_id: int in prev._edge_ids:
 		if not graph.edges.has(edge_id):
-			removed.append(edge_id)
-	var added := PackedInt32Array()
-	var max_edge := 0
+			delta.removed.append(edge_id)
 	for edge_id in graph.edges:
 		var id := int(edge_id)
-		max_edge = maxi(max_edge, id)
 		if not prev._edge_ids.has(id):
-			added.append(id)
-	return {"removed": removed, "added": added, "max_edge": max_edge}
+			delta.added.append(id)
+			delta.max_edge = maxi(delta.max_edge, id)
+	return delta
 
 
 # @AI:FN <=build ; true when a small edge set delta can be patched into the previous table
 # @AI:WHY budget: a large delta is cheaper as a full pass and keeps this path's surface small
 # @AI:WHY slot compare: a dirty edge whose lane count moved is not patchable here, full must reallocate it
-static func can_patch_structural(graph, dirty: Dictionary, prev: LaneGraph, delta: Dictionary) -> bool:
+static func can_patch_structural(graph, dirty: Dictionary, prev: LaneGraph, delta: StructuralDelta) -> bool:
 	if prev == null or prev.total_lanes <= 0 or dirty.is_empty():
 		return false
 	if bool(dirty.get("all", false)):
 		return false
 	if prev._edge_ids.size() != prev._edge_count:
 		return false
-	var removed: PackedInt32Array = delta["removed"]
-	var added: PackedInt32Array = delta["added"]
 	var budget := maxi(8, graph.edges.size() / 4)
-	if removed.size() + added.size() > budget:
+	if delta.removed.size() + delta.added.size() > budget:
 		return false
 	var patch: PackedInt32Array = dirty.get("edges", PackedInt32Array())
 	for edge_id in patch:
@@ -454,7 +422,7 @@ static func can_patch_structural(graph, dirty: Dictionary, prev: LaneGraph, delt
 			return false
 		if LaneGraphSource._drivable_slots(graph.edges[edge_id]) != prev.edge_slots.get(edge_id, PackedInt32Array()):
 			return false
-	for edge_id in removed:
+	for edge_id in delta.removed:
 		if graph.edges.has(edge_id):
 			return false
 	return true
@@ -463,13 +431,11 @@ static func can_patch_structural(graph, dirty: Dictionary, prev: LaneGraph, delt
 # @AI:FN <=build ; rebuild only the rows touched by a small add or delete delta
 # @AI:WHY false before any row write: a sample failure must not leave a half patched table
 # @AI:WHY removed first: a deleted edge must leave edge_nodes before the port buckets are rebuilt
-static func apply_structural_patch(table: LaneGraph, graph, curve_of: Callable, dirty: Dictionary, delta: Dictionary) -> bool:
-	var removed: PackedInt32Array = delta["removed"]
-	var added: PackedInt32Array = delta["added"]
+static func apply_structural_patch(table: LaneGraph, graph, curve_of: Callable, dirty: Dictionary, delta: StructuralDelta) -> bool:
 	var patch: PackedInt32Array = dirty.get("edges", PackedInt32Array())
 	var nodes: PackedInt32Array = dirty.get("nodes", PackedInt32Array())
-	var curves := {}
-	for edge_id in added:
+	var curves: Dictionary[int, CurveSample] = {}
+	for edge_id in delta.added:
 		var edge = graph.edges.get(edge_id)
 		if edge == null or LaneGraphSource._is_sidewalk(edge):
 			continue
@@ -488,52 +454,28 @@ static func apply_structural_patch(table: LaneGraph, graph, curve_of: Callable, 
 		if curve == null or curve.total <= 0.0:
 			return false
 		curves[edge_id] = curve
-	_grow(table, int(delta["max_edge"]))
-	var dirty_keys := {}
+	var dirty_keys: Dictionary[int, bool] = {}
 	for node in nodes:
 		dirty_keys[LaneGraphSource._key_of(graph, node)] = true
 		for edge_id in LaneGraphSource._incident_of(graph, node):
 			_add_old_keys(table, dirty_keys, edge_id)
 	for edge_id in patch:
 		_add_old_keys(table, dirty_keys, edge_id)
-	for edge_id in removed:
+	for edge_id in delta.removed:
 		_add_old_keys(table, dirty_keys, edge_id)
-	for edge_id in removed:
+	_collect_new_keys(graph, curves, dirty_keys)
+	if not _covers_arms(table, graph, curves, dirty_keys):
+		return false
+	Columns.ensure_capacity(table, delta.max_edge)
+	for edge_id in delta.removed:
 		_clear_edge(table, edge_id, dirty_keys)
 	_drop_dead_live(table)
-	for edge_id: int in curves:
-		var curve: CurveSample = curves[edge_id]
-		var keys := LaneGraphSource._keys_of(graph, curve)
-		table.node_pos[keys.x] = LaneGraphSource._key_pos(graph, keys.x, curve.p0)
-		table.node_pos[keys.y] = LaneGraphSource._key_pos(graph, keys.y, curve.p3)
-		table.edge_nodes[edge_id] = keys
-		table.edge_len[edge_id] = curve.total
-		dirty_keys[keys.x] = true
-		dirty_keys[keys.y] = true
-	for key: int in dirty_keys:
-		if not _arms_covered(table, graph, curves, key):
-			return false
-	for key: int in dirty_keys:
-		var old_pos: Vector3 = table.node_pos.get(key, Vector3.ZERO)
-		table.node_pos[key] = LaneGraphSource._key_pos(graph, key, old_pos)
-		_rebuild_node(table, graph, curves, key)
-	for edge_id: int in curves:
-		LaneGraphFill._fill_edge(table, graph, curves[edge_id], edge_id)
-	var refresh := _refresh_set(table, curves, dirty_keys)
-	_reset_rows(table, graph, curves, refresh)
-	for key: int in dirty_keys:
-		LaneGraphSource.refresh_ramp(table, graph, curve_of, key)
-	for lane_id in refresh:
-		LaneGraphFill._link_next_lane(table, graph, lane_id)
-	for lane_id in refresh:
-		LaneGraphFill._link_gap_lane(table, lane_id)
-	for lane_id in refresh:
-		_turn_cap_lane(table, lane_id)
+	_refill(table, graph, curve_of, curves, dirty_keys)
 	var reach := _dirty_reach(table, curves, dirty_keys)
-	for edge_id in removed:
+	for edge_id in delta.removed:
 		if not reach.has(edge_id):
 			reach.append(edge_id)
-	for edge_id in added:
+	for edge_id in delta.added:
 		if not reach.has(edge_id):
 			reach.append(edge_id)
 	table.dirty_edges = reach
@@ -541,64 +483,18 @@ static func apply_structural_patch(table: LaneGraph, graph, curve_of: Callable, 
 	for key: int in dirty_keys:
 		if not table.ports.has(key):
 			table.node_pos.erase(key)
-	table._edge_ids = _edge_ids_of(graph)
+	for edge_id in delta.removed:
+		table._edge_ids.erase(edge_id)
+	for edge_id in delta.added:
+		table._edge_ids[edge_id] = true
 	_snapshot(table, graph)
 	table.version = LaneGraph.next_serial()
 	return true
 
 
-# @AI:FN <=apply_structural_patch ; extend every lane column for a higher edge id, new rows get the _allocate defaults
-# @AI:WHY no shrink: an id freed by a delete keeps its cleared rows, so a restored edge reuses them
-static func _grow(table: LaneGraph, max_edge: int) -> void:
-	if max_edge <= table._max_edge:
-		return
-	var old_total := table.total_lanes
-	table._max_edge = max_edge
-	table.total_lanes = ((max_edge << LaneGraph.SLOT_BITS) | LaneGraph.SLOT_MASK) + 1
-	table.length.resize(table.total_lanes)
-	table.trim_entry.resize(table.total_lanes)
-	table.next_gap.resize(table.total_lanes)
-	table.width.resize(table.total_lanes)
-	table.center.resize(table.total_lanes)
-	table.speed_limit.resize(table.total_lanes)
-	table.forward.resize(table.total_lanes)
-	table.edge_id_of.resize(table.total_lanes)
-	table.slot_of.resize(table.total_lanes)
-	table.next_lane.resize(table.total_lanes)
-	table.manual.resize(table.total_lanes)
-	table.left_lane.resize(table.total_lanes)
-	table.right_lane.resize(table.total_lanes)
-	table.cross_left.resize(table.total_lanes)
-	table.cross_right.resize(table.total_lanes)
-	table.entry_node.resize(table.total_lanes)
-	table.exit_node.resize(table.total_lanes)
-	table.stop_line.resize(table.total_lanes)
-	table.solid_s.resize(table.total_lanes)
-	table.arm_index.resize(table.total_lanes)
-	table.turn_cap.resize(table.total_lanes)
-	table.turn_side.resize(table.total_lanes)
-	table._in_p.resize(table.total_lanes)
-	table._out_p.resize(table.total_lanes)
-	table._in_t.resize(table.total_lanes)
-	table._out_t.resize(table.total_lanes)
-	for lane_id in range(old_total, table.total_lanes):
-		table.speed_limit[lane_id] = LaneGraph.DEFAULT_SPEED
-		table.forward[lane_id] = 1
-		table.edge_id_of[lane_id] = -1
-		table.slot_of[lane_id] = -1
-		table.next_lane[lane_id] = -1
-		table.left_lane[lane_id] = -1
-		table.right_lane[lane_id] = -1
-		table.entry_node[lane_id] = -1
-		table.exit_node[lane_id] = -1
-		table.stop_line[lane_id] = LaneGraph.NO_STOP_LINE
-		table.solid_s[lane_id] = LaneGraph.NO_SOLID
-		table.arm_index[lane_id] = -1
-
-
 # @AI:FN <=apply_structural_patch ; drop every row of a deleted edge, its old keys are queued for a port rebuild
-# @AI:WHY cleared to the _allocate defaults: is_valid turns false, so _retire_orphans releases its cars
-static func _clear_edge(table: LaneGraph, edge_id: int, dirty_keys: Dictionary) -> void:
+# @AI:WHY cleared to the column defaults: is_valid turns false, so _retire_orphans releases its cars
+static func _clear_edge(table: LaneGraph, edge_id: int, dirty_keys: Dictionary[int, bool]) -> void:
 	var ends: Vector2i = table.edge_nodes.get(edge_id, Vector2i(-1, -1))
 	if ends.x >= 0:
 		dirty_keys[ends.x] = true
@@ -609,7 +505,7 @@ static func _clear_edge(table: LaneGraph, edge_id: int, dirty_keys: Dictionary) 
 	table.edge_nodes.erase(edge_id)
 	table.edge_len.erase(edge_id)
 	table.edge_speed.erase(edge_id)
-	table.boundary_forms.erase(edge_id)
+	table.solid_boundaries.erase(edge_id)
 
 
 # @AI:FN <=_clear_edge ; one lane row back to the unused defaults of _allocate
@@ -653,7 +549,7 @@ static func _drop_dead_live(table: LaneGraph) -> void:
 
 
 # @AI:FN <=apply_patch, apply_structural_patch ; port keys of one patch as a compact list for the consumers
-static func _key_list(keys: Dictionary) -> PackedInt32Array:
+static func _key_list(keys: Dictionary[int, bool]) -> PackedInt32Array:
 	var list := PackedInt32Array()
 	for key: int in keys:
 		list.append(key)

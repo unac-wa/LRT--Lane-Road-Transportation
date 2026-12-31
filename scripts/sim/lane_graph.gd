@@ -182,9 +182,9 @@ var port_edges: Dictionary[int, PackedInt32Array] = {}
 var link_next: Dictionary[int, PackedInt64Array] = {}
 var link_dot: Dictionary[int, float] = {}
 
-# @AI:VAR boundary overrides copied from the road edge: edge -> boundary index -> MarkingForm
-# @AI:WHY copied at build time: LaneGraph never keeps a RoadEdge reference, the table is immutable
-var boundary_forms: Dictionary[int, Dictionary] = {}
+# @AI:VAR edge -> one byte per boundary, 1 for a solid marking
+# @AI:WHY copied at build time: LaneGraph keeps a compact crossing mask without retaining the RoadEdge
+var solid_boundaries: Dictionary[int, PackedByteArray] = {}
 
 # @AI:VAR structural snapshot of the last build, the only thing the incremental guard compares
 # @AI:WHY edge_slots is the per edge lane snapshot: the guard compares the slot list against it

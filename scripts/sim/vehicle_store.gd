@@ -11,6 +11,7 @@ extends EntitySlotStore
 # @AI:CONSTRAINT no mesh, no Node, no per-entity RefCounted
 
 # @AI:VAR lane: lane id (-1 = unset) | s: metres along lane | speed,desired_speed: m/s | route: route id
+var lane_index := preload("res://scripts/sim/util/vehicle_lane_index.gd").new()
 var lane := PackedInt32Array()
 var s := PackedFloat32Array()
 var speed := PackedFloat32Array()

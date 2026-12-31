@@ -10,12 +10,14 @@ class_name LaneGraphFill
 # @AI:CONSTRAINT a static function never reaches an implicit instance: every table access goes through the table parameter
 
 const JunctionPath = preload("res://scripts/core/road/junction_lane_path.gd")
+# Mirrors RoadEdge.MarkingForm.SOLID for the duck-typed graph source.
+const SOLID_MARKING_FORM := 2
 
 
 # @AI:BLOCK tags=port.key,junction.rep,port.bucket ; one port bucket per port key, ordered by outward angle
 # @AI:FN <=lane_graph_build.full ; bucket arms by key, the order must match road_mesh_builder NodeInfo.arms
 # @AI:WHY physical end: the outward dir keeps the true heading of that member arm, the key would not
-static func _ports(table: LaneGraph, graph, curves: Dictionary) -> void:
+static func _ports(table: LaneGraph, graph, curves: Dictionary[int, CurveSample]) -> void:
 	var buckets: Dictionary[int, Array] = {}
 	table.port_edges.clear()
 	for edge_id in curves:
@@ -146,7 +148,7 @@ static func _port_dot_less(a: LaneGraph.Port, b: LaneGraph.Port) -> bool:
 
 # @AI:BLOCK tags=fill,lane.row,face.cache ; one row per travel lane, medians are skipped
 # @AI:FN <=lane_graph_build.full ; every edge with a usable curve
-static func _fill_lanes(table: LaneGraph, graph, curves: Dictionary) -> void:
+static func _fill_lanes(table: LaneGraph, graph, curves: Dictionary[int, CurveSample]) -> void:
 	table.live_lanes = PackedInt32Array()
 	for edge_id in curves:
 		_fill_edge(table, graph, curves[edge_id], edge_id)
@@ -176,7 +178,7 @@ static func _fill_edge(table: LaneGraph, graph, curve: CurveSample, edge_id: int
 		edge_min = minf(edge_min, table.speed_limit[lane_id])
 	table.edge_slots[edge_id] = slots
 	table.edge_speed[edge_id] = edge_min if edge_min < INF else LaneGraph.DEFAULT_SPEED
-	table.boundary_forms[edge_id] = _read_boundaries(edge, group.lanes.size())
+	table.solid_boundaries[edge_id] = _read_boundaries(edge, group.lanes.size())
 	table.edge_len[edge_id] = curve.total
 	table.edge_nodes[edge_id] = keys
 	_link_neighbors_edge(table, edge_id)
@@ -246,14 +248,15 @@ static func _stop_solid_of(edge) -> float:
 	return float(value)
 
 
-# @AI:FN <=_fill_edge ; snapshot of the sparse boundary overrides, AUTO resolves to crossable
-static func _read_boundaries(edge, lane_total: int) -> Dictionary:
-	var forms := {}
+# One compact flag per boundary. Sources without overrides allow crossing everywhere.
+static func _read_boundaries(edge, lane_total: int) -> PackedByteArray:
+	var solid := PackedByteArray()
 	if not edge.has_method("get_marking_form"):
-		return forms
+		return solid
+	solid.resize(lane_total + 1)
 	for boundary in lane_total + 1:
-		forms[boundary] = int(edge.get_marking_form(boundary))
-	return forms
+		solid[boundary] = 1 if int(edge.get_marking_form(boundary)) == SOLID_MARKING_FORM else 0
+	return solid
 
 
 # @AI:BLOCK tags=next.lane,continuation ; one downstream lane per lane, guide pair first
@@ -378,8 +381,8 @@ static func _neighbor_slot(table: LaneGraph, edge_id: int, slot: int, step: int,
 
 # @AI:FN <=_link_neighbor_row ; a SOLID override blocks, AUTO and every dash stay crossable
 static func _crossable(table: LaneGraph, edge_id: int, boundary: int) -> bool:
-	var forms: Dictionary = table.boundary_forms.get(edge_id, {})
-	return int(forms.get(boundary, 0)) != 2
+	var solid: PackedByteArray = table.solid_boundaries.get(edge_id, PackedByteArray())
+	return boundary < 0 or boundary >= solid.size() or solid[boundary] == 0
 
 
 # @AI:BLOCK tags=junction,gap,face ; the junction interior is charged to the incoming lane
