@@ -2272,60 +2272,52 @@ func commit_scoped(seed_nodes: PackedInt32Array, seed_edges: PackedInt32Array) -
 
 
 # @AI:FN <=road_state.gd:apply_diff_to ; one scoped dirty commit after an external incremental write
-# @AI:SCHEMA scope: all:bool ; structural:bool ; custom:bool ; deleted_edges:PackedInt32Array ; deleted_nodes:PackedInt32Array ; seed_nodes:PackedInt32Array ; seed_edges:PackedInt32Array ; face_nodes:PackedInt32Array ; paint_edges:PackedInt32Array ; decal_edges:PackedInt32Array ; node_marks:PackedInt32Array ; switch_keys:PackedInt32Array
 # @AI:INVARIANT seed nodes expand to their live incident edges so the junction closure matches commit_scoped
 # @AI:INVARIANT a recorded deletion is kept for the mesh delete queue; restored ids are skipped by the live map check
 # @AI:WHY scoped: undo/redo used to mark_all and rebuild every edge, node and panel of the network
-func commit_diff(scope: Dictionary) -> void:
+func commit_diff(scope: RoadStateDiff) -> void:
 	_pending_junction_nodes = PackedInt32Array()
 	_pending_guide_nodes = PackedInt32Array()
 	# @AI:WHY before validate: prune_junction reads degree, the cache still points at the old edge map
 	_adjacency.invalidate()
 	_validate_junctions()
 	_invalidate_layer_heights()
-	if bool(scope.get("all", false)):
-		mark_all()
-		changed.emit()
-		return
-	for eid in scope.get("deleted_edges", PackedInt32Array()):
-		_record_deleted_edge(int(eid))
-	for nid in scope.get("deleted_nodes", PackedInt32Array()):
-		_record_deleted_node(int(nid))
-	var closure_edges := PackedInt32Array()
-	for eid in scope.get("seed_edges", PackedInt32Array()):
-		var live_eid := int(eid)
-		if edges.has(live_eid) and not closure_edges.has(live_eid):
-			closure_edges.append(live_eid)
-	for nid in scope.get("seed_nodes", PackedInt32Array()):
-		var live_nid := int(nid)
-		if not nodes.has(live_nid):
+	for eid: int in scope.deleted_edges:
+		_record_deleted_edge(eid)
+	for nid: int in scope.deleted_nodes:
+		_record_deleted_node(nid)
+	var closure_edges: Dictionary[int, bool] = {}
+	for eid: int in scope.seed_edges:
+		if edges.has(eid):
+			closure_edges[eid] = true
+	for nid: int in scope.seed_nodes:
+		if not nodes.has(nid):
 			continue
-		mark_node_face(live_nid)
-		if not is_junction_member(live_nid):
-			mark_node(live_nid)
-		mark_sim_node(live_nid)
-		for inc in incident_edges(live_nid):
-			if not closure_edges.has(inc):
-				closure_edges.append(inc)
-	_mark_affected_scope(closure_edges)
-	for nid in scope.get("face_nodes", PackedInt32Array()):
-		if nodes.has(int(nid)):
-			mark_node_face(int(nid))
-	for nid in scope.get("node_marks", PackedInt32Array()):
-		if nodes.has(int(nid)):
-			mark_node(int(nid))
-	for key in scope.get("switch_keys", PackedInt32Array()):
-		_mark_switch_key(int(key))
-	for eid in scope.get("paint_edges", PackedInt32Array()):
-		if edges.has(int(eid)):
-			mark_edge_paint(int(eid))
-	for eid in scope.get("decal_edges", PackedInt32Array()):
-		if edges.has(int(eid)):
-			mark_decal(int(eid))
-			mark_sim_edge(int(eid))
-	if bool(scope.get("custom", false)):
+		mark_node_face(nid)
+		if not is_junction_member(nid):
+			mark_node(nid)
+		mark_sim_node(nid)
+		for inc in incident_edges(nid):
+			closure_edges[inc] = true
+	_mark_affected_scope(PackedInt32Array(closure_edges.keys()))
+	for nid: int in scope.face_nodes:
+		if nodes.has(nid):
+			mark_node_face(nid)
+	for nid: int in scope.node_marks:
+		if nodes.has(nid):
+			mark_node(nid)
+	for key: int in scope.switch_keys:
+		_mark_switch_key(key)
+	for eid: int in scope.paint_edges:
+		if edges.has(eid):
+			mark_edge_paint(eid)
+	for eid: int in scope.decal_edges:
+		if edges.has(eid):
+			mark_decal(eid)
+			mark_sim_edge(eid)
+	if scope.custom:
 		mark_custom()
-	if bool(scope.get("structural", false)):
+	if scope.structural:
 		_sim_structural = true
 	changed.emit()
 

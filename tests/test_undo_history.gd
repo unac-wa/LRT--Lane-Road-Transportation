@@ -15,6 +15,8 @@ var _failures := 0
 func _ready() -> void:
 	_test_undo_redo()
 	_test_no_change()
+	_test_diff_layers()
+	_test_legacy_wait_record()
 	_test_merge_window()
 	_test_param_rollback()
 	_test_rollback_preserves_live_junction()
@@ -79,6 +81,49 @@ func _test_no_change() -> void:
 	history.begin(graph)
 	history.commit(graph, "")
 	_check(not history.can_undo(), "untagged noop commit leaves the stack empty")
+	graph.free()
+
+
+func _test_diff_layers() -> void:
+	var graph := _make_graph()
+	var id: int = graph.edges.keys()[0]
+	var snapshot := RoadState.capture(graph)
+	var edge := snapshot.edges[id]
+	edge.marking_forms[0] = RoadEdge.MarkingForm.SOLID
+	var diff := RoadStateDiff.between(graph, snapshot)
+	_check(diff.paint_edges.has(id) and diff.seed_edges.is_empty(), "marking changes only publish paint")
+	edge.lane_group.lanes[0].arrow = Lane.Arrow.LEFT
+	diff = RoadStateDiff.between(graph, snapshot)
+	_check(diff.seed_edges.has(id) and diff.paint_edges.is_empty() and diff.decal_edges.is_empty(),
+		"combined marking and arrow changes publish the whole edge")
+	edge.marking_forms.clear()
+	diff = RoadStateDiff.between(graph, snapshot)
+	_check(diff.decal_edges.has(id) and diff.seed_edges.is_empty(), "arrow changes only publish decals")
+	edge.lane_group.offset += 0.5
+	diff = RoadStateDiff.between(graph, snapshot)
+	_check(diff.seed_edges.has(id) and diff.decal_edges.is_empty(), "lane group changes publish the whole edge")
+	graph.free()
+
+
+func _test_legacy_wait_record() -> void:
+	var graph := _make_graph()
+	var id: int = graph.edges.keys()[0]
+	var edge := graph.edges[id]
+	var legacy := RoadState.capture(graph).to_dict()
+	legacy.erase("heights")
+	legacy.erase("junctions")
+	legacy["counters"] = [8, 9, 10]
+	legacy["node_designs"] = [[edge.a, {"wait_areas": [[id, JunctionDesign.WaitKind.STRAIGHT, 12.0, 0.0]]}]]
+	var state := RoadState.from_dict(legacy)
+	_check(state.node_heights.is_empty(), "missing elevations load at ground level")
+	_check(state.counters == PackedInt32Array([8, 9, 10, 1]), "old counters get a junction counter")
+	var design: JunctionDesign = state.node_designs[edge.a]
+	for slot in edge.lane_group.lane_count():
+		var lane := edge.lane_group.lanes[slot]
+		var expected := Vector2(JunctionDesign.WaitKind.STRAIGHT, 12.0) if lane.forward and not Lane.is_median(lane.kind) else Vector2.ZERO
+		_check(design.wait_for(id, slot) == expected, "legacy approach wait migrates to each inbound lane")
+	var round_trip := RoadState.from_dict(state.to_dict())
+	_check(state.to_dict() == round_trip.to_dict(), "migrated wait records round-trip in the current format")
 	graph.free()
 
 

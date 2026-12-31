@@ -1035,11 +1035,10 @@ func _build_transition(second: Dictionary, original_ids: PackedInt32Array) -> St
 		leave_b = -leave_b
 	# @AI:WHY G2 solve: doc section 2-3 shapes C or S from the endpoint curvatures
 	var plan := BuildMode.transition_g2(p0, p3, leave_a, leave_b, float(first.get("kappa", 0.0)), float(second.get("kappa", 0.0)))
-	var offsets: PackedVector3Array = plan["offsets"]
-	graph.set_edge_curve(edge_id, offsets[0], offsets[1])
+	graph.set_edge_curve(edge_id, plan.offset_a, plan.offset_b)
 	# @AI:WHY tangents from the same offsets: a split of this connector must keep its shape
-	var tangent_a := offsets[0].normalized() if offsets[0].length() > RoadGeometry.EPS else chord.normalized()
-	var tangent_b := offsets[1].normalized() if offsets[1].length() > RoadGeometry.EPS else -chord.normalized()
+	var tangent_a := plan.offset_a.normalized() if plan.offset_a.length() > RoadGeometry.EPS else chord.normalized()
+	var tangent_b := plan.offset_b.normalized() if plan.offset_b.length() > RoadGeometry.EPS else -chord.normalized()
 	graph.set_edge_tangents(edge_id, tangent_a, tangent_b)
 	var error := _validate_segment(original_ids)
 	if not error.is_empty():
@@ -1050,6 +1049,6 @@ func _build_transition(second: Dictionary, original_ids: PackedInt32Array) -> St
 	_selected_lane = 0
 	_update_markers()
 	_update_info()
-	var shape_name := "C 型" if int(plan["shape"]) == BuildMode.Shape.C else "S 型"
+	var shape_name := "C 型" if plan.shape == CurveMath.Shape.C else "S 型"
 	hud.set_info("过渡段 #%d 已生成 · %s · 原道路曲线未改动" % [edge_id, shape_name])
 	return ""

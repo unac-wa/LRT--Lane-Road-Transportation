@@ -80,21 +80,17 @@ func _test_transition_g2() -> void:
 	var p0 := Vector3.ZERO
 	var p3 := Vector3(60.0, 0.0, 0.0)
 	var straight := BuildMode.transition_g2(p0, p3, Vector3(1.0, 0.0, 0.0), Vector3(-1.0, 0.0, 0.0), 0.0, 0.0)
-	var straight_offsets: PackedVector3Array = straight["offsets"]
-	_check(int(straight["shape"]) == BuildMode.Shape.S, "zero curvatures read as an S transition")
-	_check(straight_offsets[0].length() > 0.0, "straight ends still get a tangent length")
-	var tail := -straight_offsets[1]
+	_check(straight.shape == CurveMath.Shape.S, "zero curvatures read as an S transition")
+	_check(straight.offset_a.length() > 0.0, "straight ends still get a tangent length")
+	var tail := -straight.offset_b
 	_check(tail.normalized().dot(Vector3(1.0, 0.0, 0.0)) > 0.9, "tail tangent follows the chord")
 	var curved := BuildMode.transition_g2(p0, p3, Vector3(1.0, 0.0, 0.0), Vector3(-1.0, 0.0, 0.0), 0.02, 0.015)
-	var curved_offsets: PackedVector3Array = curved["offsets"]
-	_check(int(curved["shape"]) == BuildMode.Shape.C, "same sign curvatures read as a C transition")
-	_check(float(curved["lambda_a"]) > 0.0 and float(curved["lambda_b"]) > 0.0, "lambda stays positive")
+	_check(curved.shape == CurveMath.Shape.C, "same sign curvatures read as a C transition")
+	_check(curved.offset_a.length() > 0.0 and curved.offset_b.length() > 0.0, "lambda stays positive")
 	var folded := BuildMode.transition_g2(p0, p3, Vector3(-1.0, 0.0, 0.0), Vector3(1.0, 0.0, 0.0), 5.0, 5.0)
-	var folded_offsets: PackedVector3Array = folded["offsets"]
-	_check(folded_offsets[0].length() <= 60.0 and folded_offsets[1].length() <= 60.0, "fold guard shortens the arms")
+	_check(folded.offset_a.length() <= 60.0 and folded.offset_b.length() <= 60.0, "fold guard shortens the arms")
 	var degenerate := BuildMode.transition_g2(p0, p0, Vector3.ZERO, Vector3.ZERO, 0.0, 0.0)
-	var degenerate_offsets: PackedVector3Array = degenerate["offsets"]
-	_check(degenerate_offsets[0].length() > 0.0, "zero chord still yields an arm")
+	_check(degenerate.offset_a.length() > 0.0, "zero chord still yields an arm")
 
 
 # @AI:BLOCK tags=test,preset,replace

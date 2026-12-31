@@ -32,6 +32,17 @@ enum Shape {
 }
 
 
+class TransitionPlan extends RefCounted:
+	var offset_a: Vector3
+	var offset_b: Vector3
+	var shape: Shape
+
+	func _init(a: Vector3, b: Vector3, kind: Shape) -> void:
+		offset_a = a
+		offset_b = b
+		shape = kind
+
+
 # @AI:BLOCK tags=bezier,arc,complex
 # @AI:FN <=build_mode.gd:quadratic_to_cubic ; quadratic -> cubic in endpoint-relative offsets
 # @AI:SCHEMA quadratic_to_cubic: [ctrl_a - p0, ctrl_b - p3]
@@ -82,17 +93,17 @@ static func transition_offsets(p0: Vector3, p3: Vector3, out_a: Vector3, out_b: 
 	return PackedVector3Array([dir_a * lead, dir_b * lead])
 
 
-# @AI:SCHEMA transition_plan: offsets:PackedVector3Array ; shape:int ; lambda_a:float ; lambda_b:float
+# @AI:SCHEMA TransitionPlan: offset_a:Vector3 ; offset_b:Vector3 ; shape:Shape
 # @AI:FN <=build_mode.gd:transition_g2 ; G2 connector plan between two road ends
 # @AI:INVARIANT out_a/out_b both point from their end into the connector
 # @AI:WHY doc section 2-3: lambda solves kappa0 = 2/3 |T0 x (P2-P1)| / l0^2 and its mirror at P3
-static func transition_g2(p0: Vector3, p3: Vector3, out_a: Vector3, out_b: Vector3, kappa_a: float, kappa_b: float) -> Dictionary:
+static func transition_g2(p0: Vector3, p3: Vector3, out_a: Vector3, out_b: Vector3, kappa_a: float, kappa_b: float) -> TransitionPlan:
 	var base := transition_offsets(p0, p3, out_a, out_b)
 	var chord := p3 - p0
 	chord.y = 0.0
 	var length := chord.length()
 	if length < MIN_LENGTH:
-		return {"offsets": base, "shape": Shape.S, "lambda_a": base[0].length(), "lambda_b": base[1].length()}
+		return TransitionPlan.new(base[0], base[1], Shape.S)
 	var dir_a := base[0].normalized()
 	var dir_b := base[1].normalized()
 	var lead := transition_lead(length)
@@ -113,26 +124,22 @@ static func transition_g2(p0: Vector3, p3: Vector3, out_a: Vector3, out_b: Vecto
 	# @AI:WHY floor at 45% of the lead: shrinking to zero turned every connector into a kink
 	var floor_len := lead * FOLD_FLOOR_RATIO
 	for _step in FOLD_STEPS:
-		var trial := PackedVector3Array([dir_a * lambda_a, dir_b * lambda_b])
-		if not _folds(p0, p0 + trial[0], p3 + trial[1], p3):
+		if not _folds(p0, p0 + dir_a * lambda_a, p3 + dir_b * lambda_b, p3):
 			break
 		lambda_a = maxf(lambda_a * FOLD_SHRINK, floor_len)
 		lambda_b = maxf(lambda_b * FOLD_SHRINK, floor_len)
 	var shape := Shape.C if kappa_a * kappa_b > 0.0 else Shape.S
-	return {
-		"offsets": PackedVector3Array([dir_a * lambda_a, dir_b * lambda_b]),
-		"shape": shape,
-		"lambda_a": lambda_a,
-		"lambda_b": lambda_b,
-	}
+	return TransitionPlan.new(dir_a * lambda_a, dir_b * lambda_b, shape)
 
 
 # @AI:FN <=transition_g2 ; true when the sampled cubic doubles back on itself
 static func _folds(p0: Vector3, ctrl_a: Vector3, ctrl_b: Vector3, p3: Vector3) -> bool:
-	var points := sample_curve(p0, ctrl_a, ctrl_b, p3, FOLD_SAMPLE)
+	var last_point := p0
 	var previous := Vector3.ZERO
-	for i in range(points.size() - 1):
-		var segment := points[i + 1] - points[i]
+	for i in range(1, FOLD_SAMPLE + 1):
+		var point := RoadGeometry.bezier_point(p0, ctrl_a, ctrl_b, p3, float(i) / FOLD_SAMPLE)
+		var segment := point - last_point
+		last_point = point
 		segment.y = 0.0
 		if segment.length() < MIN_LENGTH:
 			continue

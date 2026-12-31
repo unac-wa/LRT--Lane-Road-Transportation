@@ -150,7 +150,12 @@ func copy() -> JunctionGroup:
 	return result
 
 
-# @AI:FN <=RoadState._junction_rows ; plain Array survives ConfigFile, packed arrays may not
+# 保持快照采集和存档解码使用同一分组顺序。
+static func id_less(a: JunctionGroup, b: JunctionGroup) -> bool:
+	return a.id < b.id
+
+
+# @AI:FN <=RoadStateCodec._junction_rows ; plain Array survives ConfigFile, packed arrays may not
 # @AI:SCHEMA junction.row: [id:int, rep:int, kind:int, members:Array[int], legacy:bool, merged:bool, panel:Array[int], ramp:bool, run_m?, gore_m?, parallel_percent?, mode?]
 func to_row() -> Array:
 	var row := [id, rep, kind, Array(members), legacy, merged, Array(panel_members), ramp]
@@ -159,7 +164,7 @@ func to_row() -> Array:
 	return row
 
 
-# @AI:FN <=RoadState._junction_from ; null for a malformed row or a too small group
+# @AI:FN <=RoadStateCodec._junction_from ; null for a malformed row or a too small group
 # @AI:WHY optional merged/panel: an old five field row is a full hull group, its floor stays at MIN_MEMBERS
 static func from_row(row: Variant) -> JunctionGroup:
 	if not row is Array or row.size() < 5:

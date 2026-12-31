@@ -80,13 +80,12 @@ static func _pick_curve(curve: CurveSample, origin: Vector3, ray: Vector3, far: 
 		if depth <= 0.0 or depth > far:
 			continue
 		var hit := origin + ray * depth
-		var nearest := RampProbe._nearest_on_curve(curve, hit)
-		var station := float(nearest.station)
-		if not RampProbe._has_split_room(curve, station):
+		var nearest := CurveProjection.nearest_xz(curve, hit)
+		if nearest == null or not RampProbe.has_split_room(curve, nearest.station):
 			continue
-		var center: Vector3 = nearest.point
+		var center := nearest.point
 		var lateral := RoadGeometry.lateral(RoadGeometry.flat_normalized(nearest.tangent))
-		var offset := curve.offset_at(station)
+		var offset := curve.offset_at(nearest.station)
 		var side := (hit - center).dot(lateral) - offset
 		var gap := absf(side) - curve.half_width
 		if absf(side) <= curve.half_width * JunctionConfig.ramp_near_center_ratio:

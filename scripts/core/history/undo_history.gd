@@ -201,7 +201,7 @@ static func _same_state(a: RoadState, b: RoadState) -> bool:
 		if not b.nodes.has(nid) or a.nodes[nid] != b.nodes[nid]:
 			return false
 	for eid in a.edges:
-		if not b.edges.has(eid) or not _same_edge(a.edges[eid], b.edges[eid]):
+		if not b.edges.has(eid) or RoadStateCompare.edge_change(a.edges[eid], b.edges[eid]) != RoadStateCompare.EdgeChange.NONE:
 			return false
 	for i in a.custom_markings.size():
 		if a.custom_markings[i] != b.custom_markings[i]:
@@ -219,25 +219,20 @@ static func _same_state(a: RoadState, b: RoadState) -> bool:
 	if a.junctions.size() != b.junctions.size():
 		return false
 	for i in a.junctions.size():
-		if a.junctions[i].to_row() != b.junctions[i].to_row():
+		if not RoadStateCompare.same_junction(a.junctions[i], b.junctions[i]):
 			return false
 	if a.node_props.size() != b.node_props.size():
 		return false
 	for nid in a.node_props:
 		if not b.node_props.has(nid):
 			return false
-		if not RoadState.same_props(a.node_props[nid], b.node_props[nid]):
+		if not RoadStateCompare.same_props(a.node_props[nid], b.node_props[nid]):
 			return false
 	if a.node_designs.size() != b.node_designs.size():
 		return false
 	for nid in a.node_designs:
 		if not b.node_designs.has(nid):
 			return false
-		if not RoadState.same_design(a.node_designs[nid], b.node_designs[nid]):
+		if not RoadStateCompare.same_design(a.node_designs[nid], b.node_designs[nid]):
 			return false
 	return true
-
-
-# @AI:FN <=_same_state ; shared field compare with road_state.gd:_diff_scope
-static func _same_edge(a: RoadEdge, b: RoadEdge) -> bool:
-	return RoadState.same_edge(a, b)

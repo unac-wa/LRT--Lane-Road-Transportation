@@ -17,16 +17,29 @@ const ORDER_WIDTH_TOL := 0.0001
 const AMBIGUOUS_EDGE_TOL := 0.05
 const AMBIGUOUS_ANGLE_TOL := 0.5
 const AMBIGUOUS_WIDTH_TOL := 0.01
-const REASON_ORDER: Array[StringName] = [
-	&"near_center",
-	&"angle_too_large",
-	&"side_conflict",
-	&"inward",
-	&"height",
-	&"near_junction",
-	&"split_guard",
-	&"ambiguous",
-	&"no_edge",
+# 声明顺序就是提示优先级。IGNORED 表示无可显示的失败原因。
+enum Reason {
+	NEAR_CENTER,
+	ANGLE_TOO_LARGE,
+	SIDE_CONFLICT,
+	INWARD,
+	HEIGHT,
+	NEAR_JUNCTION,
+	SPLIT_GUARD,
+	AMBIGUOUS,
+	NO_EDGE,
+	IGNORED,
+}
+const REASON_NAMES: Array[String] = [
+	"near_center",
+	"angle_too_large",
+	"side_conflict",
+	"inward",
+	"height",
+	"near_junction",
+	"split_guard",
+	"ambiguous",
+	"no_edge",
 ]
 
 
@@ -46,7 +59,6 @@ class Candidate:
 	var edge_distance := 0.0
 	var angle_deg := 0.0
 	var half_width := 0.0
-	var has_room := false
 
 
 static func reason_text(reason: String) -> String:
@@ -79,23 +91,23 @@ static func probe_endpoint(graph: RoadGraph, candidate_source: Callable, curve_s
 	var result := Result.new()
 	var tangent := RoadGeometry.flat_normalized(branch_tangent)
 	if not candidate_source.is_valid() or not curve_source.is_valid() or tangent.length() < RoadGeometry.EPS:
-		return _finish_miss(result, &"no_edge", endpoint, ramp_kind, report)
+		return _finish_miss(result, Reason.NO_EDGE, endpoint, ramp_kind, report)
 	var margin := maxf(branch_width, 0.0) * 0.5 + JunctionConfig.ramp_band_margin
 	var raw_ids: Variant = candidate_source.call(endpoint, endpoint, margin)
 	if not (raw_ids is Array or raw_ids is PackedInt32Array):
-		return _finish_miss(result, &"no_edge", endpoint, ramp_kind, report)
+		return _finish_miss(result, Reason.NO_EDGE, endpoint, ramp_kind, report)
 	var candidates: Array[Candidate] = []
-	var reasons: Dictionary[StringName, bool] = {}
+	var best_reason := Reason.NO_EDGE
 	for raw_id in raw_ids:
 		var reason := _evaluate_candidate(graph, curve_source, int(raw_id), endpoint, tangent, branch_height, ramp_kind, skip_nodes, candidates, control)
-		if not reason.is_empty():
-			reasons[reason] = true
+		if reason < best_reason:
+			best_reason = reason
 	if candidates.is_empty():
-		return _finish_miss(result, _pick_reason(reasons), endpoint, ramp_kind, report)
+		return _finish_miss(result, best_reason, endpoint, ramp_kind, report)
 	candidates.sort_custom(_candidate_better)
 	var best: Candidate = candidates[0]
 	if candidates.size() > 1 and _ambiguous(best, candidates[1]):
-		return _finish_miss(result, &"ambiguous", endpoint, ramp_kind, report)
+		return _finish_miss(result, Reason.AMBIGUOUS, endpoint, ramp_kind, report)
 	result.ok = true
 	result.port = best.port
 	result.reason = "ok"
@@ -108,26 +120,26 @@ static func probe_endpoint(graph: RoadGraph, candidate_source: Callable, curve_s
 
 # @AI:FN <=probe_endpoint ; validate one candidate edge and append its port record
 # @AI:INVARIANT reason order mirrors doc 3.2: height, mouth, near center, angle, tangent dot, split room, junction body
-static func _evaluate_candidate(graph: RoadGraph, curve_source: Callable, edge_id: int, endpoint: Vector3, branch_tangent: Vector3, branch_height: float, ramp_kind: int, skip_nodes: PackedInt32Array, candidates: Array[Candidate], control: Vector3) -> StringName:
+static func _evaluate_candidate(graph: RoadGraph, curve_source: Callable, edge_id: int, endpoint: Vector3, branch_tangent: Vector3, branch_height: float, ramp_kind: int, skip_nodes: PackedInt32Array, candidates: Array[Candidate], control: Vector3) -> Reason:
 	if graph == null or not graph.edges.has(edge_id):
-		return &"no_edge"
+		return Reason.NO_EDGE
 	var edge: RoadEdge = graph.edges[edge_id]
 	if edge.is_sidewalk() or skip_nodes.has(edge.a) or skip_nodes.has(edge.b):
-		return &""
+		return Reason.IGNORED
 	var curve: CurveSample = curve_source.call(edge_id)
 	if curve == null or curve.points.size() < 2:
-		return &"no_edge"
-	var nearest := _nearest_on_curve(curve, endpoint)
-	if not bool(nearest["ok"]):
-		return &"no_edge"
-	var center: Vector3 = nearest["point"]
-	var station := float(nearest["station"])
-	var tangent_old := RoadGeometry.flat_normalized(nearest["tangent"])
+		return Reason.NO_EDGE
+	var nearest := CurveProjection.nearest_xz(curve, endpoint)
+	if nearest == null:
+		return Reason.NO_EDGE
+	var center := nearest.point
+	var station := nearest.station
+	var tangent_old := RoadGeometry.flat_normalized(nearest.tangent)
 	if tangent_old.length() < RoadGeometry.EPS:
-		return &"no_edge"
+		return Reason.NO_EDGE
 	var half_width := _half_width(edge, curve)
 	if half_width <= RoadGeometry.EPS:
-		return &"no_edge"
+		return Reason.NO_EDGE
 	var offset_old := curve.offset_at(station) if curve.total > RoadGeometry.EPS else 0.0
 	var lat := RoadGeometry.lateral(tangent_old)
 	var delta := Vector3(endpoint.x - center.x, 0.0, endpoint.z - center.z)
@@ -135,14 +147,14 @@ static func _evaluate_candidate(graph: RoadGraph, curve_source: Callable, edge_i
 	var lateral := d - offset_old
 	var near_center := half_width * JunctionConfig.ramp_near_center_ratio
 	if absf(lateral) <= near_center:
-		return &"near_center"
+		return Reason.NEAR_CENTER
 	var edge_distance := absf(lateral) - half_width
 	if edge_distance > JunctionConfig.ramp_mouth_tol:
-		return &"no_edge"
+		return Reason.NO_EDGE
 	if edge_distance < -half_width * JunctionConfig.ramp_band_inside_tol:
-		return &"near_center"
+		return Reason.NEAR_CENTER
 	if absf(center.y - branch_height) > RoadGraph.JUNCTION_HEIGHT_THRESHOLD:
-		return &"height"
+		return Reason.HEIGHT
 	var side := 1 if lateral > 0.0 else -1
 	var boundary := center + lat * (offset_old + float(side) * half_width)
 	if control.is_finite():
@@ -150,21 +162,20 @@ static func _evaluate_candidate(graph: RoadGraph, curve_source: Callable, edge_i
 	var dot := branch_tangent.dot(tangent_old)
 	var angle := rad_to_deg(acos(clampf(absf(dot), 0.0, 1.0)))
 	if angle > JunctionConfig.ramp_max_angle_deg:
-		return &"angle_too_large"
+		return Reason.ANGLE_TOO_LARGE
 	# 允许端点与主路相切，但朝主路内部延伸的支路仍按普通交口处理。
 	var outward := branch_tangent if ramp_kind == RampPort.Kind.DIVERGE else -branch_tangent
 	if outward.dot(lat) * side < -RoadGeometry.EPS:
-		return &"inward"
+		return Reason.INWARD
 	var bidirectional := ramp_kind == RampPort.Kind.BIDIR
 	var travel_sign := _near_lane_direction(edge.lane_group, side, bidirectional)
 	var alignment := dot * travel_sign
 	if travel_sign == 0 or (absf(alignment) if bidirectional else alignment) < JunctionConfig.ramp_tangent_dot_min:
-		return &"side_conflict"
-	var station_room := _has_split_room(curve, station)
-	if not station_room:
-		return &"split_guard"
+		return Reason.SIDE_CONFLICT
+	if not has_split_room(curve, station):
+		return Reason.SPLIT_GUARD
 	if _near_junction(graph, center):
-		return &"near_junction"
+		return Reason.NEAR_JUNCTION
 	var port := RampPort.new()
 	port.main_edge = edge_id
 	port.split_station = station
@@ -187,9 +198,8 @@ static func _evaluate_candidate(graph: RoadGraph, curve_source: Callable, edge_i
 	candidate.edge_distance = edge_distance
 	candidate.angle_deg = angle
 	candidate.half_width = half_width
-	candidate.has_room = station_room
 	candidates.append(candidate)
-	return &""
+	return Reason.IGNORED
 
 
 # 双向分支还需要能到达反向车道，不能跨过主路隔离带。
@@ -219,7 +229,7 @@ static func _half_width(edge: RoadEdge, curve: CurveSample) -> float:
 
 
 # @AI:FN <=_evaluate_candidate ; split reach mirror of RoadTopologyBase._split_params
-static func _has_split_room(curve: CurveSample, station: float) -> bool:
+static func has_split_room(curve: CurveSample, station: float) -> bool:
 	var drawn := maxf(curve.total - curve.trim_a - curve.trim_b, 0.0)
 	if drawn <= 0.0001:
 		return false
@@ -246,55 +256,6 @@ static func _near_junction(graph: RoadGraph, point: Vector3) -> bool:
 	return false
 
 
-# @AI:FN <=_evaluate_candidate ; nearest point on the sampled old curve in XZ plus arclength and tangent
-# @AI:SCHEMA curve_nearest: ok:bool ; point:Vector3 ; station:float ; tangent:Vector3
-static func _nearest_on_curve(curve: CurveSample, endpoint: Vector3) -> Dictionary:
-	var points := curve.points
-	if points.size() < 2:
-		return {"ok": false}
-	var best_d2 := INF
-	var best_i := 0
-	var best_frac := 0.0
-	var best_station := 0.0
-	var acc := 0.0
-	for i in range(points.size() - 1):
-		var pa := points[i]
-		var pb := points[i + 1]
-		var seg_len := pa.distance_to(pb)
-		var ex := pb.x - pa.x
-		var ez := pb.z - pa.z
-		var len2 := ex * ex + ez * ez
-		var frac := 0.0
-		if len2 > EDGE_EPS:
-			frac = clampf(((endpoint.x - pa.x) * ex + (endpoint.z - pa.z) * ez) / len2, 0.0, 1.0)
-		var fx := pa.x + ex * frac
-		var fz := pa.z + ez * frac
-		var dx := endpoint.x - fx
-		var dz := endpoint.z - fz
-		var d2 := dx * dx + dz * dz
-		if d2 < best_d2:
-			best_d2 = d2
-			best_i = i
-			best_frac = frac
-			best_station = acc + seg_len * frac
-		acc += seg_len
-	var point := points[best_i].lerp(points[best_i + 1], best_frac)
-	var tangent := points[best_i + 1] - points[best_i]
-	# 与拓扑切分共用精确贝塞尔参数。纵断面仍由采样的里程表提供。
-	if curve.params.size() == points.size() and curve.cum.size() == points.size() and curve.p0 != curve.p3:
-		var param := RoadGeometry.refine_planar_param(curve, endpoint, RoadGeometry.param_between(curve, best_i, best_frac))
-		best_station = RoadGeometry.station_at_param(curve, param)
-		point = RoadGeometry.bezier_point(curve.p0, curve.ctrl_a, curve.ctrl_b, curve.p3, param)
-		point.y = RoadGeometry.point_at_station(curve, best_station).y
-		tangent = curve.p0.bezier_derivative(curve.ctrl_a, curve.ctrl_b, curve.p3, param)
-	return {
-		"ok": true,
-		"point": point,
-		"station": best_station,
-		"tangent": tangent,
-	}
-
-
 # @AI:FN <=probe_endpoint ; deterministic ranking comparator
 static func _candidate_better(a: Candidate, b: Candidate) -> bool:
 	var ea := absf(a.edge_distance)
@@ -305,8 +266,6 @@ static func _candidate_better(a: Candidate, b: Candidate) -> bool:
 		return a.angle_deg < b.angle_deg
 	if absf(a.half_width - b.half_width) > ORDER_WIDTH_TOL:
 		return a.half_width > b.half_width
-	if a.has_room != b.has_room:
-		return a.has_room
 	return a.edge_id < b.edge_id
 
 
@@ -318,24 +277,16 @@ static func _ambiguous(a: Candidate, b: Candidate) -> bool:
 		return false
 	if absf(a.half_width - b.half_width) > AMBIGUOUS_WIDTH_TOL:
 		return false
-	return a.has_room == b.has_room
-
-
-# @AI:FN <=probe_endpoint ; first failure reason in doc order
-static func _pick_reason(reasons: Dictionary[StringName, bool]) -> StringName:
-	for reason in REASON_ORDER:
-		if reasons.has(reason):
-			return reason
-	return &"no_edge"
+	return true
 
 
 # @AI:FN <=probe_endpoint ; log refusal fields and return the failed result
-static func _finish_miss(result: Result, reason: StringName, endpoint: Vector3, ramp_kind: int, report: bool) -> Result:
+static func _finish_miss(result: Result, reason: Reason, endpoint: Vector3, ramp_kind: int, report: bool) -> Result:
 	result.ok = false
 	result.port = null
-	result.reason = String(reason)
+	result.reason = REASON_NAMES[reason]
 	if report:
 		Log.info("ramp probe reason=%s edge=-1 station=0.00 angle=0.0 side=0 ramp_kind=%d at=(%.1f, %.1f)" % [
-			reason, ramp_kind, endpoint.x, endpoint.z,
+			result.reason, ramp_kind, endpoint.x, endpoint.z,
 		], "junction", "probe_endpoint")
 	return result

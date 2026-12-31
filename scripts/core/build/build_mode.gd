@@ -54,5 +54,5 @@ static func sample_curve(p0: Vector3, ctrl_a: Vector3, ctrl_b: Vector3, p3: Vect
 
 # @AI:BLOCK tags=transition,g2,plan
 # @AI:FN =>CurveMath.transition_g2 ; G2 connector plan, shape is a CurveMath.Shape int
-static func transition_g2(p0: Vector3, p3: Vector3, out_a: Vector3, out_b: Vector3, kappa_a: float, kappa_b: float) -> Dictionary:
+static func transition_g2(p0: Vector3, p3: Vector3, out_a: Vector3, out_b: Vector3, kappa_a: float, kappa_b: float) -> CurveMath.TransitionPlan:
 	return CurveMath.transition_g2(p0, p3, out_a, out_b, kappa_a, kappa_b)
