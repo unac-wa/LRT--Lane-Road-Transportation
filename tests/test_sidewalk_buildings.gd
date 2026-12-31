@@ -49,7 +49,7 @@ func _ready() -> void:
 			_buildings.restore(house.state)
 	_check(_buildings.access.connected.size() == 3, "独立人行道两侧及端面均可接入")
 	_check(not Plan.place(Plan.empty(), Vector2(20, 42), 0, roads, []).is_ok(), "模板不得压占人行道")
-	var template: Plan.BuildingRecord = _buildings.data.buildings.values()[0]
+	var template: BuildingRecord = _buildings.data.buildings.values()[0]
 	_buildings._selected = template.id
 	_buildings.command("next_wall")
 	_buildings.command("entrance")
@@ -119,7 +119,7 @@ func _check_door_edit() -> void:
 	var data := _buildings.data
 	var roads := Roads.capture(builder)
 	var found := false
-	for row: Plan.BuildingRecord in data.buildings.values():
+	for row: BuildingRecord in data.buildings.values():
 		if row.block_id < 0:
 			continue
 		for wall in range(1, row.footprint.size()):

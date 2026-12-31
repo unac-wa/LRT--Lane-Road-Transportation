@@ -29,6 +29,7 @@ var _reachable: Dictionary[int, PackedVector3Array] = {}
 # @AI:VAR tool state: mode, selection and placement draft
 var mode := "draw"
 var active := false
+var background_access_enabled := true
 var _boundary := PackedVector2Array()
 var _return_mode := "draw"
 var _selected := -1
@@ -98,11 +99,14 @@ func refresh_roads(background := false) -> void:
 	# Capture reuses mutable sidewalk spans. Only one snapshot may be solving
 	# at a time, and interactive planning always joins it before using roads.
 	var roads := Roads.capture(_builder)
-	if background and not active and _preview == null and (data.buildings.size() >= 64 or not data.blocks.is_empty()):
+	if background and background_access_enabled and not active and _preview == null \
+			and (data.buildings.size() >= 64 or not data.blocks.is_empty()):
 		_job = AccessJob.new()
 		_job.roads = roads
 		_task = WorkerThreadPool.add_task(_job.solve.bind(data.clone()))
-		return
+		if _task >= 0:
+			return
+		_job = null
 	_roads = roads
 	if _preview != null:
 		_back()
@@ -460,7 +464,7 @@ func _stage(result: Plan.PlanResult) -> void:
 	_view.sync(result.state, matches, true, _roads, preview)
 	_view.guides(result.state, matches, -1, result.block_id, 0, data.next_id)
 	var offline: int = result.state.buildings.size() - matches.connected.size()
-	var message := "新增 %d 栋 · 全场未接入 %d 栋\n橙色标记表示未接入。Enter 确认，右键返回。" % [result.count, offline]
+	var message := "新增 %d 栋 · 全场未接入街道 %d 栋" % [result.count, offline]
 	if result.outside > 0:
 		message += "\n有 %d 栋已编辑建筑落在新边界外，将原位保留。" % result.outside
 	var summary := ""
@@ -516,9 +520,9 @@ func _status(message := "") -> void:
 	if message.is_empty():
 		match mode:
 			"draw":
-				message = "左键逐点绘制 · 已放置 %d 点\n点回起点或按 Enter 预览，右键退一步。" % _boundary.size()
+				message = "已放 %d 个点，点击起点闭合区块" % _boundary.size()
 			"template":
-				message = "单击预览 12 × 9 m 住宅。入口朝向附近人行道，按 R 旋转 90°。"
+				message = "点击预览住宅，按 R 旋转 90°"
 			"select":
 				if row != null:
 					if _reachable.has(_selected):
@@ -528,14 +532,14 @@ func _status(message := "") -> void:
 					else:
 						message = "未接入人行道"
 					message += " · 重生成时保留" if row.preserved else " · 编辑后将保留"
-					message += "\n橙色边是当前墙，可设入口或调整首层窗户。"
+					message += "\n橙色边是选中的墙面。"
 					var invalid := View.Components.invalid_overrides(row)
 					if not invalid.is_empty():
 						message += "\n已保留失效墙段设置 " + ", ".join(invalid)
 				elif _block >= 0:
 					message = "重生成保留模板和已编辑建筑。删除区块将移除区块内的自动建筑和步道。"
 				else:
-					message = "点击建筑或区块内空白处编辑，点击空地选择区块。"
+					message = "点击楼栋或区块内的空地"
 	var summary := ""
 	if mode == "select" and _block >= 0 and row == null:
 		summary = Plan.Community.describe(data.blocks[_block], data.buildings)
