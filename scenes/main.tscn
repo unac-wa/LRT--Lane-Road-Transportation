@@ -7,15 +7,18 @@
 [ext_resource type="Script" uid="uid://c30pme1af1gk5" path="res://scripts/mesh/props/sidewalk_prop_builder.gd" id="5_prop"]
 [ext_resource type="Script" uid="uid://2c4hllsoii0p" path="res://scripts/game/app/sim_world.gd" id="6_sim"]
 [ext_resource type="Script" uid="uid://c5tkwe2ja524k" path="res://scripts/game/app/sim_view.gd" id="7_view"]
-[ext_resource type="PackedScene" path="res://scenes/hud/hud.tscn" id="8_hud"]
+[ext_resource type="PackedScene" uid="uid://cwihohuymt74d" path="res://scenes/hud/hud.tscn" id="8_hud"]
 [ext_resource type="Script" uid="uid://ctylfah2x6ub2" path="res://scripts/game/camera/camera_rig.gd" id="9_camera"]
 [ext_resource type="Script" uid="uid://c21u14omnnxah" path="res://scripts/game/app/graphics_quality.gd" id="10_graphics_quality"]
 
 [sub_resource type="ProceduralSkyMaterial" id="ProceduralSkyMaterial_sky"]
-sky_top_color = Color(0.14, 0.25, 0.4, 1)
-sky_horizon_color = Color(0.52, 0.62, 0.72, 1)
-ground_bottom_color = Color(0.08, 0.1, 0.09, 1)
-ground_horizon_color = Color(0.27, 0.3, 0.29, 1)
+sky_top_color = Color(0.447059, 0.678431, 0.886275, 1)
+sky_horizon_color = Color(0.831373, 0.909804, 0.960784, 1)
+sky_curve = 0.1
+sky_energy_multiplier = 1.0
+ground_bottom_color = Color(0.584314, 0.65098, 0.6, 1)
+ground_horizon_color = Color(0.811765, 0.87451, 0.921569, 1)
+ground_curve = 0.08
 
 [sub_resource type="Sky" id="Sky_main"]
 sky_material = SubResource("ProceduralSkyMaterial_sky")
@@ -24,24 +27,38 @@ sky_material = SubResource("ProceduralSkyMaterial_sky")
 background_mode = 2
 sky = SubResource("Sky_main")
 ambient_light_source = 3
+ambient_light_color = Color(0.776471, 0.862745, 0.960784, 1)
 ambient_light_sky_contribution = 0.75
-ambient_light_energy = 0.34
-tonemap_mode = 3
-tonemap_white = 6.0
+ambient_light_energy = 1.0
+reflected_light_source = 2
+tonemap_mode = 4
+tonemap_exposure = 1.3
 ssao_enabled = true
-ssao_radius = 0.9
-ssao_intensity = 1.3
-ssao_power = 1.4
-ssao_light_affect = 0.08
+ssao_radius = 0.8
+ssao_intensity = 1.2
+ssao_power = 1.3
+ssao_detail = 0.5
+ssao_horizon = 0.06
+ssao_sharpness = 0.9
+ssao_light_affect = 0.0
 ssil_enabled = true
-ssil_radius = 2.5
-ssil_intensity = 0.3
-glow_enabled = false
-glow_intensity = 0.15
-glow_hdr_threshold = 1.1
+ssil_radius = 3.0
+ssil_intensity = 0.25
+ssil_sharpness = 0.98
+ssil_normal_rejection = 1.0
+sdfgi_min_cell_size = 0.4
+sdfgi_energy = 0.7
+glow_enabled = true
+glow_intensity = 0.12
+glow_strength = 0.3
+glow_bloom = 0.0
+glow_hdr_threshold = 1.8
+glow_hdr_scale = 1.0
+fog_enabled = false
 adjustment_enabled = true
-adjustment_contrast = 1.0
-adjustment_saturation = 1.0
+adjustment_brightness = 1.04
+adjustment_contrast = 1.1
+adjustment_saturation = 1.18
 
 [sub_resource type="PlaneMesh" id="PlaneMesh_ground"]
 size = Vector2(900, 900)
@@ -53,19 +70,25 @@ script = ExtResource("1_main")
 environment = SubResource("Environment_main")
 
 [node name="Sun" type="DirectionalLight3D" parent="." unique_id=1032654949]
-transform = Transform3D(0.7880108, 0.4575257, -0.41195792, 0, 0.66913056, 0.74314487, 0.6156615, -0.58560616, 0.5272821, 0, 0, 0)
-light_color = Color(1, 0.97, 0.92, 1)
-light_energy = 1.55
-light_angular_distance = 0.6
+transform = Transform3D(0.819152, 0.38386, -0.42625, 0, 0.743145, 0.669131, 0.573576, -0.548066, 0.608694, 0, 0, 0)
+light_color = Color(1, 0.956863, 0.898039, 1)
+light_energy = 1.6
+light_indirect_energy = 1.0
+light_specular = 0.5
+light_angular_distance = 0.55
 shadow_enabled = true
-shadow_bias = 0.06
-shadow_normal_bias = 1.5
-shadow_blur = 1.2
-directional_shadow_split_1 = 0.04
-directional_shadow_split_2 = 0.13
+shadow_opacity = 1.0
+shadow_bias = 0.03
+shadow_normal_bias = 1.0
+shadow_blur = 1.0
+directional_shadow_mode = 2
+directional_shadow_split_1 = 0.035
+directional_shadow_split_2 = 0.115
 directional_shadow_split_3 = 0.3
 directional_shadow_blend_splits = true
-directional_shadow_max_distance = 850.0
+directional_shadow_fade_start = 0.85
+directional_shadow_max_distance = 900.0
+directional_shadow_pancake_size = 28.0
 
 [node name="Ground" type="MeshInstance3D" parent="." unique_id=142416396]
 cast_shadow = 0
@@ -87,7 +110,7 @@ far = 3100.0
 unique_name_in_owner = true
 script = ExtResource("2_graph")
 
-[node name="HUD" parent="." instance=ExtResource("8_hud")]
+[node name="HUD" parent="." unique_id=1484612388 instance=ExtResource("8_hud")]
 unique_name_in_owner = true
 
 [node name="Builder" type="Node" parent="." unique_id=1504289213]
@@ -116,6 +139,6 @@ script = ExtResource("6_sim")
 unique_name_in_owner = true
 script = ExtResource("7_view")
 
-[node name="GraphicsQuality" type="Node" parent="."]
+[node name="GraphicsQuality" type="Node" parent="." unique_id=2128248810]
 unique_name_in_owner = true
 script = ExtResource("10_graphics_quality")

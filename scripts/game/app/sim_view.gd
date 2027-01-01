@@ -61,6 +61,7 @@ var sim: SimWorld = null
 
 # @AI:VAR one MultiMesh holds every car; instance_count is fixed, visibility is not
 var _multimesh: MultiMesh = null
+var _trial_views: Dictionary[int, Node3D] = {}
 var _used := 0
 
 # @AI:VAR per car id -> cached visual state, index aligned with the store rows
@@ -127,6 +128,7 @@ class LaneGeom extends RefCounted:
 	# @AI:VAR lateral cursors of the two hop ends, the entry one re-anchors a blended entry
 	var hop_from := 0.0
 	var hop_to := 0.0
+	var exits: Dictionary[int, LaneGeom] = {}
 
 
 # @AI:FN scene node of main.tscn ; self-wires to %SimWorld, scene order keeps it after SimWorld._ready
@@ -185,6 +187,14 @@ func sync(dt: float = 0.0) -> void:
 	var lengths := lanes.length
 	var used := 0
 	var shifted := live != _last_used
+	for id: int in _trial_views.keys():
+		var trip := sim.station_traffic.trips.get(id) as StationTraffic.Trip
+		if trip == null or not trip.path.trial:
+			_trial_views[id].queue_free()
+			_trial_views.erase(id)
+			if id < _views.size():
+				_views[id] = null
+			shifted = true
 	for id in rows:
 		var lane := vehicles.lane[id]
 		# @AI:WHY cleared row: a car on a deleted edge is released at the next step, skip it until then
@@ -198,6 +208,10 @@ func sync(dt: float = 0.0) -> void:
 			_views[id] = view
 		var s := vehicles.s[id]
 		view.accum += step
+		var trip := sim.station_traffic.trips.get(id) as StationTraffic.Trip
+		if trip != null and trip.path.trial:
+			_show_trial(id, view, lane, s, trip)
+			continue
 		if view.slot != used:
 			view.slot = used
 			shifted = true
@@ -224,7 +238,7 @@ func sync(dt: float = 0.0) -> void:
 
 # @AI:FN <=tests, HUD ; visible car count of the last sync
 func visible_count() -> int:
-	return _used
+	return _used + _trial_views.size()
 
 
 # @AI:FN <=sync ; cached row for a car that just appeared on this lane
@@ -307,21 +321,30 @@ func _geom_for(lane: int) -> LaneGeom:
 	# @AI:WHY precomputed handles: the guide wire of a turn is fixed geometry, rebuilt per car it was 6 samples
 	if geom.gap > GAP_EPS and next >= 0:
 		geom.wait_path = lanes.wait_paths.get(lane)
-		# @AI:WHY cached faces: LaneGraph already sampled both ends, a resample here was duplicate work
-		var from := lanes.face_pose_of(lane, true)
-		var to := lanes.face_pose_of(next, false)
-		geom.hop_p0 = from.origin
-		geom.hop_p3 = to.origin
-		geom.hop_d0 = from.basis.x.normalized()
-		geom.hop_d3 = to.basis.x.normalized()
-		var handle := geom.gap * HOP_HANDLE_RATIO
-		geom.hop_c1 = from.origin + geom.hop_d0 * handle
-		geom.hop_c2 = to.origin - geom.hop_d3 * handle
-		geom.hop_from = geom.centre
-		geom.hop_to = lanes.center[next]
-		geom.hop = true
+		_set_hop(geom, lane, next)
+		if lanes.junction_targets.has(lane):
+			for target in lanes.junction_targets[lane]:
+				if target != next:
+					var alternate := LaneGeom.new()
+					_set_hop(alternate, lane, target)
+					geom.exits[target] = alternate
 	_geoms[lane] = geom
 	return geom
+
+
+func _set_hop(geom: LaneGeom, lane: int, target: int) -> void:
+	var from := sim.lanes.face_pose_of(lane, true)
+	var to := sim.lanes.face_pose_of(target, false)
+	geom.hop_p0 = from.origin
+	geom.hop_p3 = to.origin
+	geom.hop_d0 = from.basis.x.normalized()
+	geom.hop_d3 = to.basis.x.normalized()
+	var handle := from.origin.distance_to(to.origin) * HOP_HANDLE_RATIO
+	geom.hop_c1 = from.origin + geom.hop_d0 * handle
+	geom.hop_c2 = to.origin - geom.hop_d3 * handle
+	geom.hop_from = sim.lanes.center[lane]
+	geom.hop_to = sim.lanes.center[target]
+	geom.hop = true
 
 
 # Use the same cached hop as the vehicle renderer, including hand-edited waits.
@@ -338,6 +361,7 @@ func junction_trace(lane: int, target: int = -1) -> PackedVector3Array:
 	var ramp := sim.lanes.ramp_path(lane, target if target >= 0 else sim.lanes.next_of(lane))
 	if ramp != null:
 		return ramp.points
+	geom = geom.exits.get(target, geom)
 	const STEPS := 24
 	for i in STEPS + 1:
 		points.append(_bezier(geom.hop_p0, geom.hop_c1, geom.hop_c2, geom.hop_p3, float(i) / STEPS))
@@ -372,10 +396,10 @@ func _pose(view: CarView, id: int, lane: int, s: float, dt: float) -> Transform3
 	var geom := view.geom
 	if geom == null or view.lane != lane:
 		var fresh := _geom_for(lane)
-		if geom == null or fresh.edge != geom.edge:
+		if geom == null or fresh.edge != geom.edge or sim.lanes.junction_targets.has(view.lane) and sim.lanes.targets_of(view.lane).has(lane):
 			# @AI:WHY anchored on the hop end: the sim may land the car one lane beside the drawn hop
 			var anchor := geom.hop_to if geom != null and geom.hop else fresh.centre
-			if geom != null and sim.lanes.ramps.has(sim.lanes.exit_node[view.lane]):
+			if geom != null and (sim.lanes.ramps.has(sim.lanes.exit_node[view.lane]) or geom.exits.has(lane)):
 				anchor = fresh.centre
 			var limit := ENTRY_BLEND_MAX
 			if geom != null and sim.lanes.arm_count(sim.lanes.exit_node[view.lane]) < TRANSITION_ARMS:
@@ -431,8 +455,9 @@ func _pose(view: CarView, id: int, lane: int, s: float, dt: float) -> Transform3
 			pos = pose.origin
 			heading = pose.basis.x
 		else:
-			pos = _bezier(geom.hop_p0, geom.hop_c1, geom.hop_c2, geom.hop_p3, u)
-			heading = _bezier_dir(geom.hop_p0, geom.hop_c1, geom.hop_c2, geom.hop_p3, u, geom.hop_d0, geom.hop_d3)
+			var hop: LaneGeom = geom.exits.get(selected, geom)
+			pos = _bezier(hop.hop_p0, hop.hop_c1, hop.hop_c2, hop.hop_p3, u)
+			heading = _bezier_dir(hop.hop_p0, hop.hop_c1, hop.hop_c2, hop.hop_p3, u, hop.hop_d0, hop.hop_d3)
 	else:
 		# @AI:VAR station: forward lanes run b->a, and s starts on the trimmed entry face
 		var station := s
@@ -466,6 +491,12 @@ func _pose(view: CarView, id: int, lane: int, s: float, dt: float) -> Transform3
 			road_dir = _road_direction(curve, station, head)
 		heading = -road_dir if geom.is_forward else road_dir
 		var offset := curve.offset_at(station) if curve.offset_a != 0.0 or curve.offset_b != 0.0 else 0.0
+		if sim.lanes.profiles.has(geom.edge):
+			var lateral_at_s := sim.station_traffic.lateral(sim.lanes, id, lane, station)
+			var ahead := clampf(station + (-0.5 if geom.is_forward else 0.5), 0.0, curve.total)
+			var lateral_ahead := sim.station_traffic.lateral(sim.lanes, id, lane, ahead)
+			offset += lateral_at_s - geom.centre
+			heading = (heading + RoadGeometry.lateral(road_dir) * (lateral_ahead - lateral_at_s) * 2.0).normalized()
 		pos = head + RoadGeometry.lateral(road_dir) * (view.lat + offset)
 		# @AI:BLOCK tags=lane.change,yaw ; lean the nose toward the target lane while blending
 		# @AI:WHY world velocity: heading * v + lateral * lat_rate, so the yaw is independent of the
@@ -595,3 +626,75 @@ func _size_for(id: int) -> Vector3:
 		HEIGHT_MIN + HEIGHT_SPAN * SimWorld._unit(id, 23),
 		WIDTH_MIN + WIDTH_SPAN * SimWorld._unit(id, 11)
 	)
+
+
+const StationTraffic := preload("res://scripts/sim/systems/station_traffic.gd")
+
+
+func _show_trial(id: int, view: CarView, lane: int, s: float, trip: StationTraffic.Trip) -> void:
+	if not _trial_views.has(id):
+		var root := Node3D.new()
+		add_child(root)
+		_trial_views[id] = root
+		var body := Node3D.new()
+		root.add_child(body)
+		_trial_box(body, Vector3(9.0, 1.2, 2.4), Vector3(0, 0.95, 0), Color("149c92"))
+		_trial_box(body, Vector3(9.0, 1.1, 2.4), Vector3(0, 2.1, 0), Color("223444"))
+		_trial_box(body, Vector3(9.0, 0.28, 2.4), Vector3(0, 2.79, 0), Color.WHITE)
+		for x in [-3.3, -1.6, 0.1, 1.8, 3.5]:
+			_trial_box(body, Vector3(0.1, 1.12, 2.42), Vector3(x, 2.1, 0), Color.WHITE)
+		for x in [-2.85, 2.85]:
+			_wheels(body, x, 0.46, 2.44)
+		if trip.rider_s >= 0.0:
+			var rider := Node3D.new()
+			root.add_child(rider)
+			for x in [-0.55, 0.55]:
+				_wheels(rider, x, 0.32, 0.09)
+			_trial_box(rider, Vector3(1.1, 0.16, 0.12), Vector3(0, 0.49, 0), Color("46a5c9"))
+			_trial_box(rider, Vector3(0.35, 0.87, 0.41), Vector3(0, 0.94, 0), Color.ORANGE)
+			_trial_box(rider, Vector3(0.28, 0.29, 0.28), Vector3(0.07, 1.52, 0), Color.WHITE)
+	var root := _trial_views[id]
+	# Preserve heading without the sedan's mesh scale and height offset.
+	view.size = Vector3.ONE
+	var pose := _pose(view, id, lane, s, view.accum)
+	pose.origin.y -= 0.5
+	(root.get_child(0) as Node3D).transform = pose
+	view.accum = 0.0
+	if trip.rider_s < 0.0 or view.geom.curve == null:
+		return
+	var curve := view.geom.curve
+	var station := minf(view.geom.entry + trip.rider_s, curve.total)
+	if view.geom.is_forward:
+		station = curve.total - station
+	var road_dir := _road_direction(curve, station, RoadGeometry.point_at_station(curve, station))
+	var edge := sim.lanes.profiles[view.geom.edge]
+	var stop := trip.path.source
+	var mid := edge.width * 0.5 - edge.stop_bike_width(stop, station) * 0.5 + edge.bay_width(stop.side, station)
+	var pos: Vector3 = RoadGeometry.point_at_station(curve, station) + RoadGeometry.lateral(road_dir) * (mid * stop.side + curve.offset_at(station))
+	(root.get_child(1) as Node3D).transform = Transform3D(_travel_basis(-road_dir if view.geom.is_forward else road_dir, Vector3.ONE), pos)
+
+
+func _trial_box(parent: Node3D, size: Vector3, pos: Vector3, color: Color) -> void:
+	var mesh := BoxMesh.new()
+	mesh.size = size
+	_trial_part(parent, mesh, pos, color)
+
+
+func _wheels(parent: Node3D, x: float, radius: float, width: float) -> void:
+	var wheel := CylinderMesh.new()
+	wheel.top_radius = radius
+	wheel.bottom_radius = radius
+	wheel.height = width
+	wheel.radial_segments = 16
+	_trial_part(parent, wheel, Vector3(x, radius, 0), Color("202126")).rotation.x = PI * 0.5
+
+
+func _trial_part(parent: Node3D, mesh: Mesh, pos: Vector3, color: Color) -> MeshInstance3D:
+	var part := MeshInstance3D.new()
+	var material := StandardMaterial3D.new()
+	material.albedo_color = color
+	part.mesh = mesh
+	part.material_override = material
+	part.position = pos
+	parent.add_child(part)
+	return part

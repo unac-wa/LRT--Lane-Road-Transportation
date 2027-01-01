@@ -203,6 +203,7 @@ func _back_build_step() -> bool:
 
 
 func _resolve_build_point(point: Vector3) -> BuildPlacement:
+	_topology.blocked_stop = false
 	_topology.build_kind = _build_kind()
 	var placement := BuildPlacement.new()
 	if _build_mode == BuildMode.Kind.TRANSITION:
@@ -230,6 +231,11 @@ func _resolve_build_point(point: Vector3) -> BuildPlacement:
 		placement.node = _snap_build_node(point, height)
 	if placement.node < 0 and (numeric_position or not _snap_point(point).is_equal_approx(_snap_point(placement.requested))):
 		placement.node = _snap_build_node(placement.requested, height)
+	if auto_junction and placement.node < 0 and builder != null:
+		if not numeric_position:
+			placement.node = builder.pick_transition_node(Vector3(point.x, height, point.z), _build_kind())
+		if placement.node < 0 and (numeric_position or not _snap_point(point).is_equal_approx(_snap_point(placement.requested))):
+			placement.node = builder.pick_transition_node(placement.requested, _build_kind())
 	var origin := _preview_origin()
 	if auto_junction and placement.node < 0 and _build_kind() == RoadEdge.Kind.SIDEWALK:
 		var near := builder.pick_edge_at(placement.requested, edge_pick, height)
@@ -414,6 +420,8 @@ func _junction_capture_error(placement: BuildPlacement) -> String:
 
 
 func _build_error(placement: BuildPlacement) -> String:
+	if _topology.blocked_stop:
+		return RoadTopology.STOP_WARNING
 	var origin := _preview_origin()
 	var point := placement.position
 	if _build_mode == BuildMode.Kind.TRANSITION and placement.arm.is_empty():
@@ -545,6 +553,8 @@ func _confirm_build(point: Vector3) -> void:
 
 
 func _validate_segment(original_ids: PackedInt32Array) -> String:
+	if _topology.blocked_stop:
+		return RoadTopology.STOP_WARNING
 	_settle_junction_groups()
 	var require_ramp := false
 	for draft in _ramp_drafts:

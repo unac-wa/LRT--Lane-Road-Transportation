@@ -107,7 +107,10 @@ func _ready() -> void:
 	HudSurfaceBus.clearance_edited.connect(_on_clearance_edited)
 	HudSurfaceBus.pier_edited.connect(_on_pier_edited)
 	builder.mesh_rebuilt.connect(_sync_bridge_settings)
+	builder.mesh_rebuilt.connect(_sync_station_state)
+	HudSurfaceBus.station_action.connect(_station_action)
 	builder.mesh_rebuilt.connect(_sync_edge_alignment)
+	builder.mesh_rebuilt.connect(_rebuild_transition_handles)
 	builder.mesh_rebuilt.connect(func() -> void: _hover_dirty = true)
 	add_child(_road_overlay)
 	get_window().focus_exited.connect(_cancel_pointer_gestures)
@@ -498,6 +501,35 @@ func _refresh_build_ghost(hit: PointHit) -> void:
 	_readout_visible = true
 
 
+func _station_action(action: StringName, data: Dictionary) -> void:
+	var eid := int(data.get("edge_id", -1))
+	if eid != _selected_edge or not graph.edges.has(eid) or _batch.ids.size() > 1:
+		return
+	_station_pick.clear()
+	if action == &"pick_range":
+		_station_pick.begin(eid)
+		hud.set_info("在所选道路上按住左键拖出区间，右键取消")
+		return
+	if action == &"bus_stop_trial":
+		var message := sim_world.try_bus_stop(eid, int(data.id))
+		if sim_world.speed_scale() == 0 and message == "公交已发车":
+			message += "，点击播放开始试运行"
+		HudSurfaceBus.station_feedback.emit(eid, message)
+		return
+	var curve := builder.get_edge_curve(eid)
+	if curve == null:
+		return
+	_begin_edit()
+	var error := graph.edit_station(eid, action, data, curve.trim_a, curve.total - curve.trim_b)
+	if not error.is_empty():
+		_history.cancel()
+		HudSurfaceBus.station_feedback.emit(eid, error)
+		return
+	_end_edit(String(action))
+	_sync_station_state()
+	HudSurfaceBus.station_feedback.emit(eid, "已删除" if String(action).ends_with("remove") else "已应用到当前路段")
+
+
 func _ramp_hint(placement: BuildPlacement, at_b: bool) -> String:
 	var port := placement.ramp
 	var merge := port.primary_kind == RampPort.Kind.MERGE
@@ -777,6 +809,9 @@ func _map_rows(node: int, arms: Dictionary[int, Dictionary]) -> Array[Dictionary
 		item.setback = 0.0
 		item.arrow = Lane.Arrow.STRAIGHT
 		item.target = -1
+		item.targets = PackedInt32Array()
+		item.traces = []
+		item.conflict = ""
 		item.route = ""
 		item.trace = PackedVector3Array()
 		if row.slot >= 0:
@@ -790,16 +825,28 @@ func _map_rows(node: int, arms: Dictionary[int, Dictionary]) -> Array[Dictionary
 			item.path = lanes.wait_paths.get(id)
 			item.controls = design.controls_for(row.edge, row.slot) if design != null else PackedVector2Array()
 			item.target = lanes.next_of(id)
+			item.targets = lanes.targets_of(id)
 			item.arrow = Lane.resolve_arrow(lane)
-			if item.target >= 0:
-				var dest := lanes.edge_id_of[item.target]
-				var turn := _guide_arrow(node, row.edge, dest)
-				if lane.arrow == Lane.Arrow.AUTO or item.path != null:
-					item.arrow = turn
-				item.route = "%s → 道路 #%d · %d 号车道" % [Lane.arrow_label(turn), dest, lanes.slot_of[item.target] + 1]
-				item.trace = sim_view.junction_trace(id)
-			else:
-				item.route = "未连接出口车道"
+			var actual := 0
+			var routes := PackedStringArray()
+			for target: int in item.targets:
+				var turn := lanes.turn_arrow(id, target)
+				actual |= Lane.arrow_mask(turn)
+				routes.append("%s → 道路 #%d · %d 号车道" % [Lane.arrow_label(turn), lanes.edge_id_of[target], lanes.slot_of[target] + 1])
+				item.traces.append(sim_view.junction_trace(id, target))
+			if not routes.is_empty():
+				item.trace = item.traces[0]
+				if lane.arrow == Lane.Arrow.AUTO:
+					item.arrow = _arrow_for_mask(actual)
+			var requested := Lane.arrow_mask(lane.arrow)
+			if requested != 0 and requested != actual:
+				if lanes.manual_next_of(id) or item.path != null:
+					var owner := "待行区" if item.path != null else "手动连线"
+					item.conflict = "箭头与%s冲突，车辆按%s行驶" % [owner, owner]
+				else:
+					item.conflict = "%s方向没有可用出口" % Lane.arrow_label(_arrow_for_mask(requested & ~actual))
+				routes.append(item.conflict)
+			item.route = "\n".join(routes) if not routes.is_empty() else "未连接出口车道"
 		elif row.slot == SignalPlan.WALK_SLOT:
 			item.entry = arm.mouth + arm.outward * (LaneGraph.STOP_PAD + item.crossing_width * 0.5)
 			item.width = edge.width

@@ -79,11 +79,16 @@ const MEMBER_BUTTON_HEIGHT := 0.19
 const MEMBER_BUTTON_LIFT := 0.14
 const MEMBER_LABEL_LIFT := 0.38
 
-# @AI:VAR guide endpoints: small sphere per entry lane while the guide edit mode is armed
-const GUIDE_HANDLE_RADIUS := 0.40
-const GUIDE_HANDLE_LIFT := 0.35
-const GUIDE_SEGMENTS := 10
-const GUIDE_RINGS := 6
+# @AI:VAR guide endpoints: bright sphere + ground halo ring per lane while guide edit is armed
+const GUIDE_HANDLE_RADIUS := 0.55
+const GUIDE_HANDLE_LIFT := 0.55
+const GUIDE_SEGMENTS := 16
+const GUIDE_RINGS := 8
+const GUIDE_RING_OUTER := 0.86
+const GUIDE_RING_INNER := 0.68
+const GUIDE_RING_LIFT := 0.05
+const GUIDE_HANDLE_HOVER_SCALE := 1.35
+const GUIDE_HANDLE_SOURCE_SCALE := 1.18
 # @AI:VAR guide hint curve: cubic Bezier, both control handles pull 35% of the chord, 16 samples
 const GUIDE_CURVE_HANDLE := 0.35
 const GUIDE_CURVE_STEPS := 16
@@ -99,11 +104,11 @@ const COLOR_CONTROL_END := Color(0.95, 0.95, 0.85, 1.0)
 const COLOR_HANDLE_A := Color(0.25, 0.6, 1.0, 1.0)
 const COLOR_HANDLE_B := Color(1.0, 0.35, 0.25, 1.0)
 const COLOR_ARM_SLIDE := Color(0.3, 0.85, 0.95, 1.0)
-const COLOR_GUIDE_POINT := Color(0.85, 0.9, 0.95, 0.85)
-const COLOR_GUIDE_POINT_SOURCE := Color(0.25, 0.6, 1.0, 1.0)
-const COLOR_GUIDE_POINT_OK := Color(0.45, 0.95, 0.55, 0.95)
-const COLOR_GUIDE_POINT_LINKED := Color(1.0, 0.62, 0.2, 0.95)
-const COLOR_GUIDE_POINT_BAD := Color(0.55, 0.55, 0.58, 0.35)
+const COLOR_GUIDE_POINT := Color(0.55, 0.9, 1.0, 0.95)
+const COLOR_GUIDE_POINT_SOURCE := Color(0.2, 0.62, 1.0, 1.0)
+const COLOR_GUIDE_POINT_OK := Color(0.35, 1.0, 0.5, 1.0)
+const COLOR_GUIDE_POINT_LINKED := Color(1.0, 0.58, 0.12, 1.0)
+const COLOR_GUIDE_POINT_BAD := Color(0.6, 0.6, 0.64, 0.35)
 # @AI:VAR lane link hints: cyan wire per existing link, yellow wire follows the click source
 const COLOR_GUIDE_LINK := Color(0.3, 0.85, 0.95, 0.9)
 const COLOR_GUIDE_WIRE := Color(1.0, 0.85, 0.3, 1.0)
@@ -142,13 +147,9 @@ var _ctrl_link_mesh: CylinderMesh
 var _arm_shaft_mesh: CylinderMesh
 var _arm_head_mesh: CylinderMesh
 var _arm_mat_slide: Material
-# @AI:VAR guide endpoints: one shared sphere mesh + normal/source/connectable/linked/blocked materials
+# @AI:VAR guide endpoints: shared sphere + halo ring meshes, state colours live in selection_presenter
 var _guide_dot_mesh: SphereMesh
-var _guide_mat: Material
-var _guide_mat_source: Material
-var _guide_mat_ok: Material
-var _guide_mat_linked: Material
-var _guide_mat_bad: Material
+var _guide_ring_mesh: TorusMesh
 
 # @AI:VAR arm slide handle parts: meshes + inset material shared by every rebuilt handle
 # @AI:WHY selection refresh frees and rebuilds handles -> share resources, never mutate per instance
@@ -256,17 +257,17 @@ func _setup_markers() -> void:
 	_arm_head_mesh.rings = 1
 	_arm_mat_slide = ProceduralTextures.gizmo_material(COLOR_ARM_SLIDE)
 
-	# @AI:VAR guide endpoints: shared sphere + state materials, one instance per lane
+	# @AI:VAR guide endpoints: shared sphere + ground halo, one node per lane
 	_guide_dot_mesh = SphereMesh.new()
 	_guide_dot_mesh.radius = GUIDE_HANDLE_RADIUS
 	_guide_dot_mesh.height = GUIDE_HANDLE_RADIUS * 2.0
 	_guide_dot_mesh.radial_segments = GUIDE_SEGMENTS
 	_guide_dot_mesh.rings = GUIDE_RINGS
-	_guide_mat = ProceduralTextures.gizmo_material(COLOR_GUIDE_POINT)
-	_guide_mat_source = ProceduralTextures.gizmo_material(COLOR_GUIDE_POINT_SOURCE)
-	_guide_mat_ok = ProceduralTextures.gizmo_material(COLOR_GUIDE_POINT_OK)
-	_guide_mat_linked = ProceduralTextures.gizmo_material(COLOR_GUIDE_POINT_LINKED)
-	_guide_mat_bad = ProceduralTextures.gizmo_material(COLOR_GUIDE_POINT_BAD)
+	_guide_ring_mesh = TorusMesh.new()
+	_guide_ring_mesh.outer_radius = GUIDE_RING_OUTER
+	_guide_ring_mesh.inner_radius = GUIDE_RING_INNER
+	_guide_ring_mesh.rings = RING_RINGS
+	_guide_ring_mesh.ring_segments = RING_SEGMENTS
 
 	# @AI:VAR arm slide handle parts: shared cylinder caps, grip box, inset box + inset material
 	_arm_stop_mesh = CylinderMesh.new()
@@ -499,17 +500,32 @@ func _add_arm_head(handle: Node3D, z: float, material: Material) -> void:
 	handle.add_child(head)
 
 
-# @AI:FN <=selection_presenter.gd:_rebuild_guide_handles ; one small sphere per lane endpoint
+# @AI:FN <=selection_presenter.gd:_rebuild_guide_handles ; bright sphere + ground halo per lane endpoint
 # @AI:INVARIANT material is swapped by selection_presenter.gd:_apply_guide_materials, never cloned here
-func _make_guide_handle(pos: Vector3) -> MeshInstance3D:
-	var dot := MeshInstance3D.new()
-	dot.name = "GuidePoint"
-	dot.mesh = _guide_dot_mesh
-	dot.material_override = _guide_mat
-	dot.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	dot.position = pos
-	add_child(dot)
-	return dot
+func _make_guide_handle(pos: Vector3) -> Node3D:
+	var handle := Node3D.new()
+	handle.name = "GuidePoint"
+	handle.position = pos
+	var ring := MeshInstance3D.new()
+	ring.name = "Ring"
+	ring.mesh = _guide_ring_mesh
+	ring.material_override = _guide_material(COLOR_GUIDE_POINT)
+	ring.position.y = GUIDE_RING_LIFT - GUIDE_HANDLE_LIFT
+	ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	handle.add_child(ring)
+	var core := MeshInstance3D.new()
+	core.name = "Core"
+	core.mesh = _guide_dot_mesh
+	core.material_override = _guide_material(COLOR_GUIDE_POINT)
+	core.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	handle.add_child(core)
+	add_child(handle)
+	return handle
+
+
+# @AI:FN <=_make_guide_handle, selection_presenter.gd:_apply_guide_materials ; cached state or hover material
+func _guide_material(color: Color, hovered := false) -> Material:
+	return ProceduralTextures.gizmo_hover_material(color) if hovered else ProceduralTextures.gizmo_material(color)
 
 
 # @AI:FN <=selection_presenter.gd:_ensure_guide_link ; unshaded vertex-colour line batch for link hints

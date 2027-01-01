@@ -4,7 +4,7 @@ extends RoadBuilderBase
 # @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
 #@ai:role=scene_part3_view|extends=main_base.gd|deps=main_base.gd,gizmo/marker_factory.gd,model/junction_arm_entry.gd,model/junction_marking_entry.gd,model/crosswalk_entry.gd,model/median_pair_entry.gd,marking_catalog.gd,paint_mark.gd,lane.gd|callers=view/marking_popup.gd,main_ui.gd,main_input.gd,main.gd|risk=4
 #@ai:split=part3/7|prev=main_base.gd|next=view/marking_popup.gd
-#@ai:tags=view,markers,info,gizmo.refresh,junction.rows,hud.stats,mileage,median,node.dot,multimesh,junction.design,preview.arms,guide.edit,lane.link,hint.wire,member.handle,junction.rep,junction.center
+#@ai:tags=view,markers,info,gizmo.refresh,junction.rows,hud.stats,mileage,median,node.dot,multimesh,junction.design,preview.arms,guide.edit,lane.link,hint.wire,member.handle,transition.handle,junction.rep,junction.center
 # @AI:INVARIANT presentation only: this part never writes the graph except through inherited helpers
 # @AI:INVARIANT marker nodes and their consts live in marker_factory.gd, never here
 # @AI:INVARIANT the selected node of a junction is the group rep: every row, design and stat reads the rep
@@ -26,6 +26,10 @@ var _node_dot_batch: MultiMeshInstance3D
 var _member_handles: Array[Node3D] = []
 var _member_handle_ids: PackedInt32Array = PackedInt32Array()
 
+# @AI:VAR transition vertex handles: one member button per road end of a deg-2 transition
+var _transition_handles: Array[Node3D] = []
+var _transition_handle_data: Array[ArmHandleData] = []
+
 # @AI:VAR lane link edit: armed by the HUD toggle, one sphere per lane endpoint of the node
 # @AI:SCHEMA _guide_handle_data: edge:int ; lane:int ; pos:Vector3 ; dir:Vector3 ; in:bool
 var _guide_edit := false
@@ -39,6 +43,7 @@ var _guide_link_mesh: MeshInstance3D
 var _guide_click_row: Dictionary = {}
 var _guide_hover_pos := Vector3.ZERO
 var _guide_hover_valid := false
+var _guide_hover_index := -1
 
 # @AI:VAR network stats cache: graph totals recomputed only after _on_graph_changed marks dirty
 var _stats_dirty := true
@@ -51,6 +56,7 @@ var _stats_text := ""
 # @AI:SIG connect=builder.mesh_rebuilt -> _rebuild_guide_handles ; emit=road_mesh_builder.gd:_finish_rebuild
 func set_guide_edit(on: bool) -> void:
 	_guide_edit = on
+	_guide_hover_index = -1
 	# @AI:WHY 退出编辑即清空点击源: 提示线与高亮只在编辑模式存在
 	if not on:
 		_guide_click_row = {}
@@ -78,6 +84,7 @@ func _update_markers() -> void:
 	_update_curve_markers()
 	_rebuild_arm_handles()
 	_rebuild_member_handles()
+	_rebuild_transition_handles()
 	_rebuild_guide_handles()
 	_sync_node_dots()
 
@@ -89,6 +96,7 @@ func _set_handles_visible(on: bool) -> void:
 	_update_curve_markers()
 	_rebuild_arm_handles()
 	_rebuild_member_handles()
+	_rebuild_transition_handles()
 
 
 # @AI:FN <=_update_markers ; every node gets a dot while split, merge or node merge is active
@@ -400,6 +408,84 @@ func pick_member_handle_at(camera: Camera3D, screen: Vector2) -> int:
 	return best
 
 
+# @AI:FN <=_rebuild_transition_handles ; deg-2 plain node whose vertex is split by a transition band
+func _is_transition_selected() -> bool:
+	return _selected_node != -1 and graph.nodes.has(_selected_node) \
+		and not graph.is_junction_member(_selected_node) \
+		and graph.degree(_selected_node) == 2 and builder != null and builder.has_prop_transition(_selected_node)
+
+
+# @AI:FN <=_update_markers, _set_handles_visible, main.gd mesh_rebuilt ; one member button per road end of a deg-2 transition
+# @AI:WHY reuse member buttons: same badge, lift, pick radius and spoke as deg>3 junction members
+# @AI:SYNC main.gd transition drag: screen hit -> ArmDrag free_lateral, no drag state here
+func _rebuild_transition_handles() -> void:
+	if not (_handles_visible and _tool == RoadHUD.Tool.SELECT and _is_transition_selected()):
+		if _transition_handles.is_empty():
+			return
+		_clear_hover_gizmo()
+		for handle in _transition_handles:
+			handle.free()
+		_transition_handles.clear()
+		_transition_handle_data.clear()
+		return
+	_clear_hover_gizmo()
+	var incidents := graph.incident_edges(_selected_node)
+	incidents.sort()
+	var center := graph.junction_center(_selected_node)
+	center.y += graph.get_node_height(_selected_node) + NODE_MARKER_LIFT + 0.12
+	var entries: Array[ArmHandleData] = []
+	for eid in incidents:
+		if entries.size() >= 2:
+			break
+		var face := builder.get_arm_face(_selected_node, eid)
+		if face == null:
+			continue
+		var pos := face.center + face.outward * MEMBER_LAYOUT_OFFSET + Vector3(0.0, MEMBER_HANDLE_LIFT, 0.0)
+		entries.append(ArmHandleData.new(eid, _arm_at_b(_selected_node, eid), pos, face))
+	var reuse := entries.size() == _transition_handles.size() and entries.size() == _transition_handle_data.size()
+	if reuse:
+		for i in entries.size():
+			var existing := _transition_handle_data[i]
+			if existing.edge_id != entries[i].edge_id or existing.at_b != entries[i].at_b:
+				reuse = false
+				break
+	if not reuse:
+		for handle in _transition_handles:
+			handle.free()
+		_transition_handles.clear()
+		_transition_handle_data.clear()
+		for i in entries.size():
+			var data := entries[i]
+			_transition_handles.append(_make_member_button("TransitionHandle", i, data.position, data.face.outward, center))
+			_transition_handle_data.append(data)
+		return
+	for i in entries.size():
+		var data := entries[i]
+		_move_member_button(_transition_handles[i], data.position, data.face.outward, center, i)
+		_transition_handle_data[i].position = data.position
+		_transition_handle_data[i].face = data.face
+
+
+# @AI:FN <=main.gd transition drag press ; vertex button index near the point, -1 when nothing is grabbed
+# @AI:INVARIANT only the visible buttons are pickable: the list is empty outside select mode
+func pick_transition_handle_at(camera: Camera3D, screen: Vector2) -> int:
+	if camera == null:
+		return -1
+	var best := -1
+	var best_distance := MEMBER_HANDLE_PICK_PIXELS * MEMBER_HANDLE_PICK_PIXELS
+	for index in _transition_handles.size():
+		if index >= _transition_handle_data.size() or not is_instance_valid(_transition_handles[index]):
+			continue
+		var handle := _transition_handles[index]
+		if camera.is_position_behind(handle.global_position):
+			continue
+		var distance := camera.unproject_position(handle.global_position).distance_squared_to(screen)
+		if distance <= best_distance:
+			best_distance = distance
+			best = index
+	return best
+
+
 # @AI:FN <=_update_markers ; one small sphere per lane endpoint while lane link edit is armed
 # @AI:INVARIANT rows come from the last mesh rebuild: every lane of this node has a dot
 # @AI:WHY 重建不能丢源: 连续连线时源球要在重建后继续高亮, 只按 (edge, lane) 迁移到新行
@@ -415,6 +501,7 @@ func _rebuild_guide_handles() -> void:
 		_guide_handle_data.clear()
 		_guide_click_row = {}
 		_guide_hover_valid = false
+		_guide_hover_index = -1
 		# @AI:WHY 源清空也要重建: 旧连线与预览线必须先被抹掉
 		_clear_guide_links()
 		return
@@ -444,6 +531,7 @@ func _rebuild_guide_handles() -> void:
 			handle.free()
 		_guide_handles.clear()
 		_guide_handle_data.clear()
+		_guide_hover_index = -1
 		for row in rows:
 			_guide_handles.append(_make_guide_handle(row["pos"] as Vector3))
 			_guide_handle_data.append(row)
@@ -470,28 +558,45 @@ func _clear_guide_links() -> void:
 	_guide_link_mesh.visible = false
 
 
-# @AI:FN <=_rebuild_guide_handles, set_guide_click_source ; 源蓝, 已连接橙, 可连接绿, 其余暗灰
+# @AI:FN <=_rebuild_guide_handles, set_guide_click_source, _update_guide_hover ; 源蓝, 已连接橙, 可连接绿, 其余暗灰
+# @AI:WHY hover pops the core and swaps to the white-hot rim; source stays enlarged so the fan-out anchor reads at a glance
 func _apply_guide_materials() -> void:
 	for i in _guide_handle_data.size():
 		if i >= _guide_handles.size():
 			return
-		var dot := _guide_handles[i] as MeshInstance3D
-		if dot == null:
+		var handle := _guide_handles[i] as Node3D
+		if handle == null:
 			continue
-		dot.material_override = _guide_state_material(_guide_handle_data[i])
+		var row := _guide_handle_data[i]
+		var color := _guide_state_color(row)
+		var hovered := i == _guide_hover_index
+		var mat := _guide_material(color, hovered)
+		for child in handle.get_children():
+			var part := child as MeshInstance3D
+			if part != null:
+				part.material_override = mat
+		var core := handle.get_node_or_null("Core") as Node3D
+		if core == null:
+			continue
+		var scale_factor := 1.0
+		if hovered:
+			scale_factor = GUIDE_HANDLE_HOVER_SCALE
+		elif not _guide_click_row.is_empty() and _guide_endpoint_key(row) == _guide_endpoint_key(_guide_click_row):
+			scale_factor = GUIDE_HANDLE_SOURCE_SCALE
+		core.scale = Vector3.ONE * scale_factor
 
 
-# @AI:FN <=_apply_guide_materials ; one material per endpoint state
+# @AI:FN <=_apply_guide_materials ; one colour per endpoint state
 # @AI:INVARIANT 已连接用橙色: 再次点击该球会删除对接, 颜色必须先说明这一后果
-func _guide_state_material(row: Dictionary) -> Material:
+func _guide_state_color(row: Dictionary) -> Color:
 	if _guide_click_row.is_empty():
-		return _guide_mat
+		return COLOR_GUIDE_POINT
 	if _guide_endpoint_key(row) == _guide_endpoint_key(_guide_click_row):
-		return _guide_mat_source
+		return COLOR_GUIDE_POINT_SOURCE
 	var pair := _guide_pair(_guide_click_row, row)
 	if pair.x < 0:
-		return _guide_mat_bad
-	return _guide_mat_linked if _has_guide_link(pair) else _guide_mat_ok
+		return COLOR_GUIDE_POINT_BAD
+	return COLOR_GUIDE_POINT_LINKED if _has_guide_link(pair) else COLOR_GUIDE_POINT_OK
 
 
 # @AI:FN <=_guide_state_material ; 端点身份 = (edge, lane)
@@ -672,8 +777,11 @@ func _ensure_guide_link() -> MeshInstance3D:
 # @AI:FN <=main.gd:_process ; one gizmo lights up under the cursor, same radii as _select_click
 # @AI:WHY select tool only: no other tool acts on a handle, a highlight would promise a drag
 func _update_gizmo_hover(hit: PointHit, blocked: bool) -> void:
+	if _guide_edit:
+		_update_guide_hover(hit, blocked)
+		return
 	if not _handles_visible or blocked or not hit.is_hit() or _tool != RoadHUD.Tool.SELECT \
-			or _guide_edit or _radial_pending or _dragging or _dragging_member >= 0 \
+			or _radial_pending or _dragging or _dragging_member >= 0 \
 			or _dragging_arm.is_active() or _dragging_handle != HandleId.NONE:
 		_clear_hover_gizmo()
 		hud.set_junction_gizmo_hint("")
@@ -686,6 +794,11 @@ func _update_gizmo_hover(hit: PointHit, blocked: bool) -> void:
 			_set_hover_gizmo(_member_handles[member_index], COLOR_NODE)
 			hud.set_junction_gizmo_hint("拖动控制点 %d · 调整单个接入端点" % (member_index + 1), mouse)
 			return
+	var vertex_index := pick_transition_handle_at(camera_rig.get_camera(), mouse)
+	if vertex_index >= 0:
+		_set_hover_gizmo(_transition_handles[vertex_index], COLOR_NODE)
+		hud.set_junction_gizmo_hint("拖动控制点 %d · 调整单个接入端点" % (vertex_index + 1), mouse)
+		return
 	var point := hit.point
 	var arm := _try_pick_arm_handle(point)
 	if arm != null:
@@ -696,6 +809,32 @@ func _update_gizmo_hover(hit: PointHit, blocked: bool) -> void:
 			return
 	_clear_hover_gizmo()
 	hud.set_junction_gizmo_hint("")
+
+
+# @AI:FN <=_update_gizmo_hover ; lane link edit owns the hover: the ball under the cursor pops, no drag hint
+# @AI:WHY guide balls carry their own state materials, the generic hover gizmo stays unused
+func _update_guide_hover(hit: PointHit, blocked: bool) -> void:
+	var index := -1
+	if _handles_visible and not blocked and hit.is_hit() and _tool == RoadHUD.Tool.SELECT \
+			and not _dragging and _dragging_member < 0 \
+			and not _dragging_arm.is_active() and _dragging_handle == HandleId.NONE:
+		var row := pick_guide_point(hit.point, guide_pick)
+		if not row.is_empty():
+			index = _guide_handle_index(row)
+	if index != _guide_hover_index:
+		_guide_hover_index = index
+		_apply_guide_materials()
+	_clear_hover_gizmo()
+	hud.set_junction_gizmo_hint("")
+
+
+# @AI:FN <=_update_guide_hover ; row index in _guide_handle_data, -1 when the key is not a dot
+func _guide_handle_index(row: Dictionary) -> int:
+	var key := _guide_endpoint_key(row)
+	for i in _guide_handle_data.size():
+		if _guide_endpoint_key(_guide_handle_data[i]) == key:
+			return i
+	return -1
 
 
 # @AI:FN <=_update_info ; one line naming what the next staged click places
@@ -918,6 +1057,7 @@ func _update_info(reload_lanes: bool = true) -> void:
 	# 首次选择道路时 set_selection_mode 才会实例化检查器。
 	_sync_bridge_settings()
 	_sync_ramp_settings()
+	_sync_station_state()
 	var road_count := 0
 	if graph.edges.has(_selected_edge):
 		road_count = _batch.ids.size() if _batch.ids.has(_selected_edge) else 1

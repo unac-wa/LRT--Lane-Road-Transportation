@@ -5,7 +5,7 @@ extends Node3D
 #@ai:role=road_area_collision|deps=road_graph.gd,road_edge.gd,road_mesh_builder.gd,curve_sample.gd,road_geometry.gd|callers=main.gd|risk=4
 #@ai:tags=area,collision,static.body,prism,footprint,rebuild,throttle,sweep
 # @AI:INVARIANT one Area3D + one StaticBody3D per edge; both share ONE ConcavePolygonShape3D
-# @AI:INVARIANT footprint = sampled centreline +/- edge.width*0.5, extruded to ROAD_AREA_HEIGHT
+# @AI:INVARIANT footprint = sampled centreline +/- (edge.width*0.5 + side-specific bay), extruded to ROAD_AREA_HEIGHT
 # @AI:INVARIANT every collision vertex is world space: this node never moves from the origin
 # @AI:SYNC road_mesh_builder.gd:get_edge_curve ; footprint must match the visible asphalt ribbon
 # @AI:CONSTRAINT no MeshInstance3D here and no global physics/area setting touched
@@ -240,20 +240,29 @@ func _build_edge_shape(eid: int) -> ConcavePolygonShape3D:
 	var to_s := curve.total - curve.trim_b
 	if to_s - from_s < MIN_SPAN:
 		return null
-	var clipped := RoadGeometry.clip_curve(curve, from_s, to_s)
-	if clipped.size() < 2:
-		return null
-	var points := _resample(clipped)
+	var points := PackedVector3Array()
+	var laterals := PackedVector3Array()
+	var stations := PackedFloat32Array()
+	if not edge.bus_stops.is_empty():
+		for s in RoadMeshGeometry.station_grid(edge, curve, from_s, to_s):
+			points.append(RoadGeometry.point_at_station(curve, s))
+			laterals.append(RoadMeshGeometry.face_lateral(curve, s))
+			stations.append(s)
+	else:
+		var clipped := RoadGeometry.clip_curve(curve, from_s, to_s)
+		if clipped.size() < 2:
+			return null
+		points = _resample(clipped)
+		laterals = _point_laterals(points, curve, from_s, to_s)
+		stations = _point_stations(points, from_s, to_s)
 	if points.size() < 2:
 		return null
-	var laterals := _point_laterals(points, curve, from_s, to_s)
 	var plan_a := builder.get_ramp_plan(graph.junction_rep(edge.a))
 	var plan_b := builder.get_ramp_plan(graph.junction_rep(edge.b))
 	if plan_a != null:
 		laterals[0] = RoadMeshGeometry.face_lateral(curve, from_s)
 	if plan_b != null:
 		laterals[-1] = RoadMeshGeometry.face_lateral(curve, to_s)
-	var stations := _point_stations(points, from_s, to_s)
 	var left := PackedVector3Array()
 	var right := PackedVector3Array()
 	left.resize(points.size())
@@ -262,8 +271,8 @@ func _build_edge_shape(eid: int) -> ConcavePolygonShape3D:
 		var p := RoadGeometry.at_height(points[i], 0.0)
 		var lat := laterals[i]
 		var off := curve.offset_at(stations[i])
-		left[i] = p + lat * (off - half)
-		right[i] = p + lat * (off + half)
+		left[i] = p + lat * (off - half - edge.bay_width(-1, stations[i]))
+		right[i] = p + lat * (off + half + edge.bay_width(1, stations[i]))
 	var faces := _prism_faces(left, right)
 	# 三臂各自止于端面。补片由双断面侧主路携带，每处只生成一份碰撞体。
 	for plan in [plan_a, plan_b]:

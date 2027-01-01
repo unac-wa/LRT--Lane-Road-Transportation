@@ -14,13 +14,6 @@ const Plan = preload("res://scripts/building/building_plan.gd")
 var _road_presets: Array[RoadPreset] = []
 var _batch_refresh_pending := false
 
-# @AI:VAR arrow bit masks: one entry lane may link many exits, directions are OR-ed together
-const ARROW_MASK_STRAIGHT := 1
-const ARROW_MASK_LEFT := 2
-const ARROW_MASK_RIGHT := 4
-const ARROW_MASK_U_TURN := 8
-
-
 # @AI:BLOCK tags=autosave,timer,dirty
 # @AI:FN <=main.gd:_process_frame ; idle autosave into a reserved slot, never steals a user slot
 # @AI:WHY idle delay: serialising the graph mid-drag would stutter and save half a stroke
@@ -479,7 +472,8 @@ func _on_wait_controls_changed(node: int, edge: int, slot: int, controls: Packed
 
 # @AI:FN <=hud.lane_add_requested ; inserts a lane, the selection follows the returned index
 func _on_lane_add_requested() -> void:
-	_apply_lane_op("lane.add", Callable(graph, "add_lane"), _insert_at())
+	var bikes := hud.selected_bike_ids() if _batch.ids.size() <= 1 and not _lock_width else []
+	_apply_lane_op("lane.add", graph.add_lane.bind(not _lock_width, bikes), _insert_at())
 
 
 # @AI:FN <=hud.median_add_requested ; inserts a median at the chosen position
@@ -912,14 +906,7 @@ func _guide_arrow(nid: int, from_edge: int, to_edge: int) -> int:
 	var outward_out := _arm_outward(nid, to_edge)
 	if outward_in == Vector3.ZERO or outward_out == Vector3.ZERO:
 		return Lane.Arrow.STRAIGHT
-	var travel := -outward_in
-	var out_dir := outward_out
-	var angle := absf(travel.angle_to(out_dir))
-	if angle < PI * 0.25:
-		return Lane.Arrow.STRAIGHT
-	if angle > PI * 0.75:
-		return Lane.Arrow.U_TURN
-	return Lane.Arrow.LEFT if travel.cross(out_dir).y > 0.0 else Lane.Arrow.RIGHT
+	return Lane.turn_arrow(-outward_in, outward_out)
 
 
 # @AI:FN <=_guide_pick_click ; arrow of one entry lane = aggregate of every linked direction
@@ -942,15 +929,7 @@ func _guide_arrow_mask(nid: int, in_edge: int, in_lane: int) -> int:
 		if transition:
 			mask |= _lane_arrow_mask(int(row.z), int(row.w))
 			continue
-		var direction := _guide_arrow(nid, in_edge, int(row.z))
-		if direction == Lane.Arrow.STRAIGHT:
-			mask |= ARROW_MASK_STRAIGHT
-		elif direction == Lane.Arrow.LEFT:
-			mask |= ARROW_MASK_LEFT
-		elif direction == Lane.Arrow.RIGHT:
-			mask |= ARROW_MASK_RIGHT
-		elif direction == Lane.Arrow.U_TURN:
-			mask |= ARROW_MASK_U_TURN
+		mask |= Lane.arrow_mask(_guide_arrow(nid, in_edge, int(row.z)))
 	return mask
 
 
@@ -961,34 +940,7 @@ func _lane_arrow_mask(edge_id: int, lane_index: int) -> int:
 	var edge: RoadEdge = graph.edges[edge_id]
 	if lane_index < 0 or lane_index >= edge.lane_group.lanes.size():
 		return 0
-	return _arrow_to_mask(Lane.resolve_arrow(edge.lane_group.lanes[lane_index]))
-
-
-# @AI:FN <=_lane_arrow_mask ; one arrow enum -> direction bits, 0 = no direction
-func _arrow_to_mask(arrow: int) -> int:
-	match arrow:
-		Lane.Arrow.STRAIGHT:
-			return ARROW_MASK_STRAIGHT
-		Lane.Arrow.LEFT, Lane.Arrow.SLIGHT_LEFT:
-			return ARROW_MASK_LEFT
-		Lane.Arrow.RIGHT, Lane.Arrow.SLIGHT_RIGHT:
-			return ARROW_MASK_RIGHT
-		Lane.Arrow.U_TURN:
-			return ARROW_MASK_U_TURN
-		Lane.Arrow.LEFT_RIGHT:
-			return ARROW_MASK_LEFT | ARROW_MASK_RIGHT
-		Lane.Arrow.LEFT_STRAIGHT:
-			return ARROW_MASK_LEFT | ARROW_MASK_STRAIGHT
-		Lane.Arrow.RIGHT_STRAIGHT:
-			return ARROW_MASK_RIGHT | ARROW_MASK_STRAIGHT
-		Lane.Arrow.LEFT_U_TURN:
-			return ARROW_MASK_LEFT | ARROW_MASK_U_TURN
-		Lane.Arrow.RIGHT_U_TURN:
-			return ARROW_MASK_RIGHT | ARROW_MASK_U_TURN
-		Lane.Arrow.STRAIGHT_U_TURN:
-			return ARROW_MASK_STRAIGHT | ARROW_MASK_U_TURN
-		_:
-			return 0
+	return Lane.arrow_mask(Lane.resolve_arrow(edge.lane_group.lanes[lane_index]))
 
 
 # @AI:FN <=_refresh_guide_lane_arrow ; bit mask -> Lane.Arrow
@@ -996,18 +948,18 @@ func _arrow_to_mask(arrow: int) -> int:
 func _arrow_for_mask(mask: int) -> int:
 	if mask == 0:
 		return Lane.Arrow.AUTO
-	if mask == ARROW_MASK_STRAIGHT:
+	if mask == Lane.ARROW_MASK_STRAIGHT:
 		return Lane.Arrow.STRAIGHT
-	if mask == ARROW_MASK_LEFT:
+	if mask == Lane.ARROW_MASK_LEFT:
 		return Lane.Arrow.LEFT
-	if mask == ARROW_MASK_RIGHT:
+	if mask == Lane.ARROW_MASK_RIGHT:
 		return Lane.Arrow.RIGHT
-	if mask == ARROW_MASK_U_TURN:
+	if mask == Lane.ARROW_MASK_U_TURN:
 		return Lane.Arrow.U_TURN
-	var straight := (mask & ARROW_MASK_STRAIGHT) != 0
-	var left := (mask & ARROW_MASK_LEFT) != 0
-	var right := (mask & ARROW_MASK_RIGHT) != 0
-	var u_turn := (mask & ARROW_MASK_U_TURN) != 0
+	var straight := (mask & Lane.ARROW_MASK_STRAIGHT) != 0
+	var left := (mask & Lane.ARROW_MASK_LEFT) != 0
+	var right := (mask & Lane.ARROW_MASK_RIGHT) != 0
+	var u_turn := (mask & Lane.ARROW_MASK_U_TURN) != 0
 	if left and right:
 		return Lane.Arrow.LEFT_RIGHT
 	if left and u_turn:

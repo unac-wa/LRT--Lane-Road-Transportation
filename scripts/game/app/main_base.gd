@@ -49,10 +49,10 @@ const RampSnap := preload("res://scripts/game/app/build/ramp_snap.gd")
 @export var auto_junction := true
 
 # @AI:VAR sun shadows: near splits stay tight so curb and median shadows keep their contact
-# @AI:INVARIANT shadow range follows the orbit radius, so a wide overview keeps shadows instead of clipping them at a fixed 850 m
-const SUN_SHADOW_DISTANCE := 850.0
-const SUN_SHADOW_DISTANCE_PER_ZOOM := 1.5
-const SUN_SHADOW_DISTANCE_MAX := 2200.0
+# @AI:INVARIANT shadow range follows the orbit radius, so a wide overview keeps shadows instead of clipping them at a fixed 900 m
+const SUN_SHADOW_DISTANCE := 900.0
+const SUN_SHADOW_DISTANCE_PER_ZOOM := 2.0
+const SUN_SHADOW_DISTANCE_MAX := 3000.0
 var graphics_shadow_distance_limit := SUN_SHADOW_DISTANCE_MAX
 # @AI:WHY hysteresis: refitting the splits on every millimetre of wheel zoom would flicker for no visible gain
 const SUN_SHADOW_DISTANCE_STEP := 40.0
@@ -378,6 +378,19 @@ func _on_lane_selected(index: int) -> void:
 	_lane_active = true
 	_selected_lane = index
 	_sync_lane_highlight()
+	_sync_station_state()
+
+
+func _sync_station_state() -> void:
+	if builder == null or graph == null or hud == null:
+		return
+	var edge: RoadEdge = graph.edges.get(_selected_edge)
+	if edge == null or edge.is_sidewalk() or _batch.ids.size() > 1:
+		HudSurfaceBus.station_state.emit(-1, null, -1, 0.0, 0.0, 0.0)
+		return
+	var curve := builder.get_edge_curve(_selected_edge)
+	if curve != null:
+		HudSurfaceBus.station_state.emit(_selected_edge, edge, _selected_lane, curve.total, curve.trim_a, curve.trim_b)
 
 
 # @AI:FN <=lane select/add/remove/reverse/clear ; persistent 3D band follows the HUD lane
@@ -438,6 +451,7 @@ func _push_lanes() -> void:
 		var edge := graph.edges[_selected_edge]
 		hud.set_lanes(edge.lane_group.copy(), _selected_lane)
 		hud.set_road_width(edge.width)
+		_sync_station_state()
 		HudSurfaceBus.mixed_fields_changed.emit(_batch.mixed_fields(graph, _selected_edge))
 
 
@@ -472,6 +486,16 @@ func _on_lane_setback_changed(index: int, value: float) -> void:
 	_begin_edit()
 	for id in _batch.targets(_selected_edge):
 		graph.set_lane_setback(id, index, value)
+	_end_edit("edit.setback")
+
+
+# @AI:FN <=hud.median_setback_changed -> RoadGraph.set_median_setback ; median end retreat
+func _on_median_setback_changed(index: int, at_b: bool, value: float) -> void:
+	if not _lanes_compatible(index):
+		return
+	_begin_edit()
+	for id in _batch.targets(_selected_edge):
+		graph.set_median_setback(id, index, at_b, value)
 	_end_edit("edit.setback")
 
 
@@ -784,10 +808,33 @@ func _begin_arm_drag(data: ArmHandleData) -> void:
 	_dragging_arm.at_b = data.at_b
 	_dragging_arm.anchor = face.center - face.left * face.lateral - face.outward * face.slide
 	_dragging_arm.outward = face.outward
+	_dragging_arm.left = face.left
 	_dragging_arm.lateral = face.lateral
 	_dragging_arm.slide = face.slide
+	_dragging_arm.grab = Vector3.ZERO
+	_dragging_arm.free_lateral = false
 	_dragging = false
 	_dragging_handle = HandleId.NONE
+	_sync_builder_dragging()
+
+
+# @AI:FN <=input_select.gd:_select_click ; grabs a transition vertex button: the face moves freely in slide + lateral
+func _begin_transition_vertex_drag(data: ArmHandleData, point: Vector3) -> void:
+	var face := data.face
+	_dragging_arm.on_change = _sync_builder_dragging
+	_dragging_arm.edge_id = data.edge_id
+	_dragging_arm.at_b = data.at_b
+	_dragging_arm.anchor = face.center - face.left * face.lateral - face.outward * face.slide
+	_dragging_arm.outward = face.outward
+	_dragging_arm.left = face.left
+	_dragging_arm.lateral = face.lateral
+	_dragging_arm.slide = face.slide
+	_dragging_arm.grab = Vector3(face.center.x - point.x, 0.0, face.center.z - point.z)
+	_dragging_arm.free_lateral = true
+	_dragging = false
+	_dragging_handle = HandleId.NONE
+	_dragging_member = -1
+	_drag_member = -1
 	_sync_builder_dragging()
 
 

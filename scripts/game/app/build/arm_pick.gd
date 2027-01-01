@@ -21,8 +21,12 @@ class ArmDrag extends RefCounted:
 	var at_b := false
 	var anchor := Vector3.ZERO
 	var outward := Vector3.ZERO
+	var left := Vector3.ZERO
 	var lateral := 0.0
 	var slide := 0.0
+	# @AI:VAR transition vertex drag: free_lateral unlocks lateral, grab keeps the face under the cursor
+	var grab := Vector3.ZERO
+	var free_lateral := false
 
 	# @AI:FN <=main_input.gd:_set_tool, _unhandled_input ; <=main_ui.gd:_on_graph_changed, _reset_before_load ; <=main_base.gd:_clear_selection ; back to idle
 	func clear() -> void:

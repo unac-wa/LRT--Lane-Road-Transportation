@@ -14,6 +14,7 @@ extends RoadBuilderInputBuild
 
 # @AI:FN <=hud_base.gd:tool_changed ; clears chain/drag/handle state on any tool switch
 var _right_press_time := 0
+var _station_pick := preload("res://scripts/game/app/input/station_pick.gd").new()
 var _hover_lane_index := -1
 var _wheel_point := Vector3.INF
 var _wheel_edge := -1
@@ -179,6 +180,10 @@ func _unhandled_input(event: InputEvent) -> void:
 		_hover_dirty = true
 	if event is InputEventMouseButton:
 		var mb := event as InputEventMouseButton
+		if _station_pick.edge_id >= 0 and mb.button_index == MOUSE_BUTTON_LEFT and mb.pressed:
+			_station_drag(mb.position, false)
+			get_viewport().set_input_as_handled()
+			return
 		if mb.button_index == MOUSE_BUTTON_LEFT:
 			if mb.pressed:
 				_press_px = mb.position
@@ -351,6 +356,7 @@ func _handle_left_click(point: Vector3) -> void:
 
 
 func _cancel_pointer_gestures() -> void:
+	_station_pick.clear()
 	if _shape_drag_active():
 		_finish_shape_drag(false)
 	_finish_parameter_drag(false)
@@ -364,7 +370,43 @@ func _cancel_pointer_gestures() -> void:
 
 
 # A gesture that began on the road must also finish over a docked panel.
+func _station_drag(pixel: Vector2, release: bool) -> void:
+	var id := _station_pick.edge_id
+	var curve := builder.get_edge_curve(id)
+	if id != _selected_edge or curve == null:
+		_station_pick.clear()
+		return
+	var s := _station_pick.station(camera_rig.get_camera(), curve, pixel)
+	if not is_finite(s):
+		if not release or is_nan(_station_pick.last):
+			return
+		s = _station_pick.last
+	if is_nan(_station_pick.anchor):
+		_station_pick.anchor = s
+	var lower := minf(s, _station_pick.anchor)
+	var upper := maxf(s, _station_pick.anchor)
+	if release:
+		_station_pick.clear()
+		if upper - lower > 0.01:
+			HudSurfaceBus.station_range_picked.emit(id, lower, upper)
+		else:
+			HudSurfaceBus.station_feedback.emit(id, "区间过短，请重新拖选")
+	else:
+		_station_pick.preview(self, curve, s)
+	hud.set_info("沿程 %.2f 至 %.2f m，长 %.2f m" % [lower, upper, upper - lower])
+
+
 func _input(event: InputEvent) -> void:
+	if _station_pick.edge_id >= 0:
+		if event.is_action_pressed(&"cancel") or (event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_RIGHT):
+			HudSurfaceBus.station_feedback.emit(_station_pick.edge_id, "已取消沿路拖选")
+			_station_pick.clear()
+			get_viewport().set_input_as_handled()
+			return
+		if is_finite(_station_pick.anchor) and (event is InputEventMouseMotion or (event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and not event.pressed)):
+			_station_drag(event.position, event is InputEventMouseButton)
+			get_viewport().set_input_as_handled()
+			return
 	var dragging := _shape_drag_active() or _batch.box_start.is_finite() or _road_overlay.dragging()
 	var cancel_drag: bool = event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_RIGHT
 	if dragging and (cancel_drag or event.is_action_pressed(&"cancel")):
@@ -584,7 +626,8 @@ func _apply_radial_action(action: int) -> void:
 		HudRadialMenu.Action.DIRECTION:
 			if graph.edges.has(_selected_edge) and _selected_lane >= 0:
 				var current := graph.edges[_selected_edge].lane_group.lanes[_selected_lane]
-				_on_lane_forward_changed(_selected_lane, not current.forward)
+				if not Lane.is_median(current.kind):
+					_on_lane_forward_changed(_selected_lane, not current.forward)
 		HudRadialMenu.Action.INSERT:
 			_on_lane_add_requested()
 		HudRadialMenu.Action.REMOVE:
@@ -706,10 +749,11 @@ func _split_click(point: Vector3) -> void:
 		hud.set_info("增节点: 点击道路在点击处插入节点")
 		return
 	# @AI:WHY lock_tangents off: a plain split node must stay draggable with pass-through smoothing
+	_topology.blocked_stop = false
 	var split := _topology.split_edge(edge_id, point, -1, false)
 	if split.is_empty():
 		Log.warn("split failed edge=%d point=(%.1f, %.1f)" % [edge_id, point.x, point.z], "main", "_split_click")
-		hud.set_info("此处太靠近路口或道路端点,无法切分")
+		hud.set_info(RoadTopology.STOP_WARNING if _topology.blocked_stop else "此处太靠近路口或道路端点,无法切分")
 		return
 	Log.info("split edge=%d -> node=%d" % [edge_id, int(split["node"])], "main", "_split_click")
 	# @AI:WHY rep: one arm per member, the group is what the panel and gizmos select

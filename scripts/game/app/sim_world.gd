@@ -32,7 +32,7 @@ const SPAWN_TRIES := 8
 const TOP_SPEED_SCALE := 1.5
 
 # @AI:VAR lane change cadence: ChangeSystem owns the policy, this only paces the sweep
-const CHANGE_INTERVAL := 0.6
+const CHANGE_INTERVAL := ChangeSystem.DECISION_INTERVAL
 
 # @AI:VAR congestion sampling: one sample per second, capacity assumes this bumper spacing
 const CONGESTION_INTERVAL := 1.0
@@ -64,6 +64,7 @@ var lanes: LaneGraph = null
 var vehicles := VehicleStore.new()
 var pedestrians := PedestrianStore.new()
 var walking := preload("res://scripts/sim/systems/pedestrian_system.gd").new()
+var station_traffic := preload("res://scripts/sim/systems/station_traffic.gd").new()
 var bus := EntityBus.new()
 var signals := SignalController.new()
 var routes := RoutePlanner.new()
@@ -300,6 +301,13 @@ func advance(delta: float) -> void:
 	_in_advance = false
 
 
+func try_bus_stop(edge_id: int, stop_id: int) -> String:
+	refresh_paused_network()
+	if lanes == null:
+		return "路网尚未就绪"
+	return station_traffic.start_trial(vehicles, lanes, edge_id, stop_id, bus)
+
+
 # Pausing the clock must not freeze the editor's lane and signal configuration.
 func refresh_paused_network() -> void:
 	_rebuild_used = false
@@ -317,10 +325,11 @@ func step(dt: float) -> void:
 	if lanes == null:
 		return
 	crossing.tick(lanes, signals)
-	if not lanes.ramps.is_empty():
-		_select_ramp_exits()
+	if not lanes.ramps.is_empty() or not lanes.junction_targets.is_empty():
+		_select_exits()
 	FollowSystem.tick(vehicles, lanes, dt, FollowSystem.NOISE_STD, crossing)
 	# @AI:WHY after IDM: overlap is corrected on the integrated result, never fed back into the model
+	station_traffic.tick(vehicles, lanes, dt, bus)
 	CollisionSystem.tick(vehicles, lanes)
 	_change_timer += dt
 	if _change_timer >= CHANGE_INTERVAL:
@@ -342,6 +351,7 @@ func rebuild(dirty: Dictionary = {}) -> void:
 	if graph == null or not curves.is_valid():
 		return
 	lanes = LaneGraph.build(graph, curves, dirty, lanes)
+	station_traffic.refresh(vehicles, lanes, bus)
 	_needs_build = false
 	var full := lanes.dirty_edges.is_empty()
 	crossing.refresh(lanes)
@@ -574,6 +584,8 @@ func _clear_routes() -> void:
 		vehicles.route_pos[id] = -1
 		# 在补片上行驶时保留仍有效的出口，其他路段的重建不应让车突然改道。
 		if vehicles.ramp_next[id] >= 0 and vehicles.s[id] >= lanes.run_of(lane):
+			if lanes.junction_targets.has(lane) and lanes.junction_targets[lane].has(vehicles.ramp_next[id]):
+				continue
 			var ramp := lanes.ramps.get(lanes.exit_node[lane]) as LaneGraph.RampConnection
 			if ramp != null and ramp.targets.has(lane) and ramp.targets[lane].has(vehicles.ramp_next[id]):
 				continue
@@ -581,12 +593,23 @@ func _clear_routes() -> void:
 
 
 # 共用出口的车辆在到达裁剪面前完成选路。跟驰、动画和转入下游使用同一目标。
-func _select_ramp_exits() -> void:
+func _select_exits() -> void:
 	for id in vehicles.lane.size():
 		var lane := vehicles.lane[id]
-		if not lanes.is_valid(lane) or not lanes.ramps.has(lanes.exit_node[lane]):
+		if vehicles.ramp_next[id] >= 0 or not lanes.is_valid(lane):
 			continue
-		if vehicles.ramp_next[id] >= 0 or lanes.manual_next_of(lane):
+		if lanes.junction_targets.has(lane):
+			var choices := lanes.junction_targets[lane]
+			if choices.size() > 1:
+				var requested := ChangeSystem.route_edge_ahead(vehicles, lanes, routes, id, lane)
+				var selected := -1
+				for target in choices:
+					if lanes.edge_id_of[target] == requested and (selected < 0 or _entry_load(target) < _entry_load(selected)):
+						selected = target
+				# 无可用路线时仍只能在允许的方向内分流，进入路口后锁定。
+				vehicles.ramp_next[id] = selected if selected >= 0 else choices[(id + _spawn_seq) % choices.size()]
+			continue
+		if not lanes.ramps.has(lanes.exit_node[lane]) or lanes.manual_next_of(lane):
 			continue
 		var ramp := lanes.ramps[lanes.exit_node[lane]]
 		if not ramp.targets.has(lane) or ramp.targets[lane].size() < 2:
@@ -635,25 +658,50 @@ func _advance_lanes() -> void:
 		vehicles.s[id] = remaining
 		FollowSystem.move_to_lane(vehicles, id, next, front)
 		vehicles.ramp_next[id] = -1
+		if lanes.is_junction_approach(lane):
+			_continue_junction_route(id, lane, next)
+
+
+func _continue_junction_route(id: int, from_lane: int, next: int) -> void:
+	var edges := routes.edges(vehicles.route[id])
+	var destination := vehicles.destination_edge[id]
+	if not edges.is_empty():
+		destination = edges[edges.size() - 1]
+		vehicles.destination_edge[id] = destination
+		var requested := ChangeSystem.route_edge_ahead(vehicles, lanes, routes, id, from_lane)
+		if requested >= 0 and lanes.edge_id_of[next] == requested:
+			var pos := vehicles.route_pos[id]
+			var from_edge := lanes.edge_id_of[from_lane]
+			if pos < 0 or pos >= edges.size() or edges[pos] != from_edge:
+				pos = edges.find(from_edge)
+			vehicles.route_pos[id] = pos + 1
+			return
+	vehicles.route[id] = -1
+	vehicles.route_pos[id] = -1
+	if destination >= 0 and destination != lanes.edge_id_of[next]:
+		_plan_vehicle_route(id, next, destination)
 
 
 # @AI:FN <=_advance_lanes ; the lane topology owns the exit, the route only covers a lane with no link
 # @AI:WHY locked exit: once the car is on the lane its turn is fixed, so no direction change mid junction
 func _next_lane(id: int, lane: int) -> int:
 	var locked := lanes.next_of(lane)
+	if lanes.junction_targets.has(lane):
+		return vehicles.ramp_next[id] if vehicles.ramp_next[id] >= 0 else locked
 	if lanes.ramps.has(lanes.exit_node[lane]):
 		# 不能在通过鼻端后重新选队列短的车道，否则会横跳或跨越隔离带。
 		return vehicles.ramp_next[id] if vehicles.ramp_next[id] >= 0 else locked
 	if locked >= 0:
-		if lanes.wait_stop_of(lane) >= 0.0:
-			vehicles.route[id] = -1
-			vehicles.route_pos[id] = -1
-			return locked
 		# @AI:WHY guide wins over everything: a user drawn pair owns this turn, the planned route must not override it
-		if lanes.manual_next_of(lane):
-			vehicles.route[id] = -1
-			vehicles.route_pos[id] = -1
+		if lanes.wait_stop_of(lane) >= 0.0 or lanes.manual_next_of(lane):
+			if not lanes.is_junction_approach(lane):
+				vehicles.route[id] = -1
+				vehicles.route_pos[id] = -1
+			if lanes.wait_stop_of(lane) >= 0.0:
+				return locked
 		return _prefer_clear(id, locked, lane)
+	if lanes.is_junction_approach(lane):
+		return -1
 	var route := _ensure_route(id, lane)
 	if route >= 0:
 		var edges := routes.edges(route)
@@ -736,16 +784,25 @@ func _ensure_route(id: int, lane: int) -> int:
 	var route := vehicles.route[id]
 	if route >= 0 and routes.is_valid(route):
 		return route
-	if _sinks.is_empty():
-		return -1
 	var from_edge: int = lanes.edge_id_of[lane]
-	var seed := id * 2654435761 + _spawn_seq
-	var pick := mini(int(_unit(seed, 5) * float(_sinks.size())), _sinks.size() - 1)
-	if _sinks[pick] == from_edge:
-		pick = (pick + 1) % _sinks.size()
-	if _sinks[pick] == from_edge:
+	var destination := vehicles.destination_edge[id]
+	if destination < 0:
+		if _sinks.is_empty():
+			return -1
+		var seed := id * 2654435761 + _spawn_seq
+		var pick := mini(int(_unit(seed, 5) * float(_sinks.size())), _sinks.size() - 1)
+		if _sinks[pick] == from_edge:
+			pick = (pick + 1) % _sinks.size()
+		destination = _sinks[pick]
+	if destination == from_edge:
 		return -1
-	var planned := routes.plan(lanes, lane, _sinks[pick])
+	vehicles.destination_edge[id] = destination
+	return _plan_vehicle_route(id, lane, destination)
+
+
+func _plan_vehicle_route(id: int, lane: int, destination: int) -> int:
+	var slots := ChangeSystem.approach_slots(lanes, lane, vehicles.s[id], vehicles.speed[id])
+	var planned := routes.plan(lanes, lane, destination, slots)
 	if planned < 0:
 		return -1
 	vehicles.route[id] = planned

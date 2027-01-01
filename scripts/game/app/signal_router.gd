@@ -58,6 +58,7 @@ static func bindings(hud: RoadHUD, owner: Node) -> Array[HudBinding]:
 	rows.append(HudBinding.new(HudLaneBus.lane_width_changed, owner._on_lane_width_changed))
 	rows.append(HudBinding.new(HudLaneBus.lane_kind_changed, owner._on_lane_kind_changed))
 	rows.append(HudBinding.new(HudLaneBus.lane_setback_changed, owner._on_lane_setback_changed))
+	rows.append(HudBinding.new(HudLaneBus.median_setback_changed, owner._on_median_setback_changed))
 	rows.append(HudBinding.new(HudLaneBus.lane_arrow_changed, owner._on_lane_arrow_changed))
 	rows.append(HudBinding.new(HudLaneBus.lane_arrow_size_changed, owner._on_lane_arrow_size_changed))
 	rows.append(HudBinding.new(HudLaneBus.bike_setback_changed, owner._on_bike_setback_changed))

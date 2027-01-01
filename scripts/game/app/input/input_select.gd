@@ -86,6 +86,15 @@ func _select_click(point: Vector3) -> void:
 		_update_markers()
 		_update_info()
 		return
+	var vertex_index := pick_transition_handle_at(camera_rig.get_camera(), _press_px)
+	if vertex_index >= 0:
+		_selected_edge = -1
+		_selected_lane = -1
+		_drag_started = false
+		_begin_transition_vertex_drag(_transition_handle_data[vertex_index], point)
+		_update_markers()
+		_update_info()
+		return
 	var arm := _try_pick_arm_handle(point)
 	if arm != null:
 		_begin_arm_drag(arm)
@@ -199,8 +208,13 @@ func _flush_shape_preview(force := false) -> void:
 	_drag_started = true
 	if _dragging_arm.is_active():
 		var arm := _dragging_arm
-		arm.slide = clampf((hit.point - arm.anchor).dot(arm.outward) - ARM_SLIDE_GAP, 0.0, ARM_SLIDE_LIMIT)
-		var side := RoadGeometry.lateral(arm.outward)
+		if arm.free_lateral:
+			var delta := hit.point + arm.grab - arm.anchor
+			arm.slide = clampf(delta.dot(arm.outward), 0.0, ARM_SLIDE_LIMIT)
+			arm.lateral = clampf(delta.dot(arm.left), -HudStyle.ARM_LATERAL_LIMIT, HudStyle.ARM_LATERAL_LIMIT)
+		else:
+			arm.slide = clampf((hit.point - arm.anchor).dot(arm.outward) - ARM_SLIDE_GAP, 0.0, ARM_SLIDE_LIMIT)
+		var side := arm.left if arm.free_lateral else RoadGeometry.lateral(arm.outward)
 		var center := arm.anchor + side * arm.lateral + arm.outward * arm.slide
 		_begin_shape_history()
 		graph.set_edge_end_offset(arm.edge_id, arm.at_b, arm.lateral, arm.slide)

@@ -8,53 +8,64 @@ const SECTION := "graphics"
 const OVERRIDES_SECTION := "overrides"
 const GROUND_UV_SCALE := 900.0 / 14.0
 const SIDEWALK_UV_SCALE := 2.0 / 2.4
+const OVERVIEW_HEIGHT_M := 280.0
+const HIGH_OVERVIEW_HEIGHT_M := 620.0
+const HEIGHT_HYSTERESIS_M := 45.0
+
+enum ViewHeight { DETAIL, OVERVIEW, HIGH_OVERVIEW }
 
 const PRESET_NAMES: Array[String] = ["low", "medium", "high"]
 const PRESETS: Array[Dictionary] = [
 	{
 		&"shadows_enabled": true,
 		&"shadow_blur": 0.0,
-		&"shadow_distance_m": 700.0,
+		&"shadow_distance_m": 1500.0,
+		&"sun_angular_distance": 0.0,
 		&"ssao_enabled": false,
 		&"ssao_intensity": 0.0,
-		&"ssao_radius": 0.9,
+		&"ssao_radius": 0.8,
 		&"ssil_enabled": false,
 		&"ssil_intensity": 0.0,
-		&"ssil_radius": 2.5,
-		&"ambient_energy": 0.34,
-		&"sun_energy": 1.55,
+		&"ssil_radius": 3.0,
+		&"sdfgi_enabled": false,
+		&"ambient_energy": 1.0,
+		&"sun_energy": 1.6,
 		&"camera_far_m": 1600.0,
 		&"road_view_distance_m": 700.0,
 		&"prop_view_distance_m": 700.0,
 	},
 	{
 		&"shadows_enabled": true,
-		&"shadow_blur": 0.7,
-		&"shadow_distance_m": 1300.0,
+		&"shadow_blur": 0.5,
+		&"shadow_distance_m": 2400.0,
+		&"sun_angular_distance": 0.35,
 		&"ssao_enabled": true,
-		&"ssao_intensity": 1.05,
-		&"ssao_radius": 0.9,
+		&"ssao_intensity": 1.0,
+		&"ssao_radius": 0.8,
 		&"ssil_enabled": false,
 		&"ssil_intensity": 0.0,
-		&"ssil_radius": 2.5,
-		&"ambient_energy": 0.34,
-		&"sun_energy": 1.55,
+		&"ssil_radius": 3.0,
+		&"sdfgi_enabled": false,
+		&"ambient_energy": 1.0,
+		&"sun_energy": 1.6,
 		&"camera_far_m": 2400.0,
 		&"road_view_distance_m": 1100.0,
 		&"prop_view_distance_m": 1000.0,
 	},
 	{
 		&"shadows_enabled": true,
-		&"shadow_blur": 1.2,
-		&"shadow_distance_m": 2200.0,
+		&"shadow_blur": 1.0,
+		&"shadow_distance_m": 3200.0,
+		&"sun_angular_distance": 0.55,
 		&"ssao_enabled": true,
-		&"ssao_intensity": 1.3,
-		&"ssao_radius": 0.9,
+		&"ssao_intensity": 1.2,
+		&"ssao_radius": 0.8,
 		&"ssil_enabled": true,
-		&"ssil_intensity": 0.3,
-		&"ssil_radius": 2.5,
-		&"ambient_energy": 0.34,
-		&"sun_energy": 1.55,
+		&"ssil_intensity": 0.25,
+		&"ssil_radius": 3.0,
+		&"sdfgi_enabled": true,
+		&"ambient_energy": 1.0,
+		&"sun_energy": 1.6,
 		&"camera_far_m": 3100.0,
 		&"road_view_distance_m": 1500.0,
 		&"prop_view_distance_m": 1500.0,
@@ -62,7 +73,7 @@ const PRESETS: Array[Dictionary] = [
 ]
 
 const MATERIAL_DEFAULTS: Dictionary[StringName, Variant] = {
-	&"asphalt_albedo_gain": 0.7,
+	&"asphalt_albedo_gain": 0.72,
 	&"asphalt_base_brightness": 0.15,
 	&"asphalt_albedo_tint": Color.WHITE,
 	&"asphalt_roughness": 0.92,
@@ -72,13 +83,13 @@ const MATERIAL_DEFAULTS: Dictionary[StringName, Variant] = {
 	&"asphalt_crack_amount": 0.18,
 	&"asphalt_crack_width": 0.025,
 	&"asphalt_weathering_strength": 0.18,
-	&"ground_albedo_gain": 0.66,
-	&"ground_albedo_tint": Color(0.92, 0.93, 0.9),
+	&"ground_albedo_gain": 0.64,
+	&"ground_albedo_tint": Color(0.771, 0.903, 0.739, 1.0),
 	&"ground_roughness": 1.0,
 	&"ground_normal_strength": 0.82,
 	&"ground_texture_scale": 1.0,
-	&"sidewalk_albedo_gain": 0.78,
-	&"sidewalk_albedo_tint": Color(0.97, 0.98, 1.0),
+	&"sidewalk_albedo_gain": 0.8,
+	&"sidewalk_albedo_tint": Color(1.0, 0.99, 0.96),
 	&"sidewalk_roughness": 0.9,
 	&"sidewalk_normal_strength": 0.68,
 	&"sidewalk_texture_scale": 1.0,
@@ -91,6 +102,7 @@ const RANGES: Dictionary[StringName, Vector2] = {
 	&"ssao_radius": Vector2(0.1, 4.0),
 	&"ssil_intensity": Vector2(0.0, 4.0),
 	&"ssil_radius": Vector2(0.1, 8.0),
+	&"sun_angular_distance": Vector2(0.0, 2.0),
 	&"ambient_energy": Vector2(0.0, 2.0),
 	&"sun_energy": Vector2(0.0, 3.0),
 	&"camera_far_m": Vector2(500.0, 5000.0),
@@ -119,6 +131,7 @@ const BOOL_SETTINGS: Array[StringName] = [
 	&"shadows_enabled",
 	&"ssao_enabled",
 	&"ssil_enabled",
+	&"sdfgi_enabled",
 ]
 const COLOR_SETTINGS: Array[StringName] = [
 	&"asphalt_albedo_tint",
@@ -128,17 +141,36 @@ const COLOR_SETTINGS: Array[StringName] = [
 
 @onready var _world_environment: WorldEnvironment = get_node("../WorldEnvironment")
 @onready var _sun: DirectionalLight3D = get_node("../Sun")
+@onready var _forward_plus := RenderingServer.get_current_rendering_method() == &"forward_plus"
 @onready var _camera: Camera3D = get_node("../CameraRig/Camera3D")
 @onready var _road_builder: RoadMeshBuilder = get_node("%RoadMeshBuilder")
 @onready var _prop_builder: SidewalkPropBuilder = get_node("%SidewalkPropBuilder")
 
 var _preset := Preset.HIGH
+var _view_height := ViewHeight.DETAIL
 var _overrides: Dictionary[StringName, Variant] = {}
 
 
 func _ready() -> void:
 	_load_settings()
 	call_deferred("_apply_settings")
+
+
+func _process(_delta: float) -> void:
+	var height_m := _camera.global_position.y
+	var next_height := ViewHeight.DETAIL
+	if height_m >= HIGH_OVERVIEW_HEIGHT_M or (
+		_view_height == ViewHeight.HIGH_OVERVIEW
+		and height_m >= HIGH_OVERVIEW_HEIGHT_M - HEIGHT_HYSTERESIS_M
+	):
+		next_height = ViewHeight.HIGH_OVERVIEW
+	elif height_m >= OVERVIEW_HEIGHT_M or (
+		_view_height != ViewHeight.DETAIL and height_m >= OVERVIEW_HEIGHT_M - HEIGHT_HYSTERESIS_M
+	):
+		next_height = ViewHeight.OVERVIEW
+	if next_height != _view_height:
+		_view_height = next_height
+		_apply_view_quality()
 
 
 func set_quality_preset(preset: int) -> void:
@@ -215,18 +247,36 @@ func _apply_settings() -> void:
 	_sun.shadow_enabled = bool(get_setting(&"shadows_enabled"))
 	_sun.shadow_blur = float(get_setting(&"shadow_blur"))
 	_sun.light_energy = float(get_setting(&"sun_energy"))
+	_sun.light_angular_distance = float(get_setting(&"sun_angular_distance"))
 	_camera.far = float(get_setting(&"camera_far_m"))
 	(_world_environment.get_parent() as Node).call("set_graphics_shadow_distance_limit", float(get_setting(&"shadow_distance_m")))
 	_road_builder.set_view_distance(float(get_setting(&"road_view_distance_m")))
 	_prop_builder.set_view_distance(float(get_setting(&"prop_view_distance_m")))
-	environment.ssao_enabled = bool(get_setting(&"ssao_enabled"))
 	environment.ssao_intensity = float(get_setting(&"ssao_intensity"))
 	environment.ssao_radius = float(get_setting(&"ssao_radius"))
-	environment.ssil_enabled = bool(get_setting(&"ssil_enabled"))
 	environment.ssil_intensity = float(get_setting(&"ssil_intensity"))
 	environment.ssil_radius = float(get_setting(&"ssil_radius"))
 	environment.ambient_light_energy = float(get_setting(&"ambient_energy"))
+	_apply_view_quality()
 	_apply_material_settings()
+
+
+func _apply_view_quality() -> void:
+	var environment := _world_environment.environment
+	var close_view := _view_height == ViewHeight.DETAIL
+	var high_overview := _view_height == ViewHeight.HIGH_OVERVIEW
+	var high_preset := _preset == Preset.HIGH
+	var full_shadows := close_view and _preset != Preset.LOW
+	_sun.directional_shadow_mode = (
+		DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS if full_shadows
+		else DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
+	)
+	_sun.directional_shadow_split_1 = 0.035 if full_shadows else 0.22
+	environment.ssao_enabled = _forward_plus and bool(get_setting(&"ssao_enabled")) and not high_overview
+	environment.ssil_enabled = _forward_plus and bool(get_setting(&"ssil_enabled")) and close_view
+	environment.volumetric_fog_enabled = false
+	environment.glow_enabled = _forward_plus and high_preset
+	environment.sdfgi_enabled = _forward_plus and bool(get_setting(&"sdfgi_enabled")) and not high_overview
 
 
 func _apply_material_settings() -> void:
