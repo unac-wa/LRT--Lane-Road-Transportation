@@ -11,6 +11,14 @@ const HEDGE := preload("res://models/medians/hedge.res")
 const SHRUB := preload("res://models/medians/shrub.res")
 const KERB := Color(0.51, 0.49, 0.46)
 const SOIL := Color(0.105, 0.068, 0.038)
+# @AI:VAR shrub planting: natural leaf green replaces the pink blossom tint; scale, yaw, hue and value vary per station
+const SHRUB_LEAF := Color(0.11, 0.21, 0.055)
+const SHRUB_LEAF_PEAK := 0.25
+const SHRUB_SCALE_MIN := 0.85
+const SHRUB_SCALE_MAX := 1.15
+const SHRUB_LATERAL_JITTER := 0.08
+const SHRUB_HUE_TINT := 0.06
+const SHRUB_VALUE_TINT := 0.08
 const BASE := Vector3.UP * MeshContext.ROAD_Y
 const BED := Vector3.UP * MeshContext.CURB_HEIGHT
 
@@ -89,23 +97,79 @@ func _place(model: Template, start: float, step: float, side := 0) -> void:
 	points.resize(model.points.size())
 	var plant := model == SHRUB or model == HEDGE
 	var pitch := 4.0 if plant else 3.0
+	# @AI:VAR shrub pose: centred station, yaw, size and lateral drift keep each planted shrub distinct
+	var shrub_center := start + step * 0.5
+	var shrub_cos := 1.0
+	var shrub_sin := 0.0
+	var shrub_scale := 1.0
+	var shrub_shift := 0.0
+	var colors := model.colors
+	if model == SHRUB:
+		var rng := _shrub_rng(start, side)
+		var yaw := rng.randf() * TAU
+		shrub_cos = cos(yaw)
+		shrub_sin = sin(yaw)
+		shrub_scale = rng.randf_range(SHRUB_SCALE_MIN, SHRUB_SCALE_MAX)
+		shrub_shift = rng.randf_range(-SHRUB_LATERAL_JITTER, SHRUB_LATERAL_JITTER)
+		colors = _shrub_colors(model.colors, rng.randf_range(-1.0, 1.0), rng.randf_range(-1.0, 1.0))
 	for j in points.size():
 		var p := model.points[j]
 		var s := start + step * p.x / pitch
+		var across_y := p.y
+		var height := p.z
+		# 相邻闭合绿篱的端盖不能焊在同一条边上，否则每条接缝会有四个面。
+		if model == HEDGE:
+			var gap := minf(MeshQuality.WELD_TOL * 2.0, step * 0.01)
+			s = start + gap + (step - 2.0 * gap) * p.x / pitch
+		# @AI:WHY rotate local x/y around the shrub centre: full yaw variation keeps the footprint on the strip
 		if model == SHRUB:
-			s = start + step * 0.5 + p.x - 2.0
+			var local_x := p.x - 2.0
+			s = shrub_center + (local_x * shrub_cos - p.y * shrub_sin) * shrub_scale
+			across_y = local_x * shrub_sin + p.y * shrub_cos
+			height = p.z * shrub_scale
 		var i := _segment(s)
 		var t := _fraction(i, s)
 		var a := _lo[i - 1].lerp(_lo[i], t)
 		var b := _hi[i - 1].lerp(_hi[i], t)
-		var y := p.y / Lane.RAIL_WIDTH
+		var y := across_y / Lane.RAIL_WIDTH
 		if plant:
 			var width := maxf(a.distance_to(b), 0.001)
 			var offset := side * maxf(0.0, width * 0.5 - 0.34)
 			var scale := minf(1.0, width * 0.72 / (1.1 if model == SHRUB else 0.42))
-			y = (offset + p.y * scale) / width
-		points[j] = a.lerp(b, 0.5 + y) + (BED if plant else BASE) + Vector3.UP * p.z
-	_builder.add_template(points, model.indices, model.colors, _normal_sign > 0.0)
+			if model == SHRUB:
+				offset += shrub_shift
+				scale *= shrub_scale
+			y = (offset + across_y * scale) / width
+		points[j] = a.lerp(b, 0.5 + y) + (BED if plant else BASE) + Vector3.UP * height
+	_builder.add_template(points, model.indices, colors, _normal_sign > 0.0)
+
+
+# @AI:FN <=_place ; stable per shrub stream keyed by station and side, so rebuilds keep the same jitter
+func _shrub_rng(start: float, side: int) -> RandomNumberGenerator:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = int(round(start * 100.0)) * 7919 + (side + 2) * 104729 + 17
+	return rng
+
+
+# @AI:FN <=_place ; blossom vertices become natural leaf green, stems keep their bark colour
+func _shrub_colors(source: PackedColorArray, hue: float, value: float) -> PackedColorArray:
+	var result := PackedColorArray()
+	result.resize(source.size())
+	var brightness := 1.0 + value * SHRUB_VALUE_TINT
+	var warm := 1.0 + hue * SHRUB_HUE_TINT
+	var cool := 1.0 - hue * SHRUB_HUE_TINT
+	for i in source.size():
+		var c := source[i]
+		if c.r > c.g * 2.0 and c.r > c.b * 2.0:
+			var k := clampf(c.r / SHRUB_LEAF_PEAK, 0.25, 1.6)
+			result[i] = Color(
+				SHRUB_LEAF.r * k * warm * brightness,
+				SHRUB_LEAF.g * k * brightness,
+				SHRUB_LEAF.b * k * cool * brightness
+			)
+		else:
+			result[i] = Color(c.r * brightness, c.g * brightness, c.b * brightness)
+	return result
 
 
 # Merged middle-distance cells only need the silhouette along the sampled path.

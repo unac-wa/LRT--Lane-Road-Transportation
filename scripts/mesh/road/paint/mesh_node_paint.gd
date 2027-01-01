@@ -44,6 +44,7 @@ const TRANSITION_MIN := MeshContext.TRANSITION_MIN
 const TRANSITION_MAX := MeshContext.TRANSITION_MAX
 const TRANSITION_WIDTH_K := MeshContext.TRANSITION_WIDTH_K
 const TRANSITION_STEP_LENGTH := MeshContext.TRANSITION_STEP_LENGTH
+const TRANSITION_STEP_ANGLE := PI / 90.0
 const TRANSITION_EPS := MeshContext.TRANSITION_EPS
 const TRANSITION_TANGENT_RATIO := MeshContext.TRANSITION_TANGENT_RATIO
 const TRANSITION_ANGLE_K := MeshContext.TRANSITION_ANGLE_K
@@ -140,6 +141,8 @@ func _tangent_scope(scope: PackedInt32Array) -> PackedInt32Array:
 # @AI:INVARIANT curve-free: runs before any ArmInfo or CurveSample exists
 # @AI:WHY slides and face offsets also push the two faces apart, so they earn a band too
 func _seam_band_expected(nid: int, e1: int, e2: int) -> bool:
+	if _raw_outward(nid, e1).dot(_raw_outward(nid, e2)) > -1.0 + MeshContext.TRANSITION_PARALLEL_EPS:
+		return true
 	if not RoadMeshGeometry.arm_attributes_match(ctx, _raw_arm(nid, e1), _raw_arm(nid, e2)):
 		return true
 	var edge1 := ctx.snap_edge(e1)
@@ -1082,7 +1085,7 @@ func _build_transition(nid: int, node: NodeInfo, asphalt: SurfaceBuilder, sidewa
 	var end_right := _side_face(end_sides, -1.0, end_arm.c_right)
 	var start_dir := -start_arm.tangent
 	var end_dir := end_arm.tangent
-	var segments := clampi(int(ceil(node.transition_length / TRANSITION_STEP_LENGTH)), 4, 64)
+	var segments := _transition_segments(node.transition_length, start_dir, end_dir)
 	var left_points := _transition_curve_points(start_left.inner, end_left.inner, start_dir, end_dir, segments)
 	var right_points := _transition_curve_points(start_right.inner, end_right.inner, start_dir, end_dir, segments)
 	var y := ROAD_Y
@@ -1095,25 +1098,25 @@ func _build_transition(nid: int, node: NodeInfo, asphalt: SurfaceBuilder, sidewa
 		return
 	if maxf(_face_width(start_left), _face_width(end_left)) >= MIN_SIDEWALK:
 		var left_outer := _transition_curve_points(start_left.outer, end_left.outer, start_dir, end_dir, segments)
-		_transition_band(node.pos, sidewalk, left_points, left_outer)
+		_transition_band(sidewalk, left_points, left_outer)
 	if maxf(_face_width(start_right), _face_width(end_right)) >= MIN_SIDEWALK:
 		var right_outer := _transition_curve_points(start_right.outer, end_right.outer, start_dir, end_dir, segments)
-		_transition_band(node.pos, sidewalk, right_points, right_outer)
-	marks.build_transition_markings(nid, start_arm, end_arm, left_points, right_points, white, yellow, orange, sink)
+		_transition_band(sidewalk, right_points, right_outer)
+	marks.build_transition_markings(nid, node, left_points, right_points, white, yellow, orange, sink)
 	# @AI:WHY per node switch: the inspector toggle hides the joined medians of this seam
 	marks.build_transition_median(nid, start_arm, end_arm, left_points, right_points, green, rail)
 
 
 # @AI:FN <=_build_transition ; loft one curb band between the asphalt edge and its outer offset
 # @AI:INVARIANT inner IS the asphalt boundary sample list: zero asphalt/curb gap
-func _transition_band(pos: Vector3, sidewalk: SurfaceBuilder, inner: PackedVector3Array, outer: PackedVector3Array) -> void:
+func _transition_band(sidewalk: SurfaceBuilder, inner: PackedVector3Array, outer: PackedVector3Array) -> void:
 	var count := mini(inner.size(), outer.size())
 	for i in range(count - 1):
-		_loft_curb_segment(pos, sidewalk, inner[i], inner[i + 1], outer[i], outer[i + 1])
+		_loft_curb_segment(sidewalk, inner[i], inner[i + 1], outer[i], outer[i + 1])
 
 
 # @AI:FN <=_transition_band ; one curb segment: top band and walls
-func _loft_curb_segment(pos: Vector3, sidewalk: SurfaceBuilder, p0: Vector3, p1: Vector3, q0: Vector3, q1: Vector3) -> void:
+func _loft_curb_segment(sidewalk: SurfaceBuilder, p0: Vector3, p1: Vector3, q0: Vector3, q1: Vector3) -> void:
 	var inner_span := p0.distance_to(p1)
 	var outer_span := q0.distance_to(q1)
 	if inner_span < MIN_CAP_LENGTH and outer_span < MIN_CAP_LENGTH:
@@ -1121,27 +1124,44 @@ func _loft_curb_segment(pos: Vector3, sidewalk: SurfaceBuilder, p0: Vector3, p1:
 	sidewalk.add_quad(
 		RoadGeometry.at_height(p0, CURB_HEIGHT), RoadGeometry.at_height(p1, CURB_HEIGHT),
 		RoadGeometry.at_height(q1, CURB_HEIGHT), RoadGeometry.at_height(q0, CURB_HEIGHT), UP)
+	var band_center := (p0 + p1 + q0 + q1) * 0.25
 	if inner_span > MIN_CAP_LENGTH:
 		sidewalk.add_wall(
 			RoadGeometry.at_height(p0, 0.0), RoadGeometry.at_height(p1, 0.0),
-			CURB_HEIGHT, MeshRibbon.wall_normal(p0, p1, pos, true))
+			CURB_HEIGHT, MeshRibbon.wall_normal(p0, p1, band_center, false))
 	if outer_span > MIN_CAP_LENGTH:
 		sidewalk.add_wall(
 			RoadGeometry.at_height(q0, 0.0), RoadGeometry.at_height(q1, 0.0),
-			CURB_HEIGHT, MeshRibbon.wall_normal(q0, q1, pos, false))
+			CURB_HEIGHT, MeshRibbon.wall_normal(q0, q1, band_center, false))
+
+
+func _transition_segments(length: float, start_dir: Vector3, end_dir: Vector3) -> int:
+	var steps_by_length := length / TRANSITION_STEP_LENGTH
+	var steps_by_angle := start_dir.angle_to(end_dir) / TRANSITION_STEP_ANGLE
+	return clampi(ceili(maxf(steps_by_angle, steps_by_length)), 4, 96)
 
 
 # @AI:FN <=_build_transition ; boundary samples from one face point to the other
-# @AI:WHY handles scale with the chord: short seams tight, long seams smooth
-# @AI:WHY folded dirs shorten the handles: both overshoot past each other and knot the band
 func _transition_curve_points(from: Vector3, to: Vector3, start_dir: Vector3, end_dir: Vector3, segments: int) -> PackedVector3Array:
 	var points: PackedVector3Array = []
-	var ratio := TRANSITION_TANGENT_RATIO
-	if start_dir.dot(end_dir) < TRANSITION_FOLD_DOT:
-		ratio = TRANSITION_FOLD_RATIO
-	var reach := from.distance_to(to) * ratio
-	var m0 := start_dir * reach
-	var m1 := end_dir * reach
+	var chord := from.distance_to(to)
+	var dot := start_dir.dot(end_dir)
+	var start_reach := chord * (TRANSITION_FOLD_RATIO if dot < TRANSITION_FOLD_DOT else TRANSITION_TANGENT_RATIO)
+	var end_reach := start_reach
+	if absf(dot) < 1.0 - TRANSITION_PARALLEL_EPS:
+		var apex := RoadGeometry.line_intersection(from, start_dir, to, end_dir)
+		if apex.valid:
+			var start_run := (apex.point - from).dot(start_dir)
+			var end_run := (to - apex.point).dot(end_dir)
+			if start_run > 0.0 and end_run > 0.0:
+				# Match the circular arc's Bézier handles when setbacks are equal.
+				# Hermite takes endpoint derivatives, three times the handle length.
+				var angle := acos(dot)
+				var derivative_scale := 4.0 * tan(angle * 0.25) / tan(angle * 0.5)
+				start_reach = start_run * derivative_scale
+				end_reach = end_run * derivative_scale
+	var m0 := start_dir * start_reach
+	var m1 := end_dir * end_reach
 	for i in range(segments + 1):
 		points.append(_hermite_point(from, to, m0, m1, float(i) / float(segments)))
 	return points
@@ -1246,7 +1266,7 @@ func _append_transition_band_pairs(node: NodeInfo, bands: Array[PackedVector3Arr
 	var end_right := _side_face(end_sides, -1.0, end_arm.c_right)
 	var start_dir := -start_arm.tangent
 	var end_dir := end_arm.tangent
-	var segments := clampi(int(ceil(node.transition_length / TRANSITION_STEP_LENGTH)), 4, 64)
+	var segments := _transition_segments(node.transition_length, start_dir, end_dir)
 	# @AI:BOUNDARY a face narrower than MIN_SIDEWALK draws no band: emit an empty placeholder
 	# @AI:INVARIANT always four entries left-pair-then-right-pair: the prop side mapping relies on it
 	var left_inner := PackedVector3Array()
@@ -1391,7 +1411,7 @@ func _build_channelization(node: NodeInfo, design: JunctionDesign, asphalt: Surf
 			for i in range(steps):
 				if JunctionDesignRules.rail_gap(band_pts, island_pts, i) < CHANNEL_MIN_ISLAND:
 					continue
-				_loft_curb_segment(node.pos, sidewalk, band_pts[i], band_pts[i + 1], island_pts[i], island_pts[i + 1])
+				_loft_curb_segment(sidewalk, band_pts[i], band_pts[i + 1], island_pts[i], island_pts[i + 1])
 		# @AI:WHY island rail: with no island the band inner edge is the visible border
 		MeshRibbon.draw_solid_polyline(white, island_pts, LINE_WIDTH, MARK_Y)
 

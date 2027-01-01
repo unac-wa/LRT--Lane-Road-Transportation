@@ -57,9 +57,6 @@ func _solve() -> void:
 		return
 	rows = clampi(int(ceil(p.patch_length / STEP_LENGTH)), MIN_ROWS, MAX_ROWS)
 	gore_row = clampi(int(round(p.gore_fraction * float(rows))), 1, rows - 1)
-	var heights: Array = _height_series(p.h_double, p.h_branch, p.h_single, p.gore_height, p.grade_double, p.grade_branch, p.grade_single, p.length_double, p.length_branch)
-	var trunk_y: PackedFloat32Array = heights[0]
-	var branch_y: PackedFloat32Array = heights[1]
 	var trunk_start_dir := RoadGeometry.flat_normalized(-p.port_double.outward)
 	var trunk_end_dir := RoadGeometry.flat_normalized(p.port_single.outward)
 	var branch_start_dir := RoadGeometry.flat_normalized(-p.port_branch.outward)
@@ -71,8 +68,6 @@ func _solve() -> void:
 		at_gore = -at_gore
 	var gore_outer := p.gore_tip + lateral * p.auxiliary_width
 	var end_width := RampPlan.flat_distance(p.seam_end, p.branch_single_cols[-1])
-	var a_pts: Array[Vector3] = []
-	var b_pts: Array[Vector3] = []
 	var r_u := p.trunk_double_cols[n_t]
 	var l_b := p.branch_double_cols[0]
 	# 用相对主路边界的位移描述导流区。两条内缘在鼻端必须具有同一条切线，
@@ -94,34 +89,32 @@ func _solve() -> void:
 		var trunk_row := PackedVector3Array()
 		trunk_row.resize(n_t + 1)
 		var main_outer := hermite_xz(p.trunk_double_cols[0], p.trunk_single_cols[0], trunk_start_dir, trunk_end_dir, handle, u_row)
-		main_outer.y = trunk_y[i]
 		trunk_row[0] = main_outer
 		var seam := hermite_xz(r_u, p.seam_end, trunk_start_dir, trunk_end_dir, handle, u_row)
 		if p.linear_fallback:
 			seam = r_u.lerp(p.gore_tip, t) if before else p.gore_tip.lerp(p.seam_end, t)
-		seam.y = trunk_y[i]
 		trunk_row[n_t] = seam
 		_place_lane_columns(trunk_row, p.trunk_double_cols, p.trunk_single_cols, u_row)
 		trunk[i] = trunk_row
 		var branch_row := PackedVector3Array()
 		branch_row.resize(n_b + 1)
 		var branch_outer: Vector3
-		var taper := smoothstep(p.parallel_share, 1.0, t) if not before else 0.0
+		var taper := _taper_progress(p.parallel_share, t) if not before else 0.0
 		if before:
 			var inner := seam + (opening * (1.0 + 2.0 * t) + relative_slope * t) * (1.0 - t) * (1.0 - t)
 			if p.linear_fallback:
 				inner = l_b.lerp(p.gore_tip, t)
 			if i == 0:
 				inner = l_b
-			inner.y = branch_y[i]
 			branch_row[0] = seam if i == gore_row else inner
-			a_pts.append(seam)
-			b_pts.append(branch_row[0])
 			branch_outer = hermite_xz(p.branch_double_cols[n_b], gore_outer, branch_start_dir, at_gore, handle, t)
 		else:
 			# 鼻端后先保持可用车道宽度，再沿主路法向渐变。保留的附加车道不断头。
 			branch_row[0] = seam
 			var width := lerpf(p.auxiliary_width, end_width, taper)
+			# 收束最后一排仍要与接缝分开，避免焊点容差将两个顶点合并。
+			if i < rows and end_width < MeshQuality.WELD_TOL * 2.0:
+				width = maxf(width, MeshQuality.WELD_TOL * 2.0)
 			branch_outer = seam + RoadGeometry.flat_normalized(seam - main_outer) * width
 			if i == rows:
 				branch_outer = p.branch_single_cols[-1]
@@ -129,11 +122,11 @@ func _solve() -> void:
 			branch_outer = p.branch_double_cols[n_b].lerp(p.branch_single_cols[-1], u_row)
 		elif p.linear_fallback and before:
 			branch_outer = p.branch_double_cols[n_b].lerp(gore_outer, t)
-		branch_outer.y = branch_y[i]
 		branch_row[n_b] = branch_outer
 		_place_lane_columns(branch_row, p.branch_double_cols, p.branch_single_cols, taper if p.lane_count_mismatch else u_row)
 		branch[i] = branch_row
-	_build_gore_loop(a_pts, b_pts)
+	_apply_profile()
+	_build_gore_loop()
 	if not _all_finite():
 		reason = "grid_non_finite"
 		return
@@ -227,50 +220,47 @@ func _triangle_valid(a: Vector3, b: Vector3, c: Vector3) -> bool:
 	return _winding * (ab.x * ac.z - ab.z * ac.x) > MIN_TRIANGLE_AREA_XZ
 
 
-# @AI:FN <=_solve ; monotone-limited height series: [trunk rows, branch rows]
-func _height_series(h_double: float, h_branch: float, h_single: float, h_gore: float, grade_double: float, grade_branch: float, grade_single: float, len_double: float, len_branch: float) -> Array:
+# 五次渐变使平行段与收束段交界处的横向速度、加速度都为零。
+static func _taper_progress(parallel: float, t: float) -> float:
+	var u := clampf((t - parallel) / maxf(1.0 - parallel, 0.00001), 0.0, 1.0)
+	return u * u * u * (10.0 + u * (6.0 * u - 15.0))
+
+
+# 用分支中心线的平面里程求纵坡。鼻端之后两条带共用主路标高。
+func _apply_profile() -> void:
 	var p := plan
-	var trunk_y := PackedFloat32Array()
-	var branch_y := PackedFloat32Array()
-	trunk_y.resize(rows + 1)
-	branch_y.resize(rows + 1)
-	var pre_branch := maxf(len_branch * p.gore_fraction, 0.1)
-	var m_trunk0 := RoadMeshGeometry.limit_tangent(-grade_double * len_double, h_double, h_single)
-	var m_trunk1 := RoadMeshGeometry.limit_tangent(grade_single * len_double, h_double, h_single)
-	var m_branch0 := RoadMeshGeometry.limit_tangent(-grade_branch * pre_branch, h_branch, h_gore)
-	# 主路纵坡跨过鼻端。分支接入时继承该处坡度，仍限制局部过冲。
+	var stations := PackedFloat64Array([0.0])
+	var previous := (branch[0][0] + branch[0][-1]) * 0.5
+	for i in range(1, gore_row + 1):
+		var center := (branch[i][0] + branch[i][-1]) * 0.5
+		stations.append(stations[-1] + RampPlan.flat_distance(previous, center))
+		previous = center
+	var reach := maxf(stations[-1], 0.001)
 	var g := p.gore_fraction
-	var slope := 6.0 * g * (1.0 - g) * (h_single - h_double) + (3.0 * g - 1.0) * (g - 1.0) * m_trunk0 + g * (3.0 * g - 2.0) * m_trunk1
-	var m_branch1 := RoadMeshGeometry.limit_tangent(slope * pre_branch / len_double, h_branch, h_gore)
+	var m0 := RoadMeshGeometry.limit_tangent(-p.grade_double * p.length_double, p.h_double, p.h_single)
+	var m1 := RoadMeshGeometry.limit_tangent(p.grade_single * p.length_double, p.h_double, p.h_single)
+	var slope := 6.0 * g * (1.0 - g) * (p.h_single - p.h_double) + (3.0 * g - 1.0) * (g - 1.0) * m0 + g * (3.0 * g - 2.0) * m1
+	var b0 := RoadMeshGeometry.limit_tangent(-p.grade_branch * reach, p.h_branch, p.gore_height)
+	var b1 := RoadMeshGeometry.limit_tangent(slope * reach / p.length_double, p.h_branch, p.gore_height)
 	for i in range(rows + 1):
-		if i <= gore_row:
-			var u := float(i) / float(maxi(gore_row, 1))
-			trunk_y[i] = MeshChunkMath.hermite_scalar(h_double, h_single, m_trunk0, m_trunk1, g * u)
-			branch_y[i] = MeshChunkMath.hermite_scalar(h_branch, h_gore, m_branch0, m_branch1, u)
-		else:
-			var u_post := float(i - gore_row) / float(maxi(rows - gore_row, 1))
-			var h := MeshChunkMath.hermite_scalar(h_double, h_single, m_trunk0, m_trunk1, lerpf(g, 1.0, u_post))
-			trunk_y[i] = h
-			branch_y[i] = h
-	trunk_y[0] = h_double
-	branch_y[0] = h_branch
-	trunk_y[gore_row] = h_gore
-	branch_y[gore_row] = h_gore
-	trunk_y[rows] = h_single
-	branch_y[rows] = h_single
-	var result: Array = [trunk_y, branch_y]
-	return result
+		var u := g * float(i) / gore_row if i <= gore_row else lerpf(g, 1.0, float(i - gore_row) / (rows - gore_row))
+		var main_y := p.gore_height if i == gore_row else MeshChunkMath.hermite_scalar(p.h_double, p.h_single, m0, m1, u)
+		var branch_y := main_y if i >= gore_row else MeshChunkMath.hermite_scalar(p.h_branch, p.gore_height, b0, b1, stations[i] / reach)
+		for col in trunk[i].size():
+			trunk[i][col].y = main_y
+		for col in branch[i].size():
+			branch[i][col].y = branch_y
 
 
 # @AI:FN <=_solve ; closed wedge loop without duplicating the gore tip
-func _build_gore_loop(a_pts: Array[Vector3], b_pts: Array[Vector3]) -> void:
+func _build_gore_loop() -> void:
 	gore_points = PackedVector3Array()
 	gore_width_max = 0.0
 	for i in range(0, gore_row + 1):
-		gore_points.append(a_pts[i])
-		gore_width_max = maxf(gore_width_max, RampPlan.flat_distance(a_pts[i], b_pts[i]))
+		gore_points.append(trunk[i][-1])
+		gore_width_max = maxf(gore_width_max, RampPlan.flat_distance(trunk[i][-1], branch[i][0]))
 	for i in range(gore_row - 1, -1, -1):
-		gore_points.append(b_pts[i])
+		gore_points.append(branch[i][0])
 	gore_polygon = PackedVector2Array()
 	for point in gore_points:
 		gore_polygon.append(Vector2(point.x, point.z))

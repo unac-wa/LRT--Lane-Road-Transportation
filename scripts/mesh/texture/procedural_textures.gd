@@ -11,6 +11,7 @@ extends RefCounted
 
 # @AI:VAR asphalt is procedural in the shader, blended with Asphalt002 8K PBR textures
 const ASPHALT_SHADER := preload("res://scripts/mesh/texture/asphalt.gdshader")
+const CONTACT_SHADER := preload("res://scripts/mesh/texture/paint_contact.gdshader")
 const MARKING_SHADER := preload("res://scripts/mesh/texture/marking.gdshader")
 const ARROW_STICKER_SHADER := preload("res://scripts/mesh/texture/arrow_sticker.gdshader")
 const SURFACE_SHADER := preload("res://scripts/mesh/texture/surface.gdshader")
@@ -93,8 +94,8 @@ static func sidewalk_material() -> ShaderMaterial:
 		return _sidewalk_material
 	var mat := ShaderMaterial.new()
 	_bind_surface_maps(mat, PAVEMENT_ALBEDO, PAVEMENT_NORMAL, PAVEMENT_ROUGH, PAVEMENT_AO, SIDEWALK_UV_METRES / SIDEWALK_TILE_METRES)
-	mat.set_shader_parameter(&"albedo_gain", 0.78)
-	mat.set_shader_parameter(&"albedo_tint", Color(0.97, 0.98, 1.0))
+	mat.set_shader_parameter(&"albedo_gain", 0.8)
+	mat.set_shader_parameter(&"albedo_tint", Color(1.0, 0.99, 0.96))
 	mat.set_shader_parameter(&"roughness_base", SIDEWALK_ROUGHNESS)
 	mat.set_shader_parameter(&"normal_strength", 0.68)
 	mat.set_shader_parameter(&"macro_strength", 0.2)
@@ -108,8 +109,8 @@ static func ground_material() -> ShaderMaterial:
 		return _ground_material
 	var mat := ShaderMaterial.new()
 	_bind_surface_maps(mat, GROUND_ALBEDO, GROUND_NORMAL, GROUND_ROUGH, GROUND_AO, 1.0)
-	mat.set_shader_parameter(&"albedo_gain", 0.66)
-	mat.set_shader_parameter(&"albedo_tint", Color(0.92, 0.93, 0.9))
+	mat.set_shader_parameter(&"albedo_gain", 0.64)
+	mat.set_shader_parameter(&"albedo_tint", Color(0.78, 0.92, 0.76))
 	mat.set_shader_parameter(&"roughness_base", GROUND_ROUGHNESS)
 	mat.set_shader_parameter(&"normal_strength", 0.82)
 	mat.set_shader_parameter(&"macro_strength", 0.24)
@@ -148,6 +149,17 @@ static func asphalt_material() -> ShaderMaterial:
 	return _asphalt_material
 
 
+static func _paint_contact(texture: Texture2D = null) -> ShaderMaterial:
+	var shadow := ShaderMaterial.new()
+	shadow.shader = CONTACT_SHADER
+	if texture != null:
+		shadow.set_shader_parameter(&"stencil", true)
+		shadow.set_shader_parameter(&"glyph", texture)
+	else:
+		shadow.set_meta(&"expand_band", true)
+	return shadow
+
+
 # @AI:FN =>road_mesh_builder.setup (white/yellow) ; lit paint shader keeps relief and sheen
 # @AI:VAR cache key is the color itself: no string encoding
 static func marking_material(color: Color) -> ShaderMaterial:
@@ -155,6 +167,7 @@ static func marking_material(color: Color) -> ShaderMaterial:
 		return _marking_materials[color]
 	var mat := ShaderMaterial.new()
 	mat.shader = MARKING_SHADER
+	mat.next_pass = _paint_contact()
 	mat.set_shader_parameter(&"pavement", ASPHALT_ALBEDO)
 	mat.set_shader_parameter(&"albedo_color", color)
 	_marking_materials[color] = mat
@@ -169,6 +182,7 @@ static func arrow_sticker_material(texture: Texture2D) -> ShaderMaterial:
 		return _arrow_sticker_materials[key]
 	var mat := ShaderMaterial.new()
 	mat.shader = ARROW_STICKER_SHADER
+	mat.next_pass = _paint_contact(texture)
 	mat.set_shader_parameter(&"albedo_texture", texture)
 	mat.set_shader_parameter(&"albedo_color", WHITE_PAINT)
 	mat.set_shader_parameter(&"pavement", ASPHALT_ALBEDO)

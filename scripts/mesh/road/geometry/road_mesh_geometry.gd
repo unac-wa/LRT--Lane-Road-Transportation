@@ -175,11 +175,19 @@ static func transition_length(ctx: MeshContext, nid: int, node: NodeInfo, curves
 	# @AI:WHY manual seams get extra length: one handle swing can need a long graceful band
 	var start_edge: RoadEdge = ctx.snap_edge(start_arm.edge_id)
 	var end_edge: RoadEdge = ctx.snap_edge(end_arm.edge_id)
+	var dot := face_tangent_dot(ctx, nid, start_arm, end_arm, curves)
 	if start_edge != null and end_edge != null and (start_edge.manual_curve or end_edge.manual_curve):
-		var dot := face_tangent_dot(ctx, nid, start_arm, end_arm, curves)
 		if dot <= 1.0:
 			delta = maxf(delta, clampf((1.0 + dot) * 0.5, 0.0, 1.0) * TRANSITION_ANGLE_K)
-	return clampf(maxf(delta * TRANSITION_WIDTH_K, TRANSITION_MIN), TRANSITION_MIN, TRANSITION_MAX)
+	var length := clampf(delta * TRANSITION_WIDTH_K, TRANSITION_MIN, TRANSITION_MAX)
+	if dot > -1.0 + TRANSITION_PARALLEL_EPS and dot < 1.0 - TRANSITION_PARALLEL_EPS:
+		# Clear the inside sidewalk miter before adding room for the rounded corner.
+		var outer_half_width := maxf(
+			start_arm.half_width + maxf(start_arm.sidewalk_left, start_arm.sidewalk_right),
+			end_arm.half_width + maxf(end_arm.sidewalk_left, end_arm.sidewalk_right))
+		var turn_factor := sqrt((1.0 + dot) / (1.0 - dot))
+		length = maxf(length, 2.0 * (outer_half_width + MeshContext.CORNER_RADIUS) * turn_factor)
+	return length
 
 
 # @AI:VAR constant aliases: every value is defined in context/mesh_context.gd only
@@ -189,3 +197,27 @@ const TRANSITION_WIDTH_K := MeshContext.TRANSITION_WIDTH_K
 const TRANSITION_EPS := MeshContext.TRANSITION_EPS
 const TRANSITION_ANGLE_K := MeshContext.TRANSITION_ANGLE_K
 const TRANSITION_PARALLEL_EPS := MeshContext.TRANSITION_PARALLEL_EPS
+
+
+# 与碰撞共用采样。保留原曲线节点，渐变段细分到 1 m，避免直线路段跳过短港湾。
+static func station_grid(edge: RoadEdge, curve: CurveSample, start: float, finish: float) -> PackedFloat64Array:
+	var cuts := PackedFloat64Array()
+	for s in curve.cum:
+		cuts.append(s)
+	for s in edge.station_breaks():
+		cuts.append(s)
+	cuts.append(finish)
+	cuts.sort()
+	var stations := PackedFloat64Array([start])
+	for cut in cuts:
+		if cut > finish:
+			break
+		if cut <= stations[-1] + 0.001:
+			continue
+		var previous := stations[-1]
+		var count := ceili((cut - previous) / 1.0)
+		for j in range(1, count + 1):
+			stations.append(lerpf(previous, cut, float(j) / count))
+	if stations.size() > 1:
+		stations[-1] = finish
+	return stations

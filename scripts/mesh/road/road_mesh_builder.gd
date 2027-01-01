@@ -48,7 +48,6 @@ const EDGE_LINE_MIN_CLEAR := MeshContext.EDGE_LINE_MIN_CLEAR
 const MIN_EDGE_OFFSET := MeshContext.MIN_EDGE_OFFSET
 const LINE_WIDTH := MeshContext.LINE_WIDTH
 const DOUBLE_LINE_CLEAR := MeshContext.DOUBLE_LINE_CLEAR
-const SOLID_STUB := MeshContext.SOLID_STUB
 const LANE_TINT_CLAMP := MeshContext.LANE_TINT_CLAMP
 const MIN_TINT_WIDTH := MeshContext.MIN_TINT_WIDTH
 const ARROW_STICKER_LIFT := MeshContext.ARROW_STICKER_LIFT
@@ -194,6 +193,7 @@ func _ready() -> void:
 # @AI:WHY explicit injection: every part receives its collaborators here, no part reaches back
 func setup(g: RoadGraph) -> void:
 	_ctx.graph = g
+	g.station_length_source = _live_station_length
 	_ctx.snap = null
 	_job.clear_scope()
 	_pipeline.ctx = _ctx
@@ -404,6 +404,15 @@ func is_sidewalk_dead_end(eid: int, at_b: bool) -> bool:
 
 # @AI:FN <=road_topology.gd:split_edge ; cached sample of the last rebuild
 # @AI:WHY fallback only runs for half edges created mid-surgery: cache is stale until flush
+func _live_station_length(eid: int) -> float:
+	var edge := _ctx.graph.edges[eid]
+	var info: Dictionary[int, NodeInfo] = {}
+	info[edge.a] = _query_entry(edge.a)
+	info[edge.b] = _query_entry(edge.b)
+	var curve := _sample_live_edge(eid, info)
+	return curve.total if curve != null else _ctx.graph.edge_length(eid)
+
+
 func get_edge_curve(eid: int) -> CurveSample:
 	var edge: RoadEdge = _ctx.graph.edges.get(eid) if _ctx.graph != null else null
 	if edge == null:
@@ -482,6 +491,49 @@ func get_junction_guide_points(nid: int) -> Array:
 # @AI:FN <=pick/presenter ; shared edge pick, height NAN follows the road surface
 func pick_edge_at(point: Vector3, max_dist: float, height := NAN) -> int:
 	return _ctx.pick_edge_at(point, max_dist, height)
+
+
+func pick_transition_node(point: Vector3, kind: RoadEdge.Kind) -> int:
+	var graph := _ctx.graph
+	var flat := PointUtil.point_to_xz(point)
+	var cell := Vector2i((flat / SectorGrid.BASE_CELL).floor())
+	var bucket := _ctx.sector_index.parts_in_cell(cell)
+	if graph == null or bucket == null:
+		return -1
+	var best := -1
+	var best_height := INF
+	for handle: int in bucket.parts:
+		if handle >> MeshChunkMath.PART_KIND_SHIFT != MeshContext.PART_NODE:
+			continue
+		var nid := handle ^ MeshChunkMath.part_handle(MeshContext.PART_NODE, 0)
+		if not graph.nodes.has(nid) or graph.degree(nid) != DEGREE_PASS_THROUGH or graph.is_junction_member(nid):
+			continue
+		if not graph.node_accepts_kind(nid, kind) or not has_prop_transition(nid):
+			continue
+		var height_gap := absf(graph.get_node_height(nid) - point.y)
+		if height_gap > RoadGraph.JUNCTION_HEIGHT_THRESHOLD or height_gap > best_height:
+			continue
+		var part: MeshSectorIndex.Placement = bucket.parts[handle]
+		var layer := LAYER_SIDEWALK if kind == RoadEdge.Kind.SIDEWALK else LAYER_ASPHALT
+		var surface: SurfaceBuilder = part.surfaces.get(layer)
+		if surface == null:
+			continue
+		var bounds := surface.bounds()
+		var footprint := Rect2(PointUtil.point_to_xz(bounds.position), PointUtil.point_to_xz(bounds.size))
+		if not footprint.has_point(flat):
+			continue
+		# The node lies off the visible centreline of a rounded transition.
+		# Pick its actual surface so nearby ground does not snap to the corner.
+		var triangles := surface.triangles()
+		var above := Vector3(point.x, bounds.end.y + 1.0, point.z)
+		for i in range(0, triangles.size(), 3):
+			if Geometry3D.ray_intersects_triangle(above, Vector3.DOWN,
+					triangles[i], triangles[i + 1], triangles[i + 2]) != null:
+				if height_gap < best_height or nid < best:
+					best = nid
+					best_height = height_gap
+				break
+	return best
 
 
 # @AI:FN <=main_base.gd drag mirror ; drag updates use the geometry pipeline's 60 Hz interval

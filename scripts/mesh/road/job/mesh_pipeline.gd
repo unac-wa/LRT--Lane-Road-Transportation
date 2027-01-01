@@ -64,7 +64,7 @@ func flush_selection() -> void:
 		# @AI:WHY no fallback collect: collect_node_info outside COLLECT rebuilds every node on the main thread
 		# @AI:CONSTRAINT a missing curve waits for the next rebuild, the selection layer skips this pass
 		if curve != null:
-			edge_paint.build_selection_ribbon(curve, ribbon)
+			edge_paint.build_selection_ribbon(curve, ribbon, ctx.graph.edges[ctx.selected_edge])
 	selection.upload(ribbon)
 
 

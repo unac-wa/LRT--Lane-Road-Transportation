@@ -8,7 +8,7 @@ extends RefCounted
 # @AI:INVARIANT constants are defined here only, every part aliases them with const
 # @AI:CONSTRAINT packed arrays are never forwarded through a getter: direct member access only
 # @AI:INVARIANT arm asphalt overlaps the junction by 1.2m; hull lift 0.004 covers the seam
-# @AI:INVARIANT degree-2 marking pads=0; dashed lines get 1.2m stubs only without a seam band
+# @AI:INVARIANT degree-2 marking pads=0; dashes share a centre at degree-2 nodes
 # @AI:INVARIANT left/right sidewalk widths are independent per edge
 # @AI:INVARIANT junction panel = one CCW loop(end faces + fillet arcs) filled by a single triangulate call
 # @AI:INVARIANT corner band inner points ARE the panel fillet arc points: zero seam
@@ -69,7 +69,6 @@ const MIN_EDGE_OFFSET := 0.5
 # @AI:SYNC paint/mesh_marking_rules.gd:LINE_WIDTH,DOUBLE_LINE_CLEAR ; the values are defined there only
 const LINE_WIDTH := MeshMarkingRules.LINE_WIDTH
 const DOUBLE_LINE_CLEAR := MeshMarkingRules.DOUBLE_LINE_CLEAR
-const SOLID_STUB := 1.2
 const LANE_TINT_CLAMP := 0.12
 const MIN_TINT_WIDTH := 0.1
 
@@ -161,6 +160,8 @@ const ZEBRA_EDGE_PAD := 0.3
 const CROSSWALK_PAD_MARGIN := MeshMarkingRules.CROSSWALK_PAD_MARGIN
 const STOP_LINE_GAP := MeshMarkingRules.STOP_LINE_GAP
 const STOP_LINE_WIDTH := 0.35
+# @AI:VAR stop line lift: stop line sits above arrow stickers and custom lines, below highlights
+const STOP_LINE_LIFT := 0.008
 const CROSSWALK_LINE_WIDTH := 0.45
 
 # @AI:VAR hard stop for dash/zebra loops: degenerate geometry must never spin forever
@@ -674,32 +675,6 @@ func marking_span(curve: CurveSample, edge: RoadEdge) -> Vector2:
 	return Vector2(s0, s1)
 
 
-# @AI:FN <=_draw_transition_mark ; dash metres already elapsed when the road reaches the node face
-# @AI:INVARIANT matches draw_dashed_boundary: dashes begin at s0 + zone_a, face sits one pad past s1
-# @AI:WHY continuation: a seam must start in the same dash/gap phase as the road it extends
-func road_dash_advance(edge: RoadEdge, edge_id: int, at_a: bool, slot: int) -> float:
-	var curve: CurveSample = edge_curves.get(edge_id)
-	if curve == null:
-		return 0.0
-	var span := marking_span(curve, edge)
-	var deg_a := snap_degree(curve.a)
-	var zone_a := 0.0
-	if slot > 0:
-		zone_a = MeshMarkingRules.stop_solid_zone(deg_a, boundary_approach(edge, slot, false), edge.stop_solid, span.y - span.x)
-	var dash_from := span.x + zone_a
-	if at_a:
-		return curve.trim_a - dash_from
-	return curve.total - curve.trim_b - dash_from
-
-
-# @AI:FN <=_build_edge_markings ; true when this node paints a seam band over the joint
-# @AI:WHY the band repaints the joint in phase: a solid stub there would break the gap
-func seam_has_transition(info: Dictionary[int, NodeInfo], nid: int) -> bool:
-	var node: NodeInfo = info.get(nid)
-	return node != null and node.transition_length > 0.0
-
-
-
 # @AI:BLOCK tags=marking.style,palette,form,slot
 # @AI:FN <=_paint_marking, stop lines, transitions ; colour index -> paint builder
 # @AI:FN <=markings/crosswalk/custom paint ; colour -> shared layer builder
@@ -745,23 +720,18 @@ func boundary_approach(edge: RoadEdge, lane_index: int, at_b: bool) -> bool:
 	return false
 
 
-# @AI:FN <=_paint_marking ; dashed boundary with approach zones + node stubs
-func draw_dashed_boundary(boundary: float, s0: float, s1: float, curve: CurveSample, painter: SurfaceBuilder, width: float, dash_len: float, dash_period: float, a_deg: int, b_deg: int, solid_len: float, approach_a: bool, approach_b: bool, seam_a := false, seam_b := false) -> void:
+# @AI:FN <=_paint_marking ; dashed boundary with approach zones
+func draw_dashed_boundary(boundary: float, s0: float, s1: float, curve: CurveSample, painter: SurfaceBuilder, width: float, dash_len: float, dash_period: float, a_deg: int, b_deg: int, solid_len: float, approach_a: bool, approach_b: bool) -> void:
 	var zone_a := MeshMarkingRules.stop_solid_zone(a_deg, approach_a, solid_len, s1 - s0)
 	var zone_b := MeshMarkingRules.stop_solid_zone(b_deg, approach_b, solid_len, s1 - s0)
 	var dash_from := s0 + zone_a
 	var dash_to := s1 - zone_b
 	if dash_to - dash_from > MIN_MARKING_SEGMENT:
-		draw_offset_line(boundary, dash_from, dash_to, curve, painter, width, true, dash_len, dash_period)
+		draw_offset_line(boundary, dash_from, dash_to, curve, painter, width, true, dash_len, dash_period, PackedVector3Array(), PackedFloat64Array(), a_deg, b_deg)
 	if zone_a > MIN_MARKING_SEGMENT:
 		draw_offset_line(boundary, s0, s0 + zone_a, curve, painter, width, false, 0.0, 0.0)
 	if zone_b > MIN_MARKING_SEGMENT:
 		draw_offset_line(boundary, s1 - zone_b, s1, curve, painter, width, false, 0.0, 0.0)
-	# @AI:WHY solid stubs hide the dash-phase reset at node joints, but a seam band repaints it
-	if a_deg == DEGREE_PASS_THROUGH and not seam_a:
-		draw_offset_line(boundary, s0, minf(s1, s0 + SOLID_STUB), curve, painter, width, false, 0.0, 0.0)
-	if b_deg == DEGREE_PASS_THROUGH and not seam_b:
-		draw_offset_line(boundary, maxf(s0, s1 - SOLID_STUB), s1, curve, painter, width, false, 0.0, 0.0)
 
 
 # @AI:FN <=_build_edge_markings ; offset polyline + solid/dashed dispatch
@@ -775,13 +745,15 @@ func draw_offset_line(
 	width: float, 
 	dashed: bool, dash_len: float, dash_period: float, 
 	clipped := PackedVector3Array(), 
-	offsets := PackedFloat64Array()
+	offsets := PackedFloat64Array(), a_deg := 0, b_deg := 0
 ) -> void:
 	var line_points := marking_points(offset, s0, s1, curve, clipped, offsets)
 	if line_points.size() < 2:
 		return
 	if dashed and dash_len > 0.0:
-		MeshRibbon.draw_dashed_polyline(builder, line_points, width, dash_len, dash_period)
+		var layout := MeshRibbon.dash_layout(MeshRibbon.polyline_length(line_points), dash_len, dash_period,
+			a_deg == DEGREE_PASS_THROUGH, b_deg == DEGREE_PASS_THROUGH, curve.trim_a, curve.trim_b)
+		MeshRibbon.draw_dashed_polyline(builder, line_points, width, dash_len, layout.y, MARK_Y, layout.x)
 	else:
 		MeshRibbon.draw_solid_polyline(builder, line_points, width)
 

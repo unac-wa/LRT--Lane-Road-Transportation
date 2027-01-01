@@ -92,7 +92,7 @@ static func _paint_sidewalks(p: RampPlan, surface: RampSurface, sidewalk: Surfac
 
 
 # @AI:FN <=_paint_sidewalks ; derive the curb from the same boundary drawn by the asphalt
-static func _loft_outer_sidewalk(inner: PackedVector3Array, start_outer: Vector3, end_outer: Vector3, sidewalk: SurfaceBuilder) -> void:
+static func outer_sidewalk(inner: PackedVector3Array, start_outer: Vector3, end_outer: Vector3) -> PackedVector3Array:
 	var last := inner.size() - 1
 	var start_offset := start_outer - inner[0]
 	var end_offset := end_outer - inner[last]
@@ -107,6 +107,12 @@ static func _loft_outer_sidewalk(inner: PackedVector3Array, start_outer: Vector3
 		if lateral.dot(outward) < 0.0:
 			lateral = -lateral
 		outer[i] = inner[i] + lateral * lerpf(start_offset.length(), end_offset.length(), u)
+	return outer
+
+
+static func _loft_outer_sidewalk(inner: PackedVector3Array, start_outer: Vector3, end_outer: Vector3, sidewalk: SurfaceBuilder) -> void:
+	var last := inner.size() - 1
+	var outer := outer_sidewalk(inner, start_outer, end_outer)
 	var outline := MeshRibbon.sidewalk_outline(inner, outer)
 	var polygon := PackedVector2Array()
 	for point in outline:

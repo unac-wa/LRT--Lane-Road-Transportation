@@ -35,7 +35,8 @@ static func _draw_wait_area(path: JunctionPath.Wait, width: float, white: Surfac
 	var half := width * 0.5 - LINE_WIDTH
 	var stop := path.pose_at(path.stop)
 	var right := stop.basis.z * half
-	MeshRibbon.marking_quad(white, stop.origin - right, stop.origin + right, MeshContext.STOP_LINE_WIDTH, MARK_Y)
+	# @AI:WHY lift above MARK_Y: stop line always covers every other marking, no z-fighting
+	MeshRibbon.marking_quad(white, stop.origin - right, stop.origin + right, MeshContext.STOP_LINE_WIDTH, MARK_Y + MeshContext.STOP_LINE_LIFT)
 	var shape := MeshMarkingRules.dash_shape(RoadEdge.MarkingForm.DASH_1_1)
 	var rail_end := path.stop - MeshContext.STOP_LINE_WIDTH * 0.5
 	for side in [-half, half]:

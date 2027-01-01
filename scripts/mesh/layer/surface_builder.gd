@@ -276,9 +276,61 @@ func build_into(mesh: ArrayMesh, material: Material) -> void:
 	_arrays[Mesh.ARRAY_VERTEX] = _verts
 	_arrays[Mesh.ARRAY_NORMAL] = _normals
 	_arrays[Mesh.ARRAY_TEX_UV] = _uvs
+	_arrays[Mesh.ARRAY_TEX_UV2] = null
+	if material != null and material.next_pass != null and material.next_pass.has_meta(&"expand_band"):
+		_build_contact_channels()
 	if not _colors.is_empty():
 		_fill_colors()
 		_arrays[Mesh.ARRAY_COLOR] = _colors
 	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, _arrays)
 	if material != null:
 		mesh.surface_set_material(0, material)
+
+
+# Pair coincident edges so neither triangle diagonals nor ribbon seams get shadows.
+# UV2 holds the outward miter. RGB carries one barycentric coordinate per exposed
+# edge, or a constant one for interior edges. Only paint uses these channels.
+func _build_contact_channels() -> void:
+	var ids: Dictionary[Vector3, int] = {}
+	var corners := PackedInt32Array()
+	var edges: Dictionary[Vector2i, int] = {}
+	var outward := PackedVector2Array()
+	var masks := PackedColorArray()
+	outward.resize(_verts.size())
+	masks.resize(_verts.size())
+	masks.fill(Color.WHITE)
+	for p in _verts:
+		if not ids.has(p):
+			ids[p] = ids.size()
+		corners.append(ids[p])
+	for i in range(0, _verts.size(), 3):
+		for j in 3:
+			var a := corners[i + (j + 1) % 3]
+			var b := corners[i + (j + 2) % 3]
+			var key := Vector2i(mini(a, b), maxi(a, b))
+			edges[key] = -1 if edges.has(key) else i + j
+	for opposite in edges.values():
+		if opposite < 0:
+			continue
+		var channel: int = opposite % 3
+		var base: int = opposite - channel
+		var a := base + (channel + 1) % 3
+		var b := base + (channel + 2) % 3
+		var delta := _verts[b] - _verts[a]
+		var normal := Vector2(delta.z, -delta.x).normalized()
+		var inside := _verts[opposite] - _verts[a]
+		if normal.dot(Vector2(inside.x, inside.z)) > 0.0:
+			normal = -normal
+		for k in [a, b]:
+			outward[corners[k]] += normal
+			var mask := masks[k]
+			mask[channel] = 0.0
+			masks[k] = mask
+	var vectors := PackedVector2Array()
+	vectors.resize(_verts.size())
+	for i in _verts.size():
+		var m := outward[corners[i]]
+		# Two unit normals at a corner. Limit the join on sharp tips.
+		vectors[i] = m * (2.0 / maxf(m.length_squared(), 1.0))
+	_arrays[Mesh.ARRAY_TEX_UV2] = vectors
+	_arrays[Mesh.ARRAY_COLOR] = masks

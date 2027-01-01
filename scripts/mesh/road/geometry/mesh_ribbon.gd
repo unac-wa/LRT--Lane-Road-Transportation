@@ -8,7 +8,7 @@ class_name MeshRibbon
 
 # @AI:VAR paint height + ring tolerance + dash walk guard: context/mesh_context.gd aliases these
 # @AI:SYNC context/mesh_context.gd:MARK_Y,MIN_CAP_LENGTH,DASH_LOOP_LIMIT
-const MARK_Y := 0.06
+const MARK_Y := 0.042
 const MIN_CAP_LENGTH := 0.02
 const DASH_LOOP_LIMIT := 4096
 
@@ -36,6 +36,30 @@ static func offset_points(points: PackedVector3Array, offset: float, start_dir: 
 		var shift := offset + shift_table[i]
 		result.append(p + RoadGeometry.lateral(dir.normalized()) * shift)
 	return result
+
+
+# A degree-two node is the centre of a dash, independent of edge direction.
+# Return phase and period. For two constrained ends distribute the residual
+# over the gaps only, keeping the painted length fixed.
+static func dash_layout(length: float, dash: float, period: float, start: bool, finish: bool, trim_a: float, trim_b: float) -> Vector2:
+	if not start and not finish:
+		return Vector2(0.0, period)
+	var phase := dash * 0.5 + trim_a
+	var end_phase := dash * 0.5 - trim_b
+	if not start:
+		phase = end_phase - length
+	elif finish and period > dash:
+		phase = fposmod(phase, period)
+		end_phase = fposmod(end_phase, period)
+		if phase > dash:
+			phase -= period
+		var span := length + phase - end_phase
+		var cycles := roundi(span / period)
+		if cycles > 0:
+			var fitted := span / cycles
+			if fitted > maxf(dash - minf(phase, 0.0), end_phase):
+				period = fitted
+	return Vector2(phase, period)
 
 
 # @AI:FN <=context/mesh_context.gd:_draw_offset_line, paint/mesh_marks.gd:_draw_crosswalk_form, paint/mesh_marks.gd:_draw_transition_mark ; solid path

@@ -39,12 +39,13 @@ const NODE_SEED_BAND_STRIDE := 131
 const TRANSITION_BAND_PAIRS := 2
 
 # @AI:VAR per instance variety: scale and tint derive from the tree origin, so a rebuild keeps them
-const INSTANCE_SCALE_MIN := 0.94
-const INSTANCE_SCALE_MAX := 1.06
-const INSTANCE_TINT_MIN := 0.88
-const INSTANCE_TINT_MAX := 1.05
+const INSTANCE_SCALE_MIN := 0.9
+const INSTANCE_SCALE_MAX := 1.1
+const INSTANCE_TINT_MIN := 0.9
+const INSTANCE_TINT_MAX := 1.1
 const TINT_SALT_SCALE := 17.0
 const TINT_SALT_COLOR := 53.0
+const TINT_SALT_HUE := 71.0
 
 
 # @AI:FN <=sidewalk_prop_builder._collect_props ; both sidewalk sides, empty when unusable
@@ -88,14 +89,15 @@ func supports_lod(_species: int) -> bool:
 func instance_scale(species: int, _lod: int, origin: Vector3) -> float:
 	var variation := _hash01(origin, TINT_SALT_SCALE)
 	if PropMeshFactory.resolve_species(species) != PropSideSettings.Species.BROADLEAF:
-		return lerpf(0.9, 1.1, variation)
+		return lerpf(0.86, 1.14, variation)
 	return lerpf(INSTANCE_SCALE_MIN, INSTANCE_SCALE_MAX, variation)
 
 
-# @AI:FN <=sidewalk_prop_builder._upload_bucket ; brightness and a slight hue shift per tree
+# @AI:FN <=sidewalk_prop_builder._upload_bucket ; brightness +-10% and a slight yellow/green hue shift per tree
 func instance_tint(_species: int, origin: Vector3) -> Color:
 	var brightness := lerpf(INSTANCE_TINT_MIN, INSTANCE_TINT_MAX, _hash01(origin, TINT_SALT_COLOR))
-	return Color(brightness * 0.98, brightness, brightness * 0.96)
+	var hue := lerpf(-1.0, 1.0, _hash01(origin, TINT_SALT_HUE))
+	return Color(brightness * (0.98 + 0.06 * hue), brightness, brightness * (0.96 - 0.06 * hue))
 
 
 # @AI:FN <=instance_scale, instance_tint ; stable pseudo random in [0,1) from the world position
@@ -249,7 +251,7 @@ func _collect(context: PropContext, result: Array[SidewalkProp], sign: float, sw
 		var lat := RoadMeshGeometry.face_lateral(curve, s)
 		var t := clampf(lateral_offset + rng.randf_range(-lateral_range, lateral_range), MIN_CLEARANCE, sw - MIN_CLEARANCE)
 		seg_hint = RoadGeometry.station_index_from(curve.cum, s, seg_hint)
-		var pos := RoadGeometry.point_at_station_from(curve, s, seg_hint) + lat * (curve.offset_at(s) + (curve.half_width + t) * sign)
+		var pos := RoadGeometry.point_at_station_from(curve, s, seg_hint) + lat * (curve.offset_at(s) + (curve.half_width + context.edge.bay_width(int(sign), s) + t) * sign)
 		pos = RoadGeometry.at_height(pos, SIDEWALK_TOP_Y)
 		# @AI:BOUNDARY a NaN station skips the tree; the loop still advances
 		if pos.is_finite():

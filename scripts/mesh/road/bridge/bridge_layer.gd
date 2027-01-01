@@ -16,6 +16,7 @@ func setup(context: MeshContext) -> void:
 	_ctx = context
 	_concrete.albedo_color = Color("a3a098")
 	_concrete.roughness = 0.92
+	_concrete.vertex_color_use_as_albedo = true
 
 
 func _curve(eid: int) -> CurveSample:
@@ -74,7 +75,8 @@ func publish(job: MeshJob) -> void:
 					nodes.append(rep)
 	for nid in nodes:
 		var parts: Dictionary = _ctx.parts.node_parts.get(nid, {})
-		_replace(_panels, nid, DeckPanel.build(parts, _concrete))
+		var node: NodeInfo = _ctx.info_cache.info.get(nid)
+		_replace(_panels, nid, DeckPanel.build(parts, _concrete, node))
 
 
 func _replace(table: Dictionary[int, Node3D], key: int, child: Node3D) -> void:

@@ -31,7 +31,7 @@ static func marking_pad(deg: int, band: float) -> float:
 	return 0.0
 
 
-# @AI:FN <=context/mesh_context.gd:_draw_dashed_boundary, _road_dash_advance ; approach solid length in metres, 0 disables the zone
+# @AI:FN <=context/mesh_context.gd:draw_dashed_boundary ; approach solid length in metres, 0 disables the zone
 # @AI:WHY lane direction replaces the old half test: asymmetric roads broke it
 # @AI:INVARIANT needs deg>=3 and an approaching lane on this boundary
 static func stop_solid_zone(deg: int, approach: bool, length: float, span: float) -> float:

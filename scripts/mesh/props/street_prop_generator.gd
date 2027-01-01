@@ -93,7 +93,7 @@ func _side(ctx: PropContext, side: float, width: float, result: Array[SidewalkPr
 		count = mini(count, MAX_STATIONS)
 		for i in count:
 			var station := first + i * spacing
-			if not _place(curve, station, side, model, 0.38, result, height / (6.0 if local else 9.0)):
+			if not _place(ctx, station, side, model, 0.38, result, height / (6.0 if local else 9.0)):
 				continue
 			occupied.append(station)
 			var approach := (i == 0 and side > 0 and ctx.crossing_a) or (i == count - 1 and side < 0 and ctx.crossing_b)
@@ -110,13 +110,13 @@ func _side(ctx: PropContext, side: float, width: float, result: Array[SidewalkPr
 		var direction := 1.0 if at_start else -1.0
 		if width >= 2.5:
 			for gap in [1.9, 3.3]:
-				_accessory(curve, origin + direction * gap, side, Model.BOLLARD, occupied, result)
+				_accessory(ctx, origin + direction * gap, side, Model.BOLLARD, occupied, result)
 		if span >= 27.0 and at_start == (side > 0):
 			for gap in [6.5, 8.5, 10.5]:
-				if _accessory(curve, origin + direction * gap, side, Model.BIN, occupied, result):
+				if _accessory(ctx, origin + direction * gap, side, Model.BIN, occupied, result):
 					break
 	if width >= 2.65 and span >= 39.0 and (ctx.edge_id + int(side > 0)) % 3 == 0:
-		_accessory(curve, start + 13.5, side, Model.CABINET, occupied, result)
+		_accessory(ctx, start + 13.5, side, Model.CABINET, occupied, result)
 
 
 # +X is east, +Z south. Keep the lettering upright on both faces, independent
@@ -136,24 +136,25 @@ func _attach_plate(mast: Transform3D, result: Array[SidewalkProp]) -> void:
 	result.append(plate)
 
 
-func _accessory(curve: CurveSample, station: float, side: float, model: int, occupied: PackedFloat32Array, result: Array[SidewalkProp]) -> bool:
+func _accessory(ctx: PropContext, station: float, side: float, model: int, occupied: PackedFloat32Array, result: Array[SidewalkProp]) -> bool:
 	for other in occupied:
 		if absf(other - station) < 1.25:
 			return false
 	var offset := 0.28 if model == Model.BOLLARD else 0.52
-	if _place(curve, station, side, model, offset, result):
+	if _place(ctx, station, side, model, offset, result):
 		occupied.append(station)
 		return true
 	return false
 
 
-func _place(curve: CurveSample, station: float, side: float, model: int, offset: float, result: Array[SidewalkProp], height_scale := 1.0) -> bool:
+func _place(ctx: PropContext, station: float, side: float, model: int, offset: float, result: Array[SidewalkProp], height_scale := 1.0) -> bool:
+	var curve := ctx.curve
 	var index := RoadGeometry.station_index_from(curve.cum, station, 0)
 	var center := RoadGeometry.point_at_station_from(curve, station, index)
 	if model >= Model.BIN and center.y >= RoadBridgePlan.START_HEIGHT:
 		return false
 	var lateral := RoadMeshGeometry.face_lateral(curve, station)
-	var pos := center + lateral * (curve.offset_at(station) + side * (curve.half_width + offset))
+	var pos := center + lateral * (curve.offset_at(station) + side * (curve.half_width + ctx.edge.bay_width(int(side), station) + offset))
 	var front := lateral * side * (-1.0 if model < Model.BIN else 1.0)
 	if not pos.is_finite() or front.length_squared() < 0.5:
 		return false

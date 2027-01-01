@@ -3,9 +3,10 @@ extends RefCounted
 # 补片含导流区和宽度渐变。沿已发布的车行道、人行道三角形生成底板，
 # 两个面共用的内部边不生成侧壁。
 const Plan := preload("res://scripts/mesh/road/bridge/bridge_plan.gd")
+const Parapet := preload("res://scripts/mesh/road/bridge/bridge_parapet.gd")
 
 
-static func build(parts: Dictionary, concrete: Material) -> MeshInstance3D:
+static func build(parts: Dictionary, concrete: Material, node: NodeInfo = null) -> MeshInstance3D:
 	var asphalt: SurfaceBuilder = parts.get(MeshContext.LAYER_ASPHALT)
 	if asphalt == null or asphalt.bounds().end.y < Plan.START_HEIGHT + MeshContext.ROAD_Y:
 		return null
@@ -40,6 +41,8 @@ static func build(parts: Dictionary, concrete: Material) -> MeshInstance3D:
 	for pair: Array in rim.values():
 		var delta: Vector3 = pair[1] - pair[0]
 		shell.add_wall(pair[0], pair[1], Plan.DECK_DEPTH - 0.006, Vector3.UP.cross(delta).normalized())
+	if node != null and node.ramp and node.ramp_plan != null and node.ramp_plan.valid:
+		Parapet.append_ramp(shell, node.ramp_plan, Plan.START_HEIGHT)
 	var result := MeshInstance3D.new()
 	result.mesh = shell.build(concrete)
 	return result

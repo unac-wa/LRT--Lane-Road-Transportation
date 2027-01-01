@@ -12,7 +12,7 @@ extends RefCounted
 # @AI:VAR frozen config defaults when JunctionConfig has no ramp key yet
 const DEFAULT_GORE_MIN_WIDTH := 0.5
 const DEFAULT_GORE_LINE_WIDTH := 0.45
-const DEFAULT_GORE_LINE_PITCH := 1.45
+const DEFAULT_GORE_LINE_PITCH := 1.90
 const MIN_PORT_TRIM := 0.5
 const MIN_WIDTH := 0.05
 const MIN_PATCH_LENGTH := 1.0

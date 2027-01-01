@@ -91,13 +91,13 @@ func from_node(node: NodeInfo, nid: int) -> void:
 # @AI:FN <=road_mesh_builder._validate_parts, _measure_feature ; geometry summary of one surface
 # @AI:WHY measured, not authored: the record must describe what the mesh actually contains
 func measure(surface: SurfaceBuilder) -> void:
-	triangle_count = surface.vertices().size() / 3
+	var verts := surface.triangles()
+	triangle_count = verts.size() / 3
 	height_min = 0.0
 	height_max = 0.0
 	surface_area = 0.0
 	if triangle_count <= 0:
 		return
-	var verts := surface.vertices()
 	var first := true
 	for i in range(0, verts.size(), 3):
 		var a := verts[i]

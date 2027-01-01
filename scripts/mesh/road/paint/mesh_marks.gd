@@ -260,7 +260,10 @@ func _build_median_band(left_points: PackedVector3Array, right_points: PackedVec
 # @AI:INVARIANT mirrors _build_edge_markings: every road line is painted here
 # @AI:WHY pair by face fraction: raw offsets belong to two different road widths
 # @AI:HAZARD strict slot pairing alone dropped lines on lane count, offset and width changes
-func build_transition_markings(nid: int, start_arm: ArmInfo, end_arm: ArmInfo, left_points: PackedVector3Array, right_points: PackedVector3Array, white: SurfaceBuilder, yellow: SurfaceBuilder, orange: SurfaceBuilder, sink: PaintSink) -> void:
+func build_transition_markings(nid: int, node: NodeInfo, left_points: PackedVector3Array, right_points: PackedVector3Array, white: SurfaceBuilder, yellow: SurfaceBuilder, orange: SurfaceBuilder, sink: PaintSink) -> void:
+	var start_arm := node.arms[0]
+	var end_arm := node.arms[1]
+	var trims := Vector2(node.get_trim(start_arm.edge_id), node.get_trim(end_arm.edge_id))
 	var painters: Dictionary[int, SurfaceBuilder] = {
 		RoadEdge.MarkingColor.WHITE: white,
 		RoadEdge.MarkingColor.YELLOW: yellow,
@@ -283,7 +286,8 @@ func build_transition_markings(nid: int, start_arm: ArmInfo, end_arm: ArmInfo, l
 		var override := ctx.snap_transition_form(nid, from_spec.edge, from_spec.slot, to_spec.edge, to_spec.slot)
 		var override_color := ctx.snap_transition_color(nid, from_spec.edge, from_spec.slot, to_spec.edge, to_spec.slot)
 		var override_pattern := ctx.snap_transition_pattern(nid, from_spec.edge, from_spec.slot, to_spec.edge, to_spec.slot)
-		_draw_transition_mark(nid, left_points, right_points, from_spec, to_spec, painters, override, override_color, override_pattern, sink)
+		var branch: SeamSpec = pairing.get("branch")
+		_draw_transition_mark(nid, trims, left_points, right_points, from_spec, to_spec, painters, override, override_color, override_pattern, sink, branch)
 
 
 # @AI:FN <=_build_transition_markings ; slot pairing first, face fraction fallback for leftovers
@@ -305,7 +309,7 @@ func pair_specs(start_specs: Array[SeamSpec], end_specs: Array[SeamSpec]) -> Arr
 			if spec.pair != other_spec.pair:
 				continue
 			var delta := absf(spec.f - other_spec.f)
-			if delta < best_delta:
+			if delta < best_delta or (best < 0 and spec.slot > 0 and other_spec.slot > 0):
 				best_delta = delta
 				best = j
 		if best < 0:
@@ -321,8 +325,9 @@ func pair_specs(start_specs: Array[SeamSpec], end_specs: Array[SeamSpec]) -> Arr
 		var j := _nearest_face_spec(start_specs[i], end_specs)
 		if j < 0:
 			continue
+		var branch: SeamSpec = start_specs[i] if taken_end.has(j) else null
 		taken_end[j] = true
-		matches.append({"from": start_specs[i], "to": end_specs[j]})
+		matches.append({"from": start_specs[i], "to": end_specs[j], "branch": branch})
 	# @AI:VAR fallback 2: added lanes grow out of the nearest near line
 	for j in end_specs.size():
 		if taken_end.has(j):
@@ -330,7 +335,7 @@ func pair_specs(start_specs: Array[SeamSpec], end_specs: Array[SeamSpec]) -> Arr
 		var i := _nearest_face_spec(end_specs[j], start_specs)
 		if i < 0:
 			continue
-		matches.append({"from": start_specs[i], "to": end_specs[j]})
+		matches.append({"from": start_specs[i], "to": end_specs[j], "branch": end_specs[j]})
 	return matches
 
 
@@ -418,10 +423,20 @@ func arm_marking_specs(arm: ArmInfo, band_sign: float) -> Array[SeamSpec]:
 
 # @AI:FN <=_arm_marking_specs ; form rows -> seam fractions, drop paint outside the band
 # @AI:INVARIANT frame = arm-space offset: b-end arms mirror the a->b lane frame
-# @AI:VAR key = slot * 8 + row: strands of one slot never cross; centre pair shares -1 - row
+# Keep row indices distinct within each physical boundary.
 func _add_slot_specs(specs: Array[SeamSpec], edge: RoadEdge, arm: ArmInfo, band_sign: float, slot: int, offset: float, width: float, auto_form: int, auto_color: int, auto_pattern: int) -> void:
 	var color := ctx.slot_color(edge, slot, auto_color)
 	var pattern := edge.get_marking_pattern(slot)
+	var key := slot
+	# A lane inserted before the centre renumbers every slot beyond it.
+	# Match by physical side and ordinal from the centre, retaining real slots for overrides.
+	if slot > 0:
+		for centre in range(1, edge.lane_group.lanes.size()):
+			if ctx.boundary_is_centre(edge, centre):
+				var side := band_sign * (1.0 if arm.at_a else -1.0)
+				var rank := slot - centre
+				key = 2 * absi(rank) + int(rank * side > 0.0)
+				break
 	var rows := MeshMarkingRules.form_rows(edge.get_marking_form(slot), offset, width, auto_form, color, pattern, auto_pattern)
 	for i in rows.size():
 		var row := rows[i]
@@ -436,7 +451,7 @@ func _add_slot_specs(specs: Array[SeamSpec], edge: RoadEdge, arm: ArmInfo, band_
 		spec.color = row.color
 		spec.dash_len = row.dash_len
 		spec.dash_period = row.dash_period
-		spec.pair = (CENTRE_MARK_PAIR - i) if is_centre else slot * 8 + i
+		spec.pair = (CENTRE_MARK_PAIR - i) if is_centre else key * 8 + i
 		spec.group = CENTRE_MARK_PAIR if is_centre else slot
 		spec.edge = arm.edge_id
 		spec.slot = slot
@@ -501,13 +516,15 @@ func _append_anchor_spec(specs: Array[SeamSpec], arm: ArmInfo, band_sign: float,
 # @AI:FN <=_build_transition_markings ; one line gliding from one face fraction to the other
 # @AI:WHY dashed if either side is dashed: the shorter band must not turn paint solid
 # @AI:INVARIANT override AUTO follows both roads; any other form paints this seam alone
-func _draw_transition_mark(nid: int, left_points: PackedVector3Array, right_points: PackedVector3Array, from: SeamSpec, to: SeamSpec, painters: Dictionary[int, SurfaceBuilder], override: int, override_color: int, override_pattern: int, sink: PaintSink) -> void:
+func _draw_transition_mark(nid: int, trims: Vector2, left_points: PackedVector3Array, right_points: PackedVector3Array, from: SeamSpec, to: SeamSpec, painters: Dictionary[int, SurfaceBuilder], override: int, override_color: int, override_pattern: int, sink: PaintSink, branch: SeamSpec) -> void:
 	# @AI:WHY deleted seam: no paint record, so hover/click cannot revive an invisible line
 	if override == RoadEdge.MarkingForm.NONE:
 		return
 	var auto_color := from.color
 	if auto_color == RoadEdge.MarkingColor.WHITE:
 		auto_color = to.color
+	if branch != null:
+		auto_color = branch.color
 	if override_color != RoadEdge.MarkingColor.AUTO:
 		auto_color = override_color
 	var width := maxf(from.width, to.width)
@@ -516,17 +533,12 @@ func _draw_transition_mark(nid: int, left_points: PackedVector3Array, right_poin
 	if dash_len <= 0.0:
 		dash_len = to.dash_len
 		dash_period = to.dash_period
+	if branch != null:
+		width = branch.width
+		dash_len = branch.dash_len
+		dash_period = branch.dash_period
 	var f0 := from.f
 	var f1 := to.f
-	# @AI:VAR seam dash continues the start road's phase, always with the standard spec
-	var phase_advance := 0.0
-	var phase_sign := 1.0
-	var from_edge: RoadEdge = ctx.snap_edge(from.edge)
-	if from_edge != null:
-		var from_at_a := from.at_a
-		phase_advance = ctx.road_dash_advance(from_edge, from.edge, from_at_a, from.slot)
-		# @AI:WHY A-end seams run against the road: their phase must wind backwards
-		phase_sign = -1.0 if from_at_a else 1.0
 	# @AI:WHY cache before drawing: hovering and clicking need the polyline, its bounds and both slots
 	var band := MeshRibbon.transition_band_points(left_points, right_points, f0, f1, 0.0)
 	sink.transition_paints.append({
@@ -547,29 +559,39 @@ func _draw_transition_mark(nid: int, left_points: PackedVector3Array, right_poin
 			var painter := ctx.paint_builder(painters, row.color)
 			var points := MeshRibbon.transition_band_points(left_points, right_points, f0, f1, row.offset)
 			if row.dash_len > 0.0:
-				_draw_transition_dashes(painter, points, row.width, row.dash_len, row.dash_period, phase_advance, phase_sign)
+				_draw_transition_dashes(painter, trims, points, row.width, row.dash_len, row.dash_period)
 			else:
 				MeshRibbon.draw_solid_polyline(painter, points, row.width)
 		return
 	# @AI:WHY AUTO draws per paired row: patterns already expanded into separate strands
 	var painter := ctx.paint_builder(painters, auto_color)
 	if dash_len > 0.0:
-		_draw_transition_dashes(painter, band, width, dash_len, dash_period, phase_advance, phase_sign)
+		# Different patterns meet at the shared dash centre. Each face continues
+		# its own road, even when the order of the arms is reversed.
+		if branch == null and from.dash_len > 0.0 and to.dash_len > 0.0 and trims.x + trims.y > RoadGeometry.EPS \
+				and (from.dash_len != to.dash_len or from.dash_period != to.dash_period):
+			var length := MeshRibbon.polyline_length(band)
+			var split := length * trims.x / (trims.x + trims.y)
+			var first := RoadGeometry.clip_polyline(band, 0.0, split)
+			var last := RoadGeometry.clip_polyline(band, split, length)
+			_draw_transition_dashes(painter, Vector2(trims.x, 0.0), first, width, from.dash_len, from.dash_period)
+			_draw_transition_dashes(painter, Vector2(0.0, trims.y), last, width, to.dash_len, to.dash_period)
+			return
+		_draw_transition_dashes(painter, trims, band, width, dash_len, dash_period)
 		return
 	MeshRibbon.draw_solid_polyline(painter, band, width)
 
 
-# @AI:FN <=_draw_transition_mark ; dashed seam in the start road's own phase, direction included
-# @AI:INVARIANT the dash spec is never rescaled: a 2-4 line keeps 2 m segments and 4 m gaps
-# @AI:WHY no gap flex: re-phasing the whole band on every slide step made segments pop in and out
-# @AI:WHY reverse the run when it opposes the road: forward-only dashes keep the pattern in step
-func _draw_transition_dashes(painter: SurfaceBuilder, points: PackedVector3Array, width: float, dash_len: float, dash_period: float, advance: float, sign: float) -> void:
-	if sign >= 0.0:
-		MeshRibbon.draw_dashed_polyline(painter, points, width, dash_len, dash_period, MARK_Y, advance)
+# Use the same node-relative station as both roads. A one-sided slide moves
+# the strip midpoint, not the node. Map station metres onto the curved stripe.
+func _draw_transition_dashes(painter: SurfaceBuilder, trims: Vector2, points: PackedVector3Array, width: float, dash_len: float, dash_period: float) -> void:
+	var span := trims.x + trims.y
+	var length := MeshRibbon.polyline_length(points)
+	if length < RoadGeometry.EPS:
 		return
-	var draw_points := points.duplicate()
-	draw_points.reverse()
-	MeshRibbon.draw_dashed_polyline(painter, draw_points, width, dash_len, dash_period, MARK_Y, advance - MeshRibbon.polyline_length(points))
+	var scale := length / span if span > RoadGeometry.EPS else 1.0
+	var phase := dash_len * 0.5 - trims.x
+	MeshRibbon.draw_dashed_polyline(painter, points, width, dash_len * scale, dash_period * scale, MARK_Y, phase * scale)
 
 
 # @AI:BLOCK tags=anchor,cache
@@ -1034,7 +1056,10 @@ func _build_lane_highlight(edge: RoadEdge, curve: CurveSample, index: int, build
 	var lane_end := clampf(cursor + lane_group.lanes[index].width, -half + LANE_TINT_CLAMP, half - LANE_TINT_CLAMP)
 	if lane_end - lane_start < MIN_TINT_WIDTH:
 		return
-	ctx.build_lane_tint(lane_start, lane_end, span.x, span.y, curve, builder, MeshContext.LANE_HIGHLIGHT_LIFT)
+	# 两侧窄带保留车道中央的箭头和文字。
+	var band := minf(0.18, (lane_end - lane_start) * 0.25)
+	ctx.build_lane_tint(lane_start, lane_start + band, span.x, span.y, curve, builder, MeshContext.LANE_HIGHLIGHT_LIFT)
+	ctx.build_lane_tint(lane_end - band, lane_end, span.x, span.y, curve, builder, MeshContext.LANE_HIGHLIGHT_LIFT)
 
 
 # @AI:FN <=rebuild_highlight ; highlight one slot by its painted rows, dashed or not

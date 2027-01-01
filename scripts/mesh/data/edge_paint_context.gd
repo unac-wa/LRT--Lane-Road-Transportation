@@ -16,8 +16,6 @@ var s1 := 0.0
 var a_deg := 0
 var b_deg := 0
 var solid_len := 0.0
-var seam_a := false
-var seam_b := false
 
 
 # @AI:FN <=paint/mesh_edge_paint.gd:_paint_marking, _build_stop_lines ; unknown colour falls back to white

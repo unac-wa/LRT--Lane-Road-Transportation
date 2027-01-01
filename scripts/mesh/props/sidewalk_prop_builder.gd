@@ -40,8 +40,8 @@ const UPLOAD_BUDGET_USEC := 1500
 const PERF_SPIKE := false
 const PERF_SPIKE_USEC := 3000
 
-# @AI:VAR lod band ends, metres: keep the detailed foliage close to the camera
-const LOD_DISTANCES: PackedFloat32Array = [30.0, 112.0, 185.0]
+# @AI:VAR lod band ends, metres: 0-35 detailed, 35-80 low density, 80-150 simplified crown, 150+ solid proxy
+const LOD_DISTANCES: PackedFloat32Array = [35.0, 80.0, 150.0]
 # @AI:VAR hysteresis: a level is entered at band_end * (1 + H) and left at band_end * (1 - H)
 const LOD_HYSTERESIS := 0.12
 # @AI:VAR every lod ring casts, through a cheap proxy: sun distance is 850m
@@ -288,7 +288,7 @@ func rebuild(refill_only := false, staged := false) -> void:
 		context.curve = curve
 		context.settings = resolved
 		if incremental:
-			var signature := [curve, edge.sidewalk_left, edge.sidewalk_right, context.crossing_a, context.crossing_b, resolved.lamps]
+			var signature := [curve, edge.sidewalk_left, edge.sidewalk_right, edge.bus_stops.hash(), context.crossing_a, context.crossing_b, resolved.lamps]
 			var part: StreetPart = _street_parts.get(eid)
 			if part == null or part.signature != signature:
 				part = StreetPart.new()
