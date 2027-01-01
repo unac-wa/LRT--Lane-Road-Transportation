@@ -22,6 +22,7 @@ var _rep := -1
 
 # @AI:FN engine entry ; builds a shallow merge, rebuilds the mesh, inspects the ramp part
 func _ready() -> void:
+	_verify_profile()
 	await _verify_ramp(_make_ramp_graph(), JunctionGroup.Kind.MERGE, true)
 	await _verify_ramp(_make_ramp_graph(RampPort.Kind.DIVERGE, 10.0, true), JunctionGroup.Kind.DIVERGE)
 	await _verify_ramp(_make_ramp_graph(RampPort.Kind.MERGE, 6.0), JunctionGroup.Kind.MERGE)
@@ -521,3 +522,18 @@ func _report() -> void:
 		return
 	print("ramp mesh: %d FAILURES" % _failures)
 	get_tree().quit(1)
+
+
+func _verify_profile() -> void:
+	var surface := RampSurface.new()
+	surface.plan = RampPlan.new()
+	surface.plan.h_branch = 4.0
+	surface.rows = 3
+	surface.gore_row = 2
+	for x in [0.0, 1.0, 4.0, 8.0]:
+		surface.trunk.append(PackedVector3Array([Vector3(x, 0, -2), Vector3(x, 0, 0)]))
+		surface.branch.append(PackedVector3Array([Vector3(x, 0, 0), Vector3(x, 0, 2)]))
+	surface._apply_profile()
+	_check(is_equal_approx(surface.branch[1][0].y, 3.375), "branch samples use travelled distance")
+	_check(surface.branch[2][0] == surface.trunk[2][-1], "gore height matches main road")
+	_check(RampSurface._taper_progress(0.4, 0.4) == 0.0 and RampSurface._taper_progress(0.4, 1.0) == 1.0, "parallel and taper endpoints")

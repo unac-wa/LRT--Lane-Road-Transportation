@@ -118,6 +118,11 @@ func _ready() -> void:
 	HudSessionBus.speed_requested.emit(0.0)
 	_check(_app.get_node("%SimWorld").speed_scale() == 0.0, "pause")
 	await _test_junction_buttons(graph)
+	# The junction fixture can still have worker uploads pending on a fast headless run.
+	for frame in 300:
+		if _app.builder.geometry_settled():
+			break
+		await get_tree().process_frame
 	_test_drag_rebuild_interval()
 	_test_copy_sidewalk()
 	# Let the rebuild workers finish after the final undo before tearing down the scene.

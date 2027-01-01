@@ -108,6 +108,18 @@ func _crossing() -> void:
 	var arrays := mesh.surface_get_arrays(0)
 	var report := MeshQuality.analyze(arrays[Mesh.ARRAY_VERTEX], arrays[Mesh.ARRAY_NORMAL])
 	_check(report.is_clean(), "桥体三角形、绕序与法线 " + report.summary())
+	var vertices: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+	var left := false
+	var right := false
+	var bearing := false
+	for point in vertices:
+		if point.y > 5.9:
+			left = left or point.z > 7.0
+			right = right or point.z < -7.0
+			_check(absf(point.z) >= 7.0, "护栏不占车道")
+		if point.y > 3.8 and point.y < 4.0 and absf(point.z) < 0.6:
+			bearing = true
+	_check(left and right and bearing, "高架两侧均有上横杆，墩头有支座")
 	_drive_crossing(lower, eid)
 	app._set_tool(RoadHUD.Tool.SELECT)
 	app._selected_edge = eid
@@ -240,6 +252,7 @@ func _ramps() -> void:
 					changes += 1
 			_check(changes > 0, "变速段内有换道轨迹")
 			_check(app.builder.bridges._panels.has(group.rep), "高架匝道下方生成底板")
+			_check_ramp_walls(plan)
 		else:
 			_check(plan.direct and is_zero_approx(plan.parallel_share), "地面端直接接入")
 			if group.kind == JunctionGroup.Kind.DIVERGE:
@@ -250,6 +263,33 @@ func _ramps() -> void:
 	if entry != null and exit != null:
 		_drive(sim, entry, exit)
 		_check_modes(entry)
+
+
+func _check_ramp_walls(plan: RampPlan) -> void:
+	var panel: MeshInstance3D = app.builder.bridges._panels.get(plan.rep)
+	if panel == null:
+		return
+	var arrays := panel.mesh.surface_get_arrays(0)
+	var vertices: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+	var report := MeshQuality.analyze(vertices, arrays[Mesh.ARRAY_NORMAL])
+	_check(report.is_clean(), "匝道桥面三角形、绕序与法线 " + report.summary())
+	for port: RampPlan.Port in [plan.port_double, plan.port_single, plan.port_branch]:
+		if port.center.y < RoadBridgePlan.START_HEIGHT:
+			continue
+		var center := port.center + port.lateral * port.face_offset
+		var sides := PackedFloat32Array()
+		for point in vertices:
+			var delta := point - center
+			if delta.y < 0.75 or absf(delta.dot(port.outward)) > 0.001:
+				continue
+			var edge_offset := delta.dot(port.lateral)
+			_check(absf(edge_offset) >= port.half_width - 0.001, "端面车道开放")
+			if not sides.has(signf(edge_offset)):
+				sides.append(signf(edge_offset))
+		if port == plan.port_single:
+			_check(sides.size() == 2, "单断面两侧护栏连续")
+		else:
+			_check(sides.size() == 1 and sides.has(-port.gore_side), "双断面仅外侧延续护栏，导流区保持开放")
 
 
 func _drive(sim: SimWorld, entry: RampPlan, exit: RampPlan) -> void:

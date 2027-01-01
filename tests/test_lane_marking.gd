@@ -24,7 +24,7 @@ func _ready() -> void:
 	builder.setup(graph)
 	await _settle()
 	var info: Dictionary[int, NodeInfo] = builder._collect_node_info()
-	var failures := 0
+	var failures := _check_contact_edges()
 	# 本场景含多个交叉转角。单测标线前先确认路口确实发布，避免读取未发布的临时曲线。
 	var walk: SurfaceBuilder = builder.parts.node_parts.get(1, {}).get(RoadMeshBuilder.LAYER_SIDEWALK)
 	if _rebuild_pulse == 0 or walk == null or walk.is_empty() or not walk.quality_report().is_clean():
@@ -170,3 +170,32 @@ func _make_graph() -> RoadGraph:
 	_straight_edge = graph.add_edge(straight_a, straight_b)
 	graph.set_marking_form(_straight_edge, 1, RoadEdge.MarkingForm.DASH_2_4)
 	return graph
+
+
+# Two adjacent strips have six exposed edges, two diagonals and one shared seam.
+func _check_contact_edges() -> int:
+	var band := SurfaceBuilder.new()
+	for i in 2:
+		MeshRibbon.marking_quad(band, Vector3(i, 0, 0), Vector3(i + 1, 0, 0), 0.4)
+	var mesh := band.build(ProceduralTextures.marking_material(Color.WHITE))
+	var arrays := mesh.surface_get_arrays(0)
+	var points: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+	var offsets: PackedVector2Array = arrays[Mesh.ARRAY_TEX_UV2]
+	var masks: PackedColorArray = arrays[Mesh.ARRAY_COLOR]
+	if offsets.size() != 12 or masks.size() != 12:
+		printerr("FAIL: missing marking contact channels")
+		return 1
+	for i in points.size():
+		var p := points[i]
+		var expected := Vector2(p.x - 1.0, signf(p.z))
+		if not offsets[i].is_equal_approx(expected):
+			printerr("FAIL: wrong shadow expansion at ", p)
+			return 1
+		var base := i - i % 3
+		var a := base + (i + 1) % 3
+		var b := base + (i + 2) % 3
+		var exposed := points[a].z == points[b].z or (points[a].x == points[b].x and points[a].x != 1.0)
+		if (masks[a][i % 3] == 0.0 and masks[b][i % 3] == 0.0) != exposed:
+			printerr("FAIL: wrong shadow boundary at ", points[a], points[b])
+			return 1
+	return 0

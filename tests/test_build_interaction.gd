@@ -80,6 +80,7 @@ func _ready() -> void:
 	await _test_rise_from_road_interior()
 	_test_build_elevation_rejections()
 	await _test_junction_capture_preview()
+	await _test_right_angle_transition()
 	await _test_crossing_near_ordinary_node()
 	await _test_curve_ramp_approach()
 	await _test_one_way_ramps()
@@ -797,6 +798,112 @@ func _test_junction_capture_preview() -> void:
 		if graph.get_node_height(id) == 30.0 and graph.junction_of(id) == -1 and graph.degree(id) == 1:
 			elevated = true
 	_check(elevated, "a road centered above the junction remains independent")
+
+
+func _test_right_angle_transition() -> void:
+	_editor._cancel_step(true)
+	_editor._on_clear_requested()
+	_editor._on_build_mode_changed(BuildMode.Kind.STRAIGHT)
+	_editor.auto_junction = true
+	HudBuildBus.continuous_toggled.emit(true)
+	HudBuildBus.build_height_changed.emit(false, 0.0)
+	HudBuildBus.build_height_changed.emit(true, 0.0)
+	_place(Vector3(-80.0, 0.0, 0.0))
+	_place(Vector3.ZERO)
+	_place(Vector3(0.0, 0.0, 80.0))
+	await _editor.builder.mesh_rebuilt
+	var graph := _editor.graph
+	_check(graph.edges.size() == 2 and graph.nodes.size() == 3, "right-angle build connects both roads")
+	var seam := -1
+	for nid: int in graph.nodes:
+		if graph.degree(nid) == 2:
+			seam = nid
+	_check(seam >= 0 and graph.nodes[seam].is_zero_approx(), "right-angle build keeps the corner at the intersection")
+	var bands: Array = _editor.builder.get_node_prop_band_map().get(seam, [])
+	_check(bands.size() == 4, "right-angle transition exposes both sidewalk boundaries")
+	for boundary: PackedVector3Array in bands:
+		_check(boundary.size() >= 5, "rounded sidewalk boundary has enough samples")
+		var min_turn := INF
+		var max_turn := 0.0
+		for i in range(1, boundary.size() - 1):
+			var before := RoadGeometry.flat_normalized(boundary[i] - boundary[i - 1])
+			var after := RoadGeometry.flat_normalized(boundary[i + 1] - boundary[i])
+			var turn := before.angle_to(after)
+			min_turn = minf(min_turn, turn)
+			max_turn = maxf(max_turn, turn)
+		_check(min_turn > 0.0 and max_turn <= 1.3 * min_turn and max_turn <= deg_to_rad(2.5),
+			"right-angle boundary turns evenly (%.2f° to %.2f° per sample)" % [rad_to_deg(min_turn), rad_to_deg(max_turn)])
+	var parts: Dictionary = _editor.builder._node_parts.get(seam, {})
+	for layer in [RoadMeshBuilder.LAYER_ASPHALT, RoadMeshBuilder.LAYER_SIDEWALK]:
+		var surface: SurfaceBuilder = parts.get(layer)
+		_check(surface != null and not surface.is_empty(), "right-angle transition publishes pavement and sidewalks")
+		if surface != null:
+			var report := surface.quality_report()
+			_check(report.flipped == 0 and report.degenerate == 0 and report.inconsistent == 0,
+				"right-angle transition has sound face winding: %s" % report.summary())
+	for eid: int in graph.edges:
+		var edge: RoadEdge = graph.edges[eid]
+		var curve := _editor.builder.get_edge_curve(eid)
+		if curve == null:
+			_check(false, "right-angle approach publishes a curve")
+			continue
+		var deviation := 0.0
+		for point in curve.points:
+			deviation = maxf(deviation, RoadGeometry.distance_to_segment(
+				Vector3(point.x, 0.0, point.z), graph.nodes[edge.a], graph.nodes[edge.b]))
+		_check(deviation < 0.001, "right-angle approach stays on its original line (deviation %.3f m)" % deviation)
+	_editor._cancel_step(true)
+	if bands.size() == 4 and seam >= 0:
+		await _test_branch_at_bend(seam, bands[0], bands[2])
+	_editor._cancel_step(true)
+	_editor._on_clear_requested()
+
+
+func _test_branch_at_bend(seam: int, left: PackedVector3Array, right: PackedVector3Array) -> void:
+	var graph := _editor.graph
+	var original := graph.incident_edges(seam)
+	var middle := left.size() / 2
+	var on_bend := (left[middle] + right[middle]) * 0.5
+	var far_end := Vector3(70.0, 0.0, -55.0)
+	_place(on_bend)
+	_check(_editor._draft_start_node == seam, "building from the visible bend stages the existing two-arm node")
+	_place(far_end)
+	await _editor.builder.mesh_rebuilt
+	_check_bend_junction(seam, original)
+	_editor._cancel_step(true)
+	_editor._history_undo()
+	await _editor.builder.mesh_rebuilt
+	_place(far_end)
+	_check(_editor._resolve_build_point(on_bend).node == seam, "preview snaps to the bend when it is the branch endpoint")
+	_place(on_bend)
+	await _editor.builder.mesh_rebuilt
+	_check_bend_junction(seam, original)
+
+
+func _check_bend_junction(seam: int, original: PackedInt32Array) -> void:
+	var graph := _editor.graph
+	var group := graph.junction_group(graph.junction_of(seam))
+	_check(group != null and group.member_count() == 3 and graph.edges.size() == 3,
+		"adding a branch to the bend creates one three-arm junction")
+	if group == null:
+		return
+	_check(group.center.is_zero_approx(), "promoting the bend keeps its original corner vertex")
+	var parts: Dictionary = _editor.builder._node_parts.get(group.rep, {})
+	var pavement: SurfaceBuilder = parts.get(RoadMeshBuilder.LAYER_ASPHALT)
+	_check(pavement != null and not pavement.is_empty(), "the promoted junction has a continuous pavement panel")
+	if pavement != null:
+		var report := pavement.quality_report()
+		_check(report.flipped == 0 and report.degenerate == 0 and report.non_manifold == 0,
+			"the promoted junction panel has valid triangles")
+	for eid in original:
+		var curve := _editor.builder.get_edge_curve(eid)
+		_check(curve != null, "promoting the bend preserves its original road edges")
+		if curve == null:
+			continue
+		var axis_end := curve.points[0] if curve.points[-1].length_squared() < curve.points[0].length_squared() else curve.points[-1]
+		for point in curve.points:
+			_check(RoadGeometry.distance_to_segment(point, Vector3.ZERO, axis_end) < 0.001,
+				"promoting the bend preserves the straight approach")
 
 
 func _test_crossing_near_ordinary_node() -> void:
