@@ -132,3 +132,11 @@ Windows，Godot 4.7.2 Steam，Vulkan Forward+，GeForce RTX 4070，1920×1080 �
 - `test_editor_interaction`、`test_build_interaction`、`test_hud_card`、`test_hud_lane` 检查面板恢复、轮盘两种标线入口、数值建造、连续建造、单次提交、取消、批量撤销与模拟倍率等。
 - `test_undo_history`、`test_lane_marking`、`test_lane_graph` 检查历史、标线有效区间与短分支、车道反向后手工导向端点。`test_lane_graph` 使用 `--script res://tests/test_lane_graph.gd`，其余使用同名测试场景。
 - `test_build_modes`、`test_ramp_connection`、`test_ramp_mesh`、`test_mesh_kernel` 检查道路生成相关回归。前三组退出时仍报告资源未释放。物理层偶有凹形碰撞警告。早期审计发现 `test_mesh_quality` 依赖旧网格接口，本次未将其计入通过项。
+
+
+### 车道编号、导向和信号预览
+
+- 横断面、车道属性和路口俯视图统一显示车道槽位加一。横断面的左右切换按钮按画面位置移动，悬停导向图标时显示当前值和目标值，点击后生效。
+- 普通三岔及以上路口优先采用有效的待行路径，其次采用手动连接。没有上述约束时，显式导向箭头限定可选出口。组合箭头可匹配多个出口。自动和无箭头保留默认选路。路口面板列出实际出口并提示冲突。
+- 信号时间轴按绿灯、黄灯、全红的时长分段。点击或拖动可定位草稿时间，播放时查看各车道和人行横道的状态。跟随实况时显示已生效方案。返回编辑保留此前选中的相位。
+- 待行路径有效时可将当前相位设为进区，并在其后插入仅放行该车道的相位。检查新增相位时长和其他方向后保存，预览本身不写入运行方案。
