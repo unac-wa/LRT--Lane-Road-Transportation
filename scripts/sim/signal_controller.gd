@@ -48,18 +48,7 @@ func lane_state(node_id: int, arm_index: int, key: String, has_wait: bool) -> in
 	var signature := phase_signature(node_id)
 	if signature == SIG_NO_PLAN:
 		return STATE_NONE
-	return _lane_window(_plans[node_id], signature >> 2, signature & 3, arm_index, key, has_wait)
-
-
-func _lane_window(plan: SignalPlan, phase: int, window: int, arm_index: int, key: String, has_wait: bool) -> int:
-	if window >= SignalPlan.State.RED:
-		return SignalPlan.State.RED
-	var mode := plan.lane_mode(phase, key, arm_index)
-	if mode == SignalPlan.Mode.GO:
-		return window
-	if mode == SignalPlan.Mode.ENTER_WAIT and has_wait and window == SignalPlan.State.GREEN:
-		return SignalPlan.State.ENTER_WAIT
-	return SignalPlan.State.RED
+	return _plans[node_id].lane_state_at(signature >> 2, signature & 3, arm_index, key, has_wait)
 
 
 func clock_seconds() -> float:
@@ -75,7 +64,7 @@ func lane_deadline(node_id: int, arm_index: int, key: String, has_wait: bool) ->
 	var current := plan.window_at(_time + plan.offset, plan.cycle_length())
 	if current.x < 0:
 		return -1.0
-	var state := _lane_window(plan, int(current.x), int(current.y), arm_index, key, has_wait)
+	var state := plan.lane_state_at(int(current.x), int(current.y), arm_index, key, has_wait)
 	var deadline := _time + current.z
 	var first := int(current.x) * 3 + int(current.y)
 	var windows := plan.phases.size() * 3
@@ -91,7 +80,7 @@ func lane_deadline(node_id: int, arm_index: int, key: String, has_wait: bool) ->
 			_: duration = row.get("all_red", SignalPlan.DEFAULT_ALL_RED)
 		if duration <= 0.0:
 			continue
-		if _lane_window(plan, phase, window, arm_index, key, has_wait) != state:
+		if plan.lane_state_at(phase, window, arm_index, key, has_wait) != state:
 			return deadline
 		deadline += duration
 	return -1.0

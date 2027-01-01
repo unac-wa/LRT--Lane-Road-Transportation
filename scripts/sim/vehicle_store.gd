@@ -12,18 +12,20 @@ extends EntitySlotStore
 
 # @AI:VAR lane: lane id (-1 = unset) | s: metres along lane | speed,desired_speed: m/s | route: route id
 var lane_index := preload("res://scripts/sim/util/vehicle_lane_index.gd").new()
+var controlled: Dictionary[int, bool] = {}
 var lane := PackedInt32Array()
 var s := PackedFloat32Array()
 var speed := PackedFloat32Array()
 var desired_speed := PackedFloat32Array()
 var route := PackedInt32Array()
+var destination_edge := PackedInt32Array()
 
 # @AI:VAR routing progress: index of the current edge inside the route, -1 = no route
 # @AI:VAR lane change cooldown: seconds left before this car may change again
 # @AI:VAR lane change debounce: extra threshold on the current lane, m/s^2, decays to 0
 # @AI:VAR manoeuvre: seconds left of the lateral blend, the speed cap is lowered while it runs
 var route_pos := PackedInt32Array()
-# 匝道口共享车道上按路线选择的出口。-1 沿用车道默认直行。
+# 匝道及普通路口共用的已选出口。-1 沿用车道默认方向。
 var ramp_next := PackedInt32Array()
 var change_cool := PackedFloat32Array()
 var stay_bias := PackedFloat32Array()
@@ -51,6 +53,7 @@ func columns() -> Dictionary:
 		"speed": speed,
 		"desired_speed": desired_speed,
 		"route": route,
+		"destination_edge": destination_edge,
 		"route_pos": route_pos,
 		"ramp_next": ramp_next,
 		"change_cool": change_cool,
@@ -69,9 +72,12 @@ func release(id: int) -> void:
 	if id < 0 or id >= _alive.size() or _alive[id] == 0:
 		return
 	super.release(id)
+	lane_index.detached.erase(id)
+	controlled.erase(id)
 	lane[id] = -1
 	noise[id] = 0.0
 	route[id] = -1
+	destination_edge[id] = -1
 	route_pos[id] = -1
 	ramp_next[id] = -1
 	change_cool[id] = 0.0
@@ -88,6 +94,7 @@ func _push_row() -> void:
 	speed.append(0.0)
 	desired_speed.append(0.0)
 	route.append(-1)
+	destination_edge.append(-1)
 	route_pos.append(-1)
 	ramp_next.append(-1)
 	change_cool.append(0.0)

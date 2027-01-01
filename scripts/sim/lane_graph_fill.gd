@@ -160,6 +160,9 @@ static func _fill_edge(table: LaneGraph, graph, curve: CurveSample, edge_id: int
 	if edge == null:
 		return
 	var group: LaneGroup = edge.lane_group
+	table.profiles.erase(edge_id)
+	if edge is RoadEdge and (not edge.lane_edits.is_empty() or not edge.bus_stops.is_empty()):
+		table.profiles[edge_id] = edge
 	var centers := LaneGraph.lane_centers(group)
 	var solid_len := _stop_solid_of(edge)
 	var keys := LaneGraphSource._keys_of(graph, curve)
@@ -270,6 +273,7 @@ static func _link_next(table: LaneGraph, graph) -> void:
 # @AI:FN <=_link_next, lane_graph_build.apply_patch ; rewrite one row of next_lane and manual
 static func _link_next_lane(table: LaneGraph, graph, lane_id: int) -> void:
 	table.wait_paths.erase(lane_id)
+	table.junction_targets.erase(lane_id)
 	var key := table.exit_node[lane_id]
 	var design = graph.get_junction_design(key) if graph.has_method("get_junction_design") else null
 	if table.ramps.has(key):
@@ -278,45 +282,91 @@ static func _link_next_lane(table: LaneGraph, graph, lane_id: int) -> void:
 		var ramp := table.ramps[key]
 		if ramp.targets.has(lane_id):
 			var choices := ramp.targets[lane_id]
-			var override := _manual_next(table, design, lane_id)
-			var manual := choices.has(override)
-			table.next_lane[lane_id] = override if manual else choices[0]
-			table.manual[lane_id] = 1 if manual else 0
+			table.next_lane[lane_id] = choices[0]
+			for target in _manual_targets(table, design, lane_id):
+				if choices.has(target):
+					table.next_lane[lane_id] = target
+					table.manual[lane_id] = 1
+					break
 		return
 	if design is JunctionDesign and table.arm_count(key) >= 3:
 		var path := _wait_path(table, graph, lane_id, design)
 		if path != null:
 			table.wait_paths[lane_id] = path
 			table.next_lane[lane_id] = LaneGraph.encode(path.target.edge, path.target.slot)
+			table.junction_targets[lane_id] = PackedInt32Array([table.next_lane[lane_id]])
 			table.manual[lane_id] = 1 if path.manual else 0
 			return
-	var manual_id := _manual_next(table, design, lane_id)
-	if manual_id >= 0:
-		table.next_lane[lane_id] = manual_id
+	var targets := _manual_targets(table, design, lane_id)
+	if not targets.is_empty():
+		table.next_lane[lane_id] = targets[0]
 		table.manual[lane_id] = 1
+		if table.arm_count(key) >= 3:
+			table.junction_targets[lane_id] = targets
 		return
+	# 两臂过渡段的箭头来自下游，不能把它当作本节点的转向限制。
+	if table.arm_count(key) >= 3:
+		var source: Lane = graph.edges[table.edge_id_of[lane_id]].lane_group.lanes[table.slot_of[lane_id]]
+		var mask := Lane.arrow_mask(source.arrow)
+		if mask != 0:
+			targets = _arrow_targets(table, graph, lane_id, source, mask)
+			table.junction_targets[lane_id] = targets
+			table.next_lane[lane_id] = -1 if targets.is_empty() else targets[0]
+			return
 	var states := table.next_states(LaneGraph.state_for(table.edge_id_of[lane_id], table.exit_node[lane_id]))
-	if states.is_empty():
-		return
-	var next_edge := LaneGraph.state_edge(states[0])
-	var target := table.entry_lane(table.exit_node[lane_id], next_edge, table.slot_of[lane_id])
-	if target >= 0:
-		table.next_lane[lane_id] = target
+	for state in states:
+		var target := table.entry_lane(key, LaneGraph.state_edge(state), table.slot_of[lane_id])
+		if target >= 0:
+			table.next_lane[lane_id] = target
+			return
 
 
-# @AI:FN <=_link_next_lane ; lane of a stored guide pair that departs from the source lane's exit, else -1
-# @AI:WHY design on the key: designs are stored on the junction rep, which is exactly the port key
-static func _manual_next(table: LaneGraph, design, lane_id: int) -> int:
+static func _manual_targets(table: LaneGraph, design, lane_id: int) -> PackedInt32Array:
+	var targets := PackedInt32Array()
 	var exit_key := table.exit_node[lane_id]
 	if design == null:
-		return -1
+		return targets
 	for row in design.guide_overrides:
 		if int(row.x) != table.edge_id_of[lane_id] or int(row.y) != table.slot_of[lane_id]:
 			continue
+		if row.w < 0 or row.w >= LaneGraph.MAX_SLOTS:
+			continue
 		var target := LaneGraph.encode(int(row.z), int(row.w))
-		if table.is_valid(target) and table.entry_node[target] == exit_key:
-			return target
-	return -1
+		if table.is_valid(target) and table.entry_node[target] == exit_key and not targets.has(target):
+			targets.append(target)
+	return targets
+
+
+# 每个可行出口臂取同类车道中横向位置最接近的一条。反向建造时横断面编号相反。
+static func _arrow_targets(table: LaneGraph, graph, lane_id: int, source: Lane, mask: int) -> PackedInt32Array:
+	var targets := PackedInt32Array()
+	var key := table.exit_node[lane_id]
+	var edge := table.edge_id_of[lane_id]
+	var arms := LaneGraphSource._wait_arms(graph, key, edge, source.forward, table.ports[key])
+	var best_dot := -INF
+	for eid in arms:
+		if not table.edge_nodes.has(eid) or table.edge_nodes[eid].x == table.edge_nodes[eid].y:
+			continue
+		var best := -1
+		var distance := INF
+		var group: LaneGroup = graph.edges[eid].lane_group
+		for target in table.entry_lanes(key, eid):
+			var dest := group.lanes[table.slot_of[target]]
+			if (source.kind == Lane.Kind.BIKE) != (dest.kind == Lane.Kind.BIKE):
+				continue
+			var delta := absf(table.center[lane_id] - table.center[target] * (1.0 if source.forward == dest.forward else -1.0))
+			if delta < distance:
+				distance = delta
+				best = target
+		if best < 0 or (mask & Lane.arrow_mask(table.turn_arrow(lane_id, best))) == 0:
+			continue
+		var dot := table._out_t[lane_id].dot(table._in_t[best])
+		if dot > best_dot:
+			targets.insert(0, best)
+			best_dot = dot
+		else:
+			targets.append(best)
+	return targets
 
 
 static func _wait_path(table: LaneGraph, graph, lane_id: int, design: JunctionDesign) -> JunctionPath.Wait:

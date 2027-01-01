@@ -3,6 +3,8 @@ extends RefCounted
 # Lane -> vehicle slots in ascending station order. Slot membership uses lane + 1
 # so that zero is the sentinel and resizing the column initializes new slots.
 var order: Dictionary[int, PackedInt32Array] = {}
+# Off-line pockets retain their route lane while following a separate queue.
+var detached: Dictionary[int, bool] = {}
 var _membership := PackedInt32Array()
 
 
@@ -16,7 +18,7 @@ func sync(lanes: PackedInt32Array, stations: PackedFloat32Array, lane_limit: int
 		var write := 0
 		for read in ids.size():
 			var id := ids[read]
-			if in_bounds and lanes[id] == lane:
+			if in_bounds and lanes[id] == lane and not detached.has(id):
 				if write != read:
 					ids[write] = id
 				write += 1
@@ -30,7 +32,7 @@ func sync(lanes: PackedInt32Array, stations: PackedFloat32Array, lane_limit: int
 
 	for id in rows:
 		var lane := lanes[id]
-		if lane < 0 or (lane_limit >= 0 and lane >= lane_limit) or _membership[id] == lane + 1:
+		if lane < 0 or (lane_limit >= 0 and lane >= lane_limit) or _membership[id] == lane + 1 or detached.has(id):
 			continue
 		var ids: PackedInt32Array = order.get(lane, PackedInt32Array())
 		var position := ids.size()

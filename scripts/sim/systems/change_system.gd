@@ -43,6 +43,8 @@ const STAY_RATE := STAY_BIAS / STAY_TIME
 # @AI:SYNC sim_view.gd:LANE_CHANGE_TIME ; the lateral blend lasts the same CHANGE_TIME
 const MIN_CHANGE_DIST := 12.0
 const CHANGE_TIME := 1.6
+# SimWorld schedules one decision per interval, including when cooldown expires.
+const DECISION_INTERVAL := 0.6
 
 # @AI:VAR strategic window: start trying this many seconds of travel before the lane end
 const LOOKAHEAD_TIME := 4.0
@@ -90,7 +92,7 @@ static func tick(store: VehicleStore, lanes: LaneGraph, routes: RoutePlanner, dt
 		var lane := store.lane[id]
 		if lane < 0 or not lanes.is_valid(lane):
 			continue
-		if store.change_cool[id] > 0.0:
+		if store.change_cool[id] > 0.0 or store.controlled.has(id):
 			continue
 		var s := store.s[id]
 		var run := lanes.run_of(lane)
@@ -105,31 +107,37 @@ static func tick(store: VehicleStore, lanes: LaneGraph, routes: RoutePlanner, dt
 						store.manoeuvre[id] = dt
 			continue
 		# @AI:WHY the solid zone is a hard block: the paint says no lateral move, free or strategic
-		var solid := lanes.solid_from(lane)
-		if solid >= 0.0 and s >= solid:
-			continue
-		# @AI:WHY room gate: a change that cannot finish before the solid zone or the face is a sideways drift
-		var limit := solid if solid >= 0.0 else run
-		var need := maxf(MIN_CHANGE_DIST, store.speed[id] * CHANGE_TIME)
+		var limit := lanes.change_limit(lane)
+		var speed := store.speed[id]
+		var need := _change_room(speed)
 		if s + need > limit:
 			continue
 		var pair := FollowSystem.neighbors(store, lane, s, id)
 		var a_now := FollowSystem.accel_for(store, id, pair.x)
 		var route_edge := route_edge_ahead(store, lanes, routes, id, lane)
 		var onward := _onward_edge(lanes, lane)
-		var strategic := _strategic_edge(lanes, route_edge, lane)
 		var goal := -1
+		var junction_steps := -1
 		# @AI:VAR b_stay: the current lane keeps this extra threshold while its bias decays
 		var threshold := THRESHOLD + store.stay_bias[id]
-		if strategic != -1:
-			var reach := maxf(MIN_LOOKAHEAD, store.speed[id] * LOOKAHEAD_TIME)
-			# @AI:WHY gate by distance: a strategic change far from the lane end would only churn lanes
-			var ramp := lanes.ramps.has(lanes.exit_node[lane])
-			if ramp:
-				reach += maxi(0, _ramp_distance(lanes, lane, route_edge) - 1) * store.speed[id] * COOLDOWN
-			if (run if ramp else lanes.lane_length(lane)) - s < reach:
-				goal = strategic
-				threshold = STRATEGIC_THRESHOLD + store.stay_bias[id]
+		var reach := maxf(MIN_LOOKAHEAD, speed * LOOKAHEAD_TIME)
+		if route_edge >= 0 and lanes.is_junction_approach(lane):
+			var distance := _approach_distance(lanes, lane, route_edge, s, speed)
+			if distance == LaneGraph.MAX_SLOTS:
+				continue
+			if limit - s <= reach + maxi(0, distance - 1) * _change_spacing(speed):
+				junction_steps = distance
+				if distance > 0:
+					goal = route_edge
+		else:
+			var strategic := _strategic_edge(lanes, route_edge, lane)
+			if strategic != -1:
+				var ramp := lanes.ramps.has(lanes.exit_node[lane])
+				if ramp:
+					reach += maxi(0, _ramp_distance(lanes, lane, route_edge) - 1) * speed * COOLDOWN
+				if (run if ramp else lanes.lane_length(lane)) - s < reach:
+					goal = strategic
+					threshold = STRATEGIC_THRESHOLD + store.stay_bias[id]
 		# @AI:BLOCK tags=transition,lane.drop,merge ; a lane that tapers off is left before the face
 		# @AI:WHY early: crossing a lane drop on the face is a forced cut in, an early change is a smooth move
 		if goal == -1 and _lane_drop(lanes, lane):
@@ -140,7 +148,7 @@ static func tick(store: VehicleStore, lanes: LaneGraph, routes: RoutePlanner, dt
 		# @AI:WHY a free change needs a leader: with a free road there is no gain to collect
 		if goal == -1 and pair.x < 0:
 			continue
-		if _try_candidates(store, lanes, id, lane, s, a_now, goal, threshold, onward, route_edge):
+		if _try_candidates(store, lanes, id, lane, s, a_now, goal, threshold, onward, route_edge, junction_steps):
 			store.change_cool[id] = COOLDOWN
 			store.stay_bias[id] = STAY_BIAS
 			# @AI:WHY manoeuvre: FollowSystem lowers the speed ceiling while the lateral blend runs
@@ -148,7 +156,7 @@ static func tick(store: VehicleStore, lanes: LaneGraph, routes: RoutePlanner, dt
 
 
 # @AI:FN <=tick ; right candidate first, first accepted target wins and ends the car
-static func _try_candidates(store: VehicleStore, lanes: LaneGraph, id: int, lane: int, s: float, a_now: float, goal: int, threshold: float, onward: int, route_edge: int) -> bool:
+static func _try_candidates(store: VehicleStore, lanes: LaneGraph, id: int, lane: int, s: float, a_now: float, goal: int, threshold: float, onward: int, route_edge: int, junction_steps: int) -> bool:
 	var candidates := PackedInt32Array()
 	if lanes.cross_right[lane] == 1 and lanes.is_valid(lanes.right_lane[lane]):
 		candidates.append(lanes.right_lane[lane])
@@ -156,9 +164,17 @@ static func _try_candidates(store: VehicleStore, lanes: LaneGraph, id: int, lane
 		candidates.append(lanes.left_lane[lane])
 
 	for target in candidates:
-		if not _can_continue(lanes, lane, target, goal):
+		var speed := store.speed[id]
+		if s + _change_room(speed) > lanes.change_limit(target):
 			continue
-		if not _route_ok(lanes, lane, target, goal, onward, route_edge):
+		if junction_steps > 0:
+			var after := _approach_distance(lanes, target, route_edge, s + _change_spacing(speed), speed)
+			if after >= junction_steps:
+				continue
+		elif junction_steps == 0:
+			if not lanes.approach_serves(target, route_edge):
+				continue
+		elif not _can_continue(lanes, lane, target, goal) or not _route_ok(lanes, lane, target, goal, onward, route_edge):
 			continue
 		var tpair := FollowSystem.neighbors(store, target, s, id)
 		var gap_front := FAR_GAP
@@ -191,7 +207,8 @@ static func _try_candidates(store: VehicleStore, lanes: LaneGraph, id: int, lane
 		var bias := 0.0
 		if target == lanes.right_lane[lane]:
 			bias = BIAS_RIGHT
-		if gain - POLITENESS * loss + bias > threshold:
+		var accepted := a_new > -B_SAFE if junction_steps > 0 else gain - POLITENESS * loss + bias > threshold
+		if accepted:
 			FollowSystem.move_to_lane(store, id, target, tpair.x)
 			store.ramp_next[id] = -1
 			store.signal_pass_lane[id] = -1
@@ -199,10 +216,39 @@ static func _try_candidates(store: VehicleStore, lanes: LaneGraph, id: int, lane
 	return false
 
 
+static func _change_room(speed: float) -> float:
+	return maxf(MIN_CHANGE_DIST, speed * CHANGE_TIME)
+
+
+static func _change_spacing(speed: float) -> float:
+	return speed * (COOLDOWN + DECISION_INTERVAL)
+
+
+static func _approach_distance(lanes: LaneGraph, lane: int, edge: int, station: float, speed: float) -> int:
+	if lanes.approach_serves(lane, edge):
+		return 0
+	var distance := LaneGraph.MAX_SLOTS
+	for step in lanes.approach_lanes(lane, station, _change_room(speed), _change_spacing(speed)):
+		if step.y < distance and lanes.approach_serves(step.x, edge):
+			distance = step.y
+	return distance
+
+
+static func approach_slots(lanes: LaneGraph, lane: int, station: float, speed: float) -> int:
+	if not lanes.is_junction_approach(lane):
+		return 0
+	var slots := 0
+	for step in lanes.approach_lanes(lane, station, _change_room(speed), _change_spacing(speed)):
+		slots |= 1 << lanes.slot_of[step.x]
+	return slots
+
+
 # @AI:FN <=_try_candidates ; the candidate must carry the car onward, by next lane or by strategic edge
 static func _can_continue(lanes: LaneGraph, lane: int, target: int, goal: int) -> bool:
 	if lanes.next_of(target) >= 0:
 		return true
+	if lanes.junction_targets.has(target):
+		return false
 	if goal < 0 or goal == ANY_DOWNSTREAM:
 		return false
 	return lanes.entry_lane(lanes.exit_node[lane], goal, lanes.slot_of[target]) >= 0
@@ -273,6 +319,11 @@ static func _onward_edge(lanes: LaneGraph, lane: int) -> int:
 static func _passes_edge(lanes: LaneGraph, lane: int, goal: int) -> bool:
 	var cur := lane
 	for _hop in TURN_HOPS:
+		if lanes.junction_targets.has(cur):
+			for target in lanes.junction_targets[cur]:
+				if lanes.edge_id_of[target] == goal:
+					return true
+			return false
 		if lanes.ramps.has(lanes.exit_node[cur]) and lanes.ramps[lanes.exit_node[cur]].to_edge(cur, goal) >= 0:
 			return true
 		var nxt := lanes.next_of(cur)

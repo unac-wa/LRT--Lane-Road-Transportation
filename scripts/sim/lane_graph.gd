@@ -113,6 +113,8 @@ var trim_entry := PackedFloat32Array()
 var next_gap := PackedFloat32Array()
 var wait_paths: Dictionary[int, JunctionPath.Wait] = {}
 var ramps: Dictionary[int, RampConnection] = {}
+# 普通路口受导向约束的进口。空列表表示没有匹配出口，禁止回退到直行。
+var junction_targets: Dictionary[int, PackedInt32Array] = {}
 
 # @AI:VAR per lane: desired speed in m/s, 1 = forward (b->a), 0 = backward
 var speed_limit := PackedFloat32Array()
@@ -163,6 +165,7 @@ var _out_t := PackedVector3Array()
 var edge_len: Dictionary[int, float] = {}
 var edge_speed: Dictionary[int, float] = {}
 var edge_nodes: Dictionary[int, Vector2i] = {}
+var profiles: Dictionary[int, RoadEdge] = {}
 var edge_slots: Dictionary[int, PackedInt32Array] = {}
 
 # @AI:VAR junction ports: key -> arm ordered edge ids, matching angle, matching outward dir
@@ -448,7 +451,27 @@ func matches_curve(eid: int, curve: CurveSample) -> bool:
 # @AI:WHY cached twin: face_pose_of reads the fill time cache, this one accepts any curve
 func face_pose(lane_id: int, at_exit: bool, curve: CurveSample) -> Transform3D:
 	var at_a := (forward[lane_id] == 1) == at_exit
-	return JunctionPath.face_pose(curve, at_a, forward[lane_id] == 1, center[lane_id])
+	var station := curve.trim_a if at_a else curve.total - curve.trim_b
+	return JunctionPath.face_pose(curve, at_a, forward[lane_id] == 1, center_at(lane_id, station))
+
+
+func center_at(lane_id: int, station: float, uid: int = 0) -> float:
+	var edge: RoadEdge = profiles.get(edge_id_of[lane_id])
+	if edge == null:
+		return center[lane_id]
+	if uid == 0:
+		uid = edge.lane_group.lanes[slot_of[lane_id]].uid
+	var group := edge.lanes_at(station)
+	var cursor := group.offset - group.total_width() * 0.5
+	for item in group.lanes:
+		if item.uid == uid:
+			var mid := cursor + item.width * 0.5
+			if item.kind == Lane.Kind.BIKE:
+				var side := 1 if mid > 0.0 else -1
+				mid += side * edge.bay_width(side, station)
+			return mid
+		cursor += item.width
+	return center[lane_id]
 
 
 # @AI:FN <=sim_view ; face pose straight from the row cache, no curve resample
@@ -469,6 +492,75 @@ func next_of(lane_id: int) -> int:
 	if lane_id < 0 or lane_id >= total_lanes:
 		return -1
 	return next_lane[lane_id]
+
+
+func targets_of(lane_id: int) -> PackedInt32Array:
+	if junction_targets.has(lane_id):
+		return junction_targets[lane_id]
+	var target := next_of(lane_id)
+	return PackedInt32Array([target]) if target >= 0 else PackedInt32Array()
+
+
+func is_junction_approach(lane_id: int) -> bool:
+	var key := exit_node[lane_id]
+	return arm_count(key) >= 3 and not ramps.has(key)
+
+
+func change_limit(lane_id: int) -> float:
+	var run := run_of(lane_id)
+	var solid := solid_from(lane_id)
+	return minf(solid, run) if solid >= 0.0 else run
+
+
+# Each entry is (lane ID, number of changes). Both sides of every crossing
+# must still be open when that manoeuvre finishes.
+func approach_lanes(lane_id: int, station: float, room: float, spacing: float) -> Array[Vector2i]:
+	var reachable: Array[Vector2i] = [Vector2i(lane_id, 0)]
+	for left in [false, true]:
+		var source := lane_id
+		var finish := station + room
+		for hops in range(1, MAX_SLOTS):
+			var target := left_lane[source] if left else right_lane[source]
+			var cross := cross_left[source] if left else cross_right[source]
+			if cross == 0 or not is_valid(target) or exit_node[target] != exit_node[lane_id]:
+				break
+			if finish > minf(change_limit(source), change_limit(target)):
+				break
+			reachable.append(Vector2i(target, hops))
+			source = target
+			finish += spacing
+	return reachable
+
+
+func approach_serves(lane_id: int, edge: int) -> bool:
+	for target in targets_of(lane_id):
+		if edge_id_of[target] == edge:
+			return true
+	return false
+
+
+func turn_arrow(lane_id: int, target: int) -> int:
+	return Lane.turn_arrow(_out_t[lane_id], _in_t[target])
+
+
+# 路段级寻路只能沿进口车道实际允许的方向扩展。未配置的路口沿用几何候选。
+func route_states(state: int, start_slots: int = 0) -> PackedInt64Array:
+	var key := state_exit(state)
+	if (junction_targets.is_empty() and start_slots == 0) or arm_count(key) < 3 or ramps.has(key):
+		return next_states(state)
+	var edge := state_edge(state)
+	var states := PackedInt64Array()
+	var configured := false
+	for slot in edge_slots.get(edge, PackedInt32Array()):
+		var source := encode(edge, slot)
+		if exit_node[source] != key or (start_slots != 0 and (start_slots & (1 << slot)) == 0):
+			continue
+		configured = configured or junction_targets.has(source)
+		for target in targets_of(source):
+			var next := state_for(edge_id_of[target], exit_node[target])
+			if not states.has(next):
+				states.append(next)
+	return states if configured or start_slots != 0 else next_states(state)
 
 
 func ramp_path(lane_id: int, target: int) -> RampConnection.Path:

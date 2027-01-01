@@ -37,9 +37,10 @@ const MIN_CONGESTION := 0.001
 
 # @AI:VAR route table: route id -> edge sequence, ids never get reused after clear
 var _routes: Array[PackedInt32Array] = []
+var _first_route_id := 0
 
-# @AI:VAR cache: (from edge, exit node, to edge) -> route id
-var _keys: Dictionary[Vector3i, int] = {}
+# @AI:VAR cache: (from edge, exit node, to edge, reachable start slots) -> route id
+var _keys: Dictionary[Vector4i, int] = {}
 
 # @AI:VAR congestion: edge id -> 0..1 density, missing means free flow
 var _congestion: Dictionary[int, float] = {}
@@ -49,19 +50,21 @@ var _heap := preload("res://scripts/sim/util/state_min_heap.gd").new()
 
 # @AI:FN <=sim_world, change_system ; edge route of a lane toward a target edge, NO_ROUTE when unsolved
 # @AI:INVARIANT the start state is the from lane's own directed edge, so element 0 is the start edge
-func plan(lanes: LaneGraph, from_lane: int, to_edge: int) -> int:
+func plan(lanes: LaneGraph, from_lane: int, to_edge: int, start_slots: int = 0) -> int:
 	if lanes == null or from_lane < 0 or to_edge < 0:
 		return NO_ROUTE
 	if not lanes.is_valid(from_lane):
 		return NO_ROUTE
 	var from_edge: int = lanes.edge_id_of[from_lane]
 	# 双向主线上，只有驶向分流口的那一端可以进入匝道。
-	var key := Vector3i(from_edge, lanes.exit_node[from_lane], to_edge)
+	if start_slots == 0 and lanes.junction_targets.has(from_lane):
+		start_slots = 1 << lanes.slot_of[from_lane]
+	var key := Vector4i(from_edge, lanes.exit_node[from_lane], to_edge, start_slots)
 	var cached: int = _keys.get(key, NO_ROUTE)
-	if cached != NO_ROUTE and cached < _routes.size():
+	if is_valid(cached):
 		return cached
 	var start := LaneGraph.state_for(from_edge, lanes.exit_node[from_lane])
-	var route := _search(lanes, start, to_edge)
+	var route := _search(lanes, start, to_edge, start_slots)
 	if route.is_empty():
 		return NO_ROUTE
 	return _store(key, route)
@@ -71,16 +74,17 @@ func plan(lanes: LaneGraph, from_lane: int, to_edge: int) -> int:
 func edges(route_id: int) -> PackedInt32Array:
 	if not is_valid(route_id):
 		return PackedInt32Array()
-	return _routes[route_id]
+	return _routes[route_id - _first_route_id]
 
 
 # @AI:FN <=edges, clear ; true while the id still points into the route table
 func is_valid(route_id: int) -> bool:
-	return route_id >= 0 and route_id < _routes.size()
+	return route_id >= _first_route_id and route_id < _first_route_id + _routes.size()
 
 
 # @AI:FN <=sim_world rebuild ; drop the route cache, the congestion table survives
 func clear() -> void:
+	_first_route_id += _routes.size()
 	_routes.clear()
 	_keys.clear()
 
@@ -118,7 +122,7 @@ func congestion(edge_id: int) -> float:
 # @AI:BLOCK tags=dijkstra,search,backtrack ; one bounded search, the heap is reused between calls
 # @AI:FN <=plan ; cheapest edge sequence from a start state to any state on to_edge
 # @AI:WHY the start state never counts as arrival: a target on the start edge needs a real loop
-func _search(lanes: LaneGraph, start: int, to_edge: int) -> PackedInt32Array:
+func _search(lanes: LaneGraph, start: int, to_edge: int, start_slots: int) -> PackedInt32Array:
 	var empty := PackedInt32Array()
 	var parents: Dictionary[int, int] = {}
 	var best: Dictionary[int, float] = {}
@@ -138,7 +142,7 @@ func _search(lanes: LaneGraph, start: int, to_edge: int) -> PackedInt32Array:
 		var edge_id := LaneGraph.state_edge(state)
 		if state != start and edge_id == to_edge:
 			return _backtrack(parents, state)
-		for next_state in lanes.next_states(state):
+		for next_state in lanes.route_states(state, start_slots if state == start else 0):
 			var next_edge := LaneGraph.state_edge(next_state)
 			var next_cost := cost + _enter_cost(lanes, edge_id, next_edge)
 			var seen: float = best.get(next_state, INF)
@@ -175,10 +179,10 @@ func _backtrack(parents: Dictionary[int, int], goal: int) -> PackedInt32Array:
 
 
 # @AI:FN <=plan ; append a solved route, clearing the table first when it is full
-func _store(key: Vector3i, route: PackedInt32Array) -> int:
+func _store(key: Vector4i, route: PackedInt32Array) -> int:
 	if _routes.size() >= MAX_ROUTES:
 		clear()
 	_routes.append(route)
-	var route_id := _routes.size() - 1
+	var route_id := _first_route_id + _routes.size() - 1
 	_keys[key] = route_id
 	return route_id

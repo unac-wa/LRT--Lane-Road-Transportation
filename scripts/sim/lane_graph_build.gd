@@ -354,6 +354,15 @@ static func _turn_cap_lane(table: LaneGraph, lane_id: int) -> void:
 	if table.wait_paths.has(lane_id):
 		table.turn_side[lane_id] = 1 if table.wait_paths[lane_id].kind == JunctionDesign.WaitKind.LEFT else 0
 		dot = table._out_t[lane_id].dot(table._in_t[next])
+	elif table.junction_targets.has(lane_id):
+		# 信号放行按车道计算。混合方向不能因第一条连接右转就整道红灯放行。
+		dot = 1.0
+		var turn := table.turn_arrow(lane_id, next)
+		for target in table.junction_targets[lane_id]:
+			dot = minf(dot, table._out_t[lane_id].dot(table._in_t[target]))
+			if turn != table.turn_arrow(lane_id, target):
+				turn = Lane.Arrow.STRAIGHT
+		table.turn_side[lane_id] = -1 if turn == Lane.Arrow.RIGHT else (0 if turn == Lane.Arrow.STRAIGHT else 1)
 	if dot >= LaneGraph.TURN_STRAIGHT_DOT:
 		return
 	var angle := acos(clampf(dot, -1.0, 1.0))
@@ -502,6 +511,7 @@ static func _clear_edge(table: LaneGraph, edge_id: int, dirty_keys: Dictionary[i
 	for slot in table.edge_slots.get(edge_id, PackedInt32Array()):
 		_clear_lane(table, LaneGraph.encode(edge_id, slot))
 	table.edge_slots.erase(edge_id)
+	table.profiles.erase(edge_id)
 	table.edge_nodes.erase(edge_id)
 	table.edge_len.erase(edge_id)
 	table.edge_speed.erase(edge_id)
@@ -537,6 +547,7 @@ static func _clear_lane(table: LaneGraph, lane_id: int) -> void:
 	table._in_t[lane_id] = Vector3.ZERO
 	table._out_t[lane_id] = Vector3.ZERO
 	table.wait_paths.erase(lane_id)
+	table.junction_targets.erase(lane_id)
 
 
 # @AI:FN <=apply_structural_patch ; keep only rows that still hold a lane, so the compact list never feeds a dead id
