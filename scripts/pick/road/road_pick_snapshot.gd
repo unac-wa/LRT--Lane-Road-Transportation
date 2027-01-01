@@ -44,6 +44,8 @@ func template() -> RoadEdge:
 	result.lane_group = edge.lane_group.copy()
 	for lane in result.lane_group.lanes:
 		lane.setback = 0.0
+		lane.setback_a = 0.0
+		lane.setback_b = 0.0
 	result.marking_forms = edge.marking_forms.duplicate()
 	result.marking_colors = edge.marking_colors.duplicate()
 	result.marking_patterns = edge.marking_patterns.duplicate()

@@ -45,6 +45,13 @@ enum ArrowSize {
 	S9,
 }
 
+# @AI:VAR arrow bit masks: one entry lane may link many exits, directions are OR-ed together
+const ARROW_MASK_STRAIGHT := 1
+const ARROW_MASK_LEFT := 2
+const ARROW_MASK_RIGHT := 4
+const ARROW_MASK_U_TURN := 8
+
+
 const KIND_COUNT := 6
 const ARROW_COUNT := 14
 const ARROW_SIZE_COUNT := 5
@@ -67,11 +74,17 @@ const MEDIAN_WIDTH_MAX := 20.0
 const RAIL_WIDTH := 0.25
 
 # @AI:VAR kind stays int: enum assignment from stored ints must never fail
+var uid := 0
 var width := DEFAULT_WIDTH
 var kind: int = Kind.MOTOR
 var forward := true
 # @AI:VAR junction setback: manual stop-line retreat in metres, 0 = flush with the crosswalk
 var setback := 0.0
+
+# @AI:VAR median end setbacks: independent a / b retreat in metres, 0 = flush; road lanes ignore
+var setback_a := 0.0
+var setback_b := 0.0
+
 # @AI:VAR guidance arrow + size override: AUTO resolves in resolve_arrow / arrow_length
 var arrow: int = Arrow.AUTO
 var arrow_size: int = ArrowSize.AUTO
@@ -87,10 +100,20 @@ func _init(p_width: float = DEFAULT_WIDTH, p_kind: int = Kind.MOTOR, p_forward: 
 # @AI:FN <=RoadGraph.add_edge, HUD lane mirror ; deep copy keeps per-edge lanes isolated
 func copy() -> Lane:
 	var result := Lane.new(width, kind, forward)
+	result.uid = uid
 	result.setback = setback
+	result.setback_a = setback_a
+	result.setback_b = setback_b
 	result.arrow = arrow
 	result.arrow_size = arrow_size
 	return result
+
+
+# @AI:FN <=mesh paint, station paint, HUD ; effective retreat at one end
+func end_setback(at_a: bool) -> float:
+	if Lane.is_median(kind):
+		return setback_a if at_a else setback_b
+	return setback if forward == at_a else 0.0
 
 
 # @AI:FN <=HUD lane buttons/option labels ; match keeps types static, labels are Chinese
@@ -149,6 +172,42 @@ static func width_hint(kind_id: int) -> String:
 	if is_rail(kind_id):
 		return "护栏宽度固定 %.2f m" % RAIL_WIDTH
 	return "绿化带宽度范围 %.2f ~ %.2f m" % [MEDIAN_WIDTH_MIN, MEDIAN_WIDTH_MAX]
+
+
+static func turn_arrow(travel: Vector3, out_dir: Vector3) -> int:
+	var angle := absf(travel.angle_to(out_dir))
+	if angle < PI * 0.25:
+		return Arrow.STRAIGHT
+	if angle > PI * 0.75:
+		return Arrow.U_TURN
+	return Arrow.LEFT if travel.cross(out_dir).y > 0.0 else Arrow.RIGHT
+
+
+# @AI:FN <=_lane_arrow_mask ; one arrow enum -> direction bits, 0 = no direction
+static func arrow_mask(arrow: int) -> int:
+	match arrow:
+		Arrow.STRAIGHT:
+			return ARROW_MASK_STRAIGHT
+		Arrow.LEFT, Arrow.SLIGHT_LEFT:
+			return ARROW_MASK_LEFT
+		Arrow.RIGHT, Arrow.SLIGHT_RIGHT:
+			return ARROW_MASK_RIGHT
+		Arrow.U_TURN:
+			return ARROW_MASK_U_TURN
+		Arrow.LEFT_RIGHT:
+			return ARROW_MASK_LEFT | ARROW_MASK_RIGHT
+		Arrow.LEFT_STRAIGHT:
+			return ARROW_MASK_LEFT | ARROW_MASK_STRAIGHT
+		Arrow.RIGHT_STRAIGHT:
+			return ARROW_MASK_RIGHT | ARROW_MASK_STRAIGHT
+		Arrow.LEFT_U_TURN:
+			return ARROW_MASK_LEFT | ARROW_MASK_U_TURN
+		Arrow.RIGHT_U_TURN:
+			return ARROW_MASK_RIGHT | ARROW_MASK_U_TURN
+		Arrow.STRAIGHT_U_TURN:
+			return ARROW_MASK_STRAIGHT | ARROW_MASK_U_TURN
+		_:
+			return 0
 
 
 # @AI:FN <=HUD arrow dropdown ; display label per Arrow enum id
@@ -246,8 +305,17 @@ static func from_row(row: Dictionary) -> Lane:
 	var raw_width := float(row.get("width", fallback))
 	# @AI:WHY median only: a road lane keeps its historical 0.2~20 clamp, medians use their span
 	var width := fit_width(kind, raw_width) if is_median(kind) else clampf(raw_width, 0.2, 20.0)
-	var lane := Lane.new(width, kind, bool(row.get("forward", true)))
-	lane.setback = clampf(float(row.get("setback", 0.0)), 0.0, SETBACK_MAX)
+	var legacy_forward := bool(row.get("forward", true))
+	var lane := Lane.new(width, kind, legacy_forward)
+	lane.uid = maxi(0, int(row.get("uid", 0)))
+	var raw_setback := float(row.get("setback", 0.0))
+	lane.setback = clampf(raw_setback, 0.0, SETBACK_MAX)
+	# @AI:WHY legacy median rows: old forward picked one retreat end, migrate into the a/b pair
+	var median := is_median(kind)
+	var fallback_a := raw_setback if median and legacy_forward else 0.0
+	var fallback_b := raw_setback if median and not legacy_forward else 0.0
+	lane.setback_a = clampf(float(row.get("setback_a", fallback_a)), 0.0, SETBACK_MAX)
+	lane.setback_b = clampf(float(row.get("setback_b", fallback_b)), 0.0, SETBACK_MAX)
 	lane.arrow = clamp_arrow(int(row.get("arrow", Arrow.AUTO)))
 	lane.arrow_size = clamp_arrow_size(int(row.get("arrow_size", ArrowSize.AUTO)))
 	return lane

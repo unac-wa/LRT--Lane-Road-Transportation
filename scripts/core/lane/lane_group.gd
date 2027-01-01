@@ -26,6 +26,26 @@ var speed_limits: PackedInt32Array = []
 var offset := 0.0
 
 
+# 正数标识路段内的存续车道。局部增设车道使用负的区间编号。
+func ensure_ids() -> void:
+	var used := {}
+	var next := 1
+	for lane in lanes:
+		next = maxi(next, lane.uid + 1)
+	for lane in lanes:
+		if lane.uid == 0 or used.has(lane.uid):
+			lane.uid = next
+			next += 1
+		used[lane.uid] = true
+
+
+func index_of_uid(uid: int) -> int:
+	for i in lanes.size():
+		if lanes[i].uid == uid:
+			return i
+	return -1
+
+
 # @AI:BLOCK tags=lane.group.crud,speed.limit,reverse
 # @AI:FN <=RoadGraph.add_edge when no lane source is given
 static func make_default() -> LaneGroup:
@@ -57,7 +77,7 @@ func lane_count() -> int:
 
 
 # @AI:FN <=_auto_boundary ; lanes driving from a to b
-# @AI:WHY median skipped: a median carries no driving direction, its forward only picks the retreat end
+# @AI:WHY median skipped: a median carries no driving direction; its retreat lives in setback_a/b
 func forward_count() -> int:
 	var total := 0
 	for lane in lanes:
@@ -67,7 +87,7 @@ func forward_count() -> int:
 
 
 # @AI:FN <=_auto_boundary ; lanes driving from b to a
-# @AI:WHY median skipped: a median carries no driving direction, its forward only picks the retreat end
+# @AI:WHY median skipped: a median carries no driving direction; its retreat lives in setback_a/b
 func backward_count() -> int:
 	var total := 0
 	for lane in lanes:
@@ -95,6 +115,7 @@ func set_speed_limit(index: int, value: int) -> void:
 func insert_lane(index: int, lane: Lane, speed_limit := 0) -> void:
 	var at := clampi(index, 0, lanes.size())
 	lanes.insert(at, lane)
+	ensure_ids()
 	speed_limits.insert(at, snap_speed(speed_limit))
 
 
@@ -109,7 +130,7 @@ func remove_lane_at(index: int) -> void:
 
 # @AI:FN <=RoadGraph.reverse_lane_group ; mirror the stack, flip every travel lane
 # @AI:INVARIANT total_width is unchanged: the same widths are only reordered
-# @AI:WHY median lanes keep forward: their slot mirrors, direction has no meaning
+# @AI:WHY median lanes keep forward and a/b setbacks: only the slot mirrors, ends stay fixed
 func reverse_order() -> void:
 	if speed_limits.size() != lanes.size():
 		speed_limits.resize(lanes.size())
@@ -143,6 +164,7 @@ func replace_lanes(source: Array[Lane], limits := PackedInt32Array()) -> void:
 	lanes.clear()
 	for lane in source:
 		lanes.append(lane.copy())
+	ensure_ids()
 	speed_limits = limits.duplicate()
 	speed_limits.resize(lanes.size())
 	for i in speed_limits.size():
@@ -155,10 +177,13 @@ func to_dict() -> Dictionary:
 	var lane_rows: Array[Dictionary] = []
 	for lane in lanes:
 		lane_rows.append({
+			"uid": lane.uid,
 			"width": lane.width,
 			"kind": lane.kind,
 			"forward": lane.forward,
 			"setback": lane.setback,
+			"setback_a": lane.setback_a,
+			"setback_b": lane.setback_b,
 			"arrow": lane.arrow,
 			"arrow_size": lane.arrow_size,
 		})
@@ -186,4 +211,5 @@ static func from_dict(data: Dictionary) -> LaneGroup:
 	group.speed_limits.resize(group.lanes.size())
 	if group.lanes.is_empty():
 		group.replace_lanes(_default_lanes())
+	group.ensure_ids()
 	return group

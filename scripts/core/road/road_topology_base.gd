@@ -27,6 +27,8 @@ const JUNCTION_TRIM_CLAMP := 0.45
 var graph: RoadGraph
 var _curve_source: Callable
 var _candidate_source: Callable
+var blocked_stop := false
+const STOP_WARNING := "切分点位于公交站区内，请先移动或删除站点"
 
 
 # @AI:FN <=dissolve_node ; control offset of the sampled curve at node_id, relative to that end
@@ -172,6 +174,9 @@ func _split_params(edge_id: int, point: Vector3, reuse_node: int, guard: float =
 	var split_point := RoadGeometry.bezier_point(curve.p0, curve.ctrl_a, curve.ctrl_b, curve.p3, t)
 	var reach := minf(guard, drawn * 0.25)
 	var s := _arc_at_param(curve, t)
+	if not edge.stop_at(s).is_empty():
+		blocked_stop = true
+		return {}
 	if s < trim_a + reach or s > curve.total - trim_b - reach:
 		return {}
 	split_point.y = RoadGeometry.point_at_station(curve, s).y
@@ -419,6 +424,10 @@ func _split_resolved_edge(edge_id: int, curve: CurveSample, t: float, split_poin
 		reuse_node: int, lock_tangents: bool, ignore_transition_trim: bool) -> Dictionary:
 	var edge: RoadEdge = graph.edges[edge_id]
 	# @AI:WHY curve sample: a split on a ramp must place the new node on the deck, not the ground
+	var station := _arc_at_param(curve, t)
+	if not edge.stop_at(station).is_empty():
+		blocked_stop = true
+		return {}
 	var elevation := split_point.y
 	var node_id := reuse_node
 	if node_id == -1:
@@ -452,7 +461,7 @@ func _split_resolved_edge(edge_id: int, curve: CurveSample, t: float, split_poin
 		graph.set_edge_tangents(upper_id, Vector3.ZERO, edge.get_tangent(edge.b))
 	if graph.last_curve_edge == edge_id:
 		graph.last_curve_edge = upper_id
-	var station := _arc_at_param(curve, t)
+	RoadEdge.Stations.split(edge, lower, upper, station)
 	for pier in edge.bridge_piers:
 		if pier <= station:
 			lower.bridge_piers.append(pier)
@@ -526,13 +535,14 @@ func dissolve_node(node_id: int) -> int:
 	merged.crosswalk_length_b = second.get_crosswalk_length(second.b == n2)
 	merged.vertical_curve_a = first.get_vertical_curve(first.a != n1)
 	merged.vertical_curve_b = second.get_vertical_curve(second.a != n2)
-	if not first.bridge_piers.is_empty() or not second.bridge_piers.is_empty():
+	if not first.bridge_piers.is_empty() or not second.bridge_piers.is_empty() or not first.bus_stops.is_empty() or not second.bus_stops.is_empty() or not first.lane_edits.is_empty() or not second.lane_edits.is_empty():
 		var length := 0.0
 		for id in [first_id, second_id]:
 			var part := graph.edges[id]
 			var curve: CurveSample = _curve_source.call(id)
 			var span := curve.total if curve != null else graph.nodes[part.a].distance_to(graph.nodes[part.b])
 			var reverse := part.a != (n1 if id == first_id else node_id)
+			RoadEdge.Stations.append_part(merged, part, length, span, reverse)
 			for pier in part.bridge_piers:
 				merged.bridge_piers.append(length + (span - pier if reverse else pier))
 			length += span

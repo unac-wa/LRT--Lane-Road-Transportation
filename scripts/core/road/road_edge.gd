@@ -114,6 +114,44 @@ var vertical_curve_b := 0.0
 # 自 A 端起算的手动墩位。自动选址随下方道路变化，无须写入存档。
 var bridge_piers := PackedFloat32Array()
 
+const Stations := preload("res://scripts/core/road/road_stations.gd")
+var lane_edits: Array[Dictionary] = []
+var bus_stops: Array[Dictionary] = []
+
+
+func lanes_at(station: float) -> LaneGroup:
+	return Stations.section(self, station)
+
+
+func station_breaks() -> PackedFloat32Array:
+	return Stations.breaks(self)
+
+
+func bay_ratio(stop: Dictionary, station: float) -> float:
+	return Stations.ratio(stop, station, stop.forward)
+
+
+func bay_width(side: int, station: float) -> float:
+	for stop in bus_stops:
+		if stop.side == side and stop.bay and station >= stop.start and station <= stop.end:
+			return (stop.depth + (2.0 if stop.platform else 0.0)) * bay_ratio(stop, station)
+	return 0.0
+
+
+func stop_bike_width(stop: Dictionary, station: float) -> float:
+	return Stations.bike_width(width, lanes_at(station), stop.side)
+
+
+func stop_offset(stop: Dictionary, station: float) -> float:
+	return Stations.stop_offset(self, stop, station)
+
+
+func stop_at(station: float) -> Dictionary:
+	for stop in bus_stops:
+		if station > stop.start + 0.001 and station < stop.end - 0.001:
+			return stop
+	return {}
+
 # @AI:VAR bike strip stop-line retreat per side, metres, 0 = flush with the crosswalk
 var bike_setback_left := 0.0
 var bike_setback_right := 0.0
@@ -177,6 +215,8 @@ func enforce_kind() -> void:
 	bike_setback_left = 0.0
 	bike_setback_right = 0.0
 	lane_group = LaneGroup.new()
+	lane_edits.clear()
+	bus_stops.clear()
 	marking_forms.clear()
 	marking_colors.clear()
 	marking_patterns.clear()
@@ -385,6 +425,8 @@ func copy() -> RoadEdge:
 	result.vertical_curve_a = vertical_curve_a
 	result.vertical_curve_b = vertical_curve_b
 	result.bridge_piers = bridge_piers.duplicate()
+	result.lane_edits = lane_edits.duplicate(true)
+	result.bus_stops = bus_stops.duplicate(true)
 	result.bike_setback_left = bike_setback_left
 	result.bike_setback_right = bike_setback_right
 	result.marking_forms = marking_forms.duplicate()
@@ -420,6 +462,8 @@ func to_dict() -> Dictionary:
 		"vertical_curve_a": vertical_curve_a,
 		"vertical_curve_b": vertical_curve_b,
 		"bridge_piers": bridge_piers.duplicate(),
+		"lane_edits": lane_edits.duplicate(true),
+		"bus_stops": bus_stops.duplicate(true),
 		"bike_setback_left": bike_setback_left,
 		"bike_setback_right": bike_setback_right,
 		"forms": _flat_pairs(marking_forms),
@@ -443,6 +487,7 @@ static func from_dict(data: Dictionary) -> RoadEdge:
 	edge.stop_solid = clampf(float(data.get("stop_solid", DEFAULT_STOP_SOLID)), 0.0, 200.0)
 	var raw_group: Variant = data.get("lanes", {})
 	edge.lane_group = LaneGroup.from_dict(raw_group if raw_group is Dictionary else {})
+	Stations.restore(edge, data)
 	edge.ctrl_a = _flat(data.get("ctrl_a", Vector3.ZERO))
 	edge.ctrl_b = _flat(data.get("ctrl_b", Vector3.ZERO))
 	edge.manual_curve = bool(data.get("manual_curve", false))

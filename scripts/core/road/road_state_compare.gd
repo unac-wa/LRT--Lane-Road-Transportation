@@ -37,6 +37,8 @@ static func _same_geometry(a: RoadEdge, b: RoadEdge) -> bool:
 		return false
 	if a.bridge_piers != b.bridge_piers:
 		return false
+	if a.lane_edits != b.lane_edits or a.bus_stops != b.bus_stops:
+		return false
 	if a.bike_setback_left != b.bike_setback_left or a.bike_setback_right != b.bike_setback_right:
 		return false
 	return same_props(a.prop_override, b.prop_override)
@@ -49,7 +51,9 @@ static func _lane_change(a: LaneGroup, b: LaneGroup) -> EdgeChange:
 	for i in a.lanes.size():
 		var left := a.lanes[i]
 		var right := b.lanes[i]
-		if left.width != right.width or left.kind != right.kind or left.forward != right.forward or left.setback != right.setback:
+		if left.uid != right.uid or left.width != right.width or left.kind != right.kind \
+				or left.forward != right.forward or left.setback != right.setback \
+				or left.setback_a != right.setback_a or left.setback_b != right.setback_b:
 			return EdgeChange.GEOMETRY
 		if left.arrow != right.arrow or left.arrow_size != right.arrow_size:
 			changed = EdgeChange.DECAL

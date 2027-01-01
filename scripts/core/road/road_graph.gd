@@ -711,6 +711,8 @@ func add_edge_from_template(a: int, b: int, template: RoadEdge) -> int:
 	_next_edge += 1
 	var edge := template.copy()
 	edge.bridge_piers = PackedFloat32Array()
+	edge.lane_edits.clear()
+	edge.bus_stops.clear()
 	edge.a = a
 	edge.b = b
 	edges[id] = edge
@@ -1110,7 +1112,8 @@ func edit_lane_shape(edge_id: int, index: int, kind: int, width: float, locked: 
 	kind = Lane.clamp_kind(kind)
 	var fitted := Lane.edit_width(kind, width)
 	var delta := fitted - lane.width
-	if kind == lane.kind and is_zero_approx(delta):
+	var cleared := _clear_local_lane(edges[edge_id], lane.uid, kind != lane.kind)
+	if kind == lane.kind and is_zero_approx(delta) and not cleared:
 		return
 	lane.kind = kind
 	lane.width = fitted
@@ -1187,6 +1190,7 @@ func set_lane_width(edge_id: int, lane_index: int, width: float) -> void:
 	var lane := _lane_at(edge_id, lane_index)
 	if lane == null:
 		return
+	_clear_local_lane(edges[edge_id], lane.uid, false)
 	lane.width = width
 	_commit_edge(edge_id)
 
@@ -1197,6 +1201,19 @@ func set_lane_setback(edge_id: int, lane_index: int, value: float) -> void:
 	if lane == null:
 		return
 	lane.setback = clampf(snappedf(value, 0.5), 0.0, Lane.SETBACK_MAX)
+	_commit_edge(edge_id)
+
+
+# @AI:FN <=main_base.gd:_on_median_setback_changed ; independent median retreat per end
+func set_median_setback(edge_id: int, lane_index: int, at_b: bool, value: float) -> void:
+	var lane := _lane_at(edge_id, lane_index)
+	if lane == null or not Lane.is_median(lane.kind):
+		return
+	var clamped := clampf(snappedf(value, 0.5), 0.0, Lane.SETBACK_MAX)
+	if at_b:
+		lane.setback_b = clamped
+	else:
+		lane.setback_a = clamped
 	_commit_edge(edge_id)
 
 
@@ -1240,7 +1257,7 @@ func set_bike_setback(edge_id: int, left: bool, value: float) -> void:
 # @AI:FN <=main.gd lane direction toggle
 func set_lane_forward(edge_id: int, lane_index: int, forward: bool) -> void:
 	var lane := _lane_at(edge_id, lane_index)
-	if lane == null:
+	if lane == null or Lane.is_median(lane.kind):
 		return
 	lane.forward = forward
 	_commit_edge(edge_id)
@@ -1254,6 +1271,12 @@ func reverse_lane_group(edge_id: int) -> void:
 	if edge == null:
 		return
 	edge.lane_group.reverse_order()
+	var order := PackedInt32Array()
+	for i in edge.lane_group.lane_count():
+		order.append(edge.lane_group.lane_count() - 1 - i)
+	_remap_lane_references(edge_id, order)
+	for row in edge.lane_edits:
+		row.side = -row.side
 	edge.mirror_markings(edge.lane_group.lanes.size())
 	_commit_edge(edge_id)
 
@@ -1264,6 +1287,8 @@ func set_lane_kind(edge_id: int, lane_index: int, kind: int) -> void:
 	var lane := _lane_at(edge_id, lane_index)
 	if lane == null:
 		return
+	if lane.kind != Lane.clamp_kind(kind):
+		_clear_local_lane(edges[edge_id], lane.uid, true)
 	lane.kind = Lane.clamp_kind(kind)
 	# @AI:WHY median only: road lanes keep their width until the HUD clamps and re-emits it
 	if Lane.is_median(lane.kind):
@@ -1273,8 +1298,8 @@ func set_lane_kind(edge_id: int, lane_index: int, kind: int) -> void:
 
 # @AI:FN <=main_ui.gd lane add handler ; insert_at is absolute, -1 appends
 # @AI:WHY inherit direction from neighbour: avoids accidental opposing lane in one half
-func add_lane(edge_id: int, insert_at: int = -1) -> int:
-	return _insert_lane(edge_id, insert_at, Lane.DEFAULT_WIDTH, Lane.Kind.MOTOR)
+func add_lane(edge_id: int, insert_at: int = -1, fixed_width := true, bike_ids: Array = []) -> int:
+	return _insert_lane(edge_id, insert_at, Lane.DEFAULT_WIDTH, Lane.Kind.MOTOR, fixed_width, bike_ids)
 
 
 # @AI:FN <=main_ui.gd median handler ; inserts one median lane at the absolute index
@@ -1283,7 +1308,7 @@ func add_median(edge_id: int, insert_at: int = -1) -> int:
 	return _insert_lane(edge_id, insert_at, Lane.DEFAULT_MEDIAN_WIDTH, Lane.Kind.MEDIAN_GREEN)
 
 
-func _insert_lane(edge_id: int, insert_at: int, width: float, kind: int) -> int:
+func _insert_lane(edge_id: int, insert_at: int, width: float, kind: int, fixed_width := true, bike_ids: Array = []) -> int:
 	var edge := _edge_or_null(edge_id)
 	if edge == null or edge.is_sidewalk():
 		return -1
@@ -1294,6 +1319,8 @@ func _insert_lane(edge_id: int, insert_at: int, width: float, kind: int) -> int:
 	if count > 0:
 		forward = group.lanes[mini(index, count - 1)].forward
 	group.speed_limits.resize(count)
+	if kind == Lane.Kind.MOTOR and fixed_width:
+		RoadEdge.Stations.make_room(group, edge.width, width, bike_ids)
 	group.insert_lane(index, Lane.new(width, kind, forward))
 	if index < count:
 		var index_map := PackedInt32Array()
@@ -1322,6 +1349,7 @@ func remove_lane(edge_id: int, lane_index: int) -> int:
 			index_map.append(-1)
 		else:
 			index_map.append(i - 1)
+	_clear_local_lane(edge, group.lanes[lane_index].uid, true)
 	group.remove_lane_at(lane_index)
 	_remap_lane_references(edge_id, index_map)
 	_mark_tangent_scope(edge_id)
@@ -1355,6 +1383,8 @@ func apply_lane_preset(edge_id: int, preset: LanePreset) -> void:
 	if edge == null or edge.is_sidewalk() or preset == null or preset.lanes.is_empty():
 		return
 	preset.apply_to(edge)
+	edge.lane_edits.clear()
+	edge.lane_group.ensure_ids()
 	_commit_edge(edge_id)
 
 
@@ -1379,6 +1409,8 @@ func apply_road_presets(edge_ids: PackedInt32Array, preset: RoadPreset, keep_wid
 		if not can_apply_road_preset(eid, preset):
 			continue
 		preset.write_to(edges[eid], keep_width)
+		edges[eid].lane_edits.clear()
+		edges[eid].lane_group.ensure_ids()
 		seeds.append(eid)
 		applied += 1
 	if applied == 0:
@@ -2236,7 +2268,7 @@ func _commit_custom() -> void:
 	changed.emit()
 
 
-# @AI:FN <=set_edge_prop_override, set_crosswalk_length, set_lane_offset, set_lane_width, set_lane_setback, set_bike_setback, set_lane_forward, reverse_lane_group, set_lane_kind, set_lane_speed, set_lane_speeds, apply_lane_preset ; edge mark + changed broadcast
+# @AI:FN <=set_edge_prop_override, set_crosswalk_length, set_lane_offset, set_lane_width, set_lane_setback, set_median_setback, set_bike_setback, set_lane_forward, reverse_lane_group, set_lane_kind, set_lane_speed, set_lane_speeds, apply_lane_preset ; edge mark + changed broadcast
 # @AI:WHY pair: store classes never emit, the graph is the single notification source
 func _commit_edge(eid: int) -> void:
 	# 匝道方向、车道宽度等编辑会改变相邻端面的裁剪和补片碰撞范围。
@@ -2402,6 +2434,66 @@ func _mark_tangent_scope(eid: int) -> void:
 
 func pending_geometry() -> Dictionary:
 	return {"edges": _dirty_edges, "nodes": _dirty_nodes, "face_nodes": _dirty_face_nodes}
+
+
+static func _clear_local_lane(edge: RoadEdge, uid: int, remove_all: bool) -> bool:
+	var before := edge.lane_edits.size()
+	for i in range(before - 1, -1, -1):
+		var row := edge.lane_edits[i]
+		if row.lane_id == uid and (remove_all or row.kind == "width"):
+			edge.lane_edits.remove_at(i)
+		elif remove_all and row.has("bike_lane_ids"):
+			row.bike_lane_ids.erase(uid)
+	return before != edge.lane_edits.size()
+
+
+func edit_station(eid: int, action: StringName, data: Dictionary, lower: float, upper: float) -> String:
+	if not edges.has(eid) or action not in [&"lane_edit_upsert", &"lane_edit_remove", &"bus_stop_upsert", &"bus_stop_remove"]:
+		return "请选择一条车行道路段"
+	var stop := String(action).begins_with("bus_stop")
+	var error := RoadEdge.Stations.edit(edges[eid], data, stop, String(action).ends_with("remove"), lower, upper)
+	if error.is_empty():
+		var rebuild := stop or not edges[eid].bus_stops.is_empty()
+		for lane in edges[eid].lane_group.lanes:
+			rebuild = rebuild or Lane.is_median(lane.kind)
+		if rebuild:
+			mark_edge(eid)
+		else:
+			mark_edge_paint(eid)
+		changed.emit()
+	return error
+
+
+# 仅在一次编辑结束时裁剪，拖动中途缩短再拉回不会丢掉区间。
+var station_length_source := Callable()
+
+
+func trim_station_ranges(before: RoadState) -> void:
+	var touched := false
+	for eid in edges:
+		var edge := edges[eid]
+		if edge.lane_edits.is_empty() and edge.bus_stops.is_empty():
+			continue
+		var old: RoadEdge = before.edges.get(eid)
+		if old == null:
+			continue
+		if before.nodes.get(old.a) == nodes[edge.a] and before.nodes.get(old.b) == nodes[edge.b] \
+				and old.manual_curve == edge.manual_curve and old.ctrl_a == edge.ctrl_a and old.ctrl_b == edge.ctrl_b \
+				and old.tangent_start == edge.tangent_start and old.tangent_end == edge.tangent_end:
+			continue
+		var length := edge_length(eid)
+		if station_length_source.is_valid():
+			length = station_length_source.call(eid)
+		elif edge.manual_curve:
+			var a := nodes[edge.a]
+			var b := nodes[edge.b]
+			var points := RoadSampler.sample_cubic(a, a + edge.ctrl_a, b + edge.ctrl_b, b, 0.01).points
+			length = CurveUtil.arc_length_table(points)[-1]
+		if RoadEdge.Stations.shorten(edge, length):
+			mark_edge(eid)
+			touched = true
+	if touched:
+		changed.emit()
 
 
 func set_bridge_piers(eid: int, stations: PackedFloat32Array) -> void:

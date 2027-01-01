@@ -45,8 +45,8 @@ static func lane_key(edge_id: int, slot: int) -> String:
 	return "%d:%d" % [edge_id, slot]
 
 
-func add_phase() -> void:
-	phases.append(_phase_pack(PackedInt32Array()))
+func add_phase(index := -1) -> void:
+	phases.insert(index if index >= 0 else phases.size(), _phase_pack(PackedInt32Array()))
 
 
 func controls_lane(key: String) -> bool:
@@ -77,6 +77,18 @@ func set_lane_mode(phase_index: int, key: String, mode: int) -> void:
 	if not phase.has("modes"):
 		phase["modes"] = {}
 	phase["modes"][key] = clampi(mode, Mode.STOP, Mode.ENTER_WAIT)
+
+
+# A draft preview and a running controller must agree at yellow and all-red boundaries.
+func lane_state_at(phase: int, window: int, arm: int, key: String, has_wait: bool) -> int:
+	if window >= State.RED:
+		return State.RED
+	var mode := lane_mode(phase, key, arm)
+	if mode == Mode.GO:
+		return window
+	if mode == Mode.ENTER_WAIT and has_wait and window == State.GREEN:
+		return State.ENTER_WAIT
+	return State.RED
 
 
 func remap_lanes(edge_id: int, index_map: PackedInt32Array) -> void:

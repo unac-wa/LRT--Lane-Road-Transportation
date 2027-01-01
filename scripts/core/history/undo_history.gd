@@ -72,6 +72,7 @@ func commit(graph: RoadGraph, tag: String = "") -> void:
 	if graph == null:
 		_before = null
 		return
+	graph.trim_station_ranges(_before)
 	var current := RoadState.capture(graph)
 	if _same_state(_before, current):
 		_before = null
