@@ -516,7 +516,8 @@ func _on_rename_input(event: InputEvent) -> void:
 
 
 func _close_rename() -> void:
-	_rename_edit.release_focus()
+	if _rename_edit.is_inside_tree() and _rename_edit.has_focus():
+		_rename_edit.release_focus()
 	_rename_row.hide()
 	%FilterRow.show()
 

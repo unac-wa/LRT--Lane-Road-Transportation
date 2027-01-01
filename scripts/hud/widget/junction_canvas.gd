@@ -51,6 +51,9 @@ var _angle := 0.0
 var selected := 0
 var draft: SignalPlan
 var phase := 0
+var preview_state := -1
+var preview_phase := -1
+var preview_plan: SignalPlan
 var _center := Vector2.ZERO
 var _span := Vector2.ONE
 var _approach := MIN_APPROACH
@@ -248,9 +251,9 @@ func _draw() -> void:
 		_draw_guides()
 		return
 	for i in rows.size():
-		if rows[i].get("path") != null and i != selected:
+		if rows[i].get("path") != null and i != selected and (preview_state < 0 or _mode(rows[i]) == SignalPlan.Mode.ENTER_WAIT):
 			_draw_path(rows[i].path, false)
-	if show_traces:
+	if show_traces or preview_state >= 0:
 		for i in rows.size():
 			if i != selected:
 				_draw_trace(rows[i], false)
@@ -258,11 +261,13 @@ func _draw() -> void:
 	for i in rows.size():
 		_draw_badge(i)
 	var path: JunctionPath.Wait = rows[selected].get("path")
-	if path != null:
+	if path != null and (preview_state < 0 or _mode(rows[selected]) == SignalPlan.Mode.ENTER_WAIT):
 		_draw_path(_preview if _preview != null else path, true)
 
 
 func _draw_arrow(at: Vector2, heading: Vector2, arrow: int, height: float, tint: Color) -> void:
+	if arrow == Lane.Arrow.NONE:
+		return
 	var texture: Texture2D = ARROWS.get(arrow, ARROWS[Lane.Arrow.STRAIGHT])
 	var extent := Vector2(maxf(5.0, height * texture.get_width() / texture.get_height()), height)
 	draw_set_transform(at, Vector2.UP.angle_to(heading))
@@ -275,7 +280,7 @@ func _draw_exits(arm: Dictionary, end: Vector2) -> void:
 	var s := _scale()
 	for lane in arm.exits:
 		var start := _screen(lane.entry)
-		var active: bool = not guide_mode and show_traces and rows[selected].target == lane.id
+		var active: bool = not guide_mode and _trace_visible(rows[selected]) and _targets_lane(rows[selected], lane.id)
 		var tint := BLUE if active else Color("#abb8c3")
 		var line := start + out * s * (LaneGraph.STOP_PAD + float(arm.crossing_width) + 0.5)
 		var shift := out.orthogonal() * s * float(lane.width) * 0.5
@@ -288,16 +293,35 @@ func _draw_exits(arm: Dictionary, end: Vector2) -> void:
 			_text(start + end - out * s, str(lane.slot + 1), BLUE, 15)
 
 
+func _targets_lane(row: Dictionary, lane_id: int) -> bool:
+	return row.targets.has(lane_id) if row.has("targets") else row.target == lane_id
+
+
+func _trace_visible(row: Dictionary) -> bool:
+	return _mode(row) == SignalPlan.Mode.GO if preview_state >= 0 else show_traces
+
+
 func _draw_trace(row: Dictionary, active: bool) -> void:
-	var points: PackedVector3Array = row.trace
+	if not _trace_visible(row):
+		return
 	if active and _preview != null:
-		points = _preview.points
+		_draw_trace_line(_preview.points, row, active)
+		return
+	for points: PackedVector3Array in row.get("traces", [row.trace]):
+		_draw_trace_line(points, row, active)
+
+
+func _draw_trace_line(points: PackedVector3Array, row: Dictionary, active: bool) -> void:
 	if points.size() < 2:
 		return
 	var trace := PackedVector2Array()
 	for point in points:
 		trace.append(_project(point))
 	var tint := BLUE if active else Color(_color(row), 0.55)
+	if preview_state >= 0:
+		tint = _color(row)
+	elif not row.get("conflict", "").is_empty():
+		tint = ORANGE
 	if active:
 		draw_polyline(trace, INK, 6.5, true)
 	draw_polyline(trace, tint, 3.5 if active else 1.8, true)
@@ -321,9 +345,8 @@ func _draw_guides() -> void:
 				_draw_guide_wire(row, target, ORANGE, 4.0 if target == _guide_hover else 2.5)
 		if not has_manual:
 			for target in _guide_outlets:
-				if _guide_outlets[target].id == row.target:
+				if _targets_lane(row, _guide_outlets[target].id):
 					_draw_guide_wire(row, target, Color(HudStyle.COLOR_ROW_LABEL, 0.6), 2.0)
-					break
 		if _can_guide_to(_guide_hover) and not _guide_links.has(_guide_pair_to(_guide_hover)):
 			_draw_guide_wire(row, _guide_hover, GUIDE_ADD, 3.5)
 	for key in _guide_inlets:
@@ -426,10 +449,26 @@ func _activate_guide(key: Vector2i) -> void:
 	_update_guide_hint()
 
 
+func preview_lamp(row: Dictionary) -> int:
+	if preview_state < 0 or preview_plan == null:
+		return -1
+	return preview_plan.lane_state_at(preview_phase, preview_state, row.arm, row.key, row.wait_valid)
+
+
+func _mode(row: Dictionary) -> int:
+	match preview_lamp(row):
+		SignalPlan.State.RED: return SignalPlan.Mode.STOP
+		SignalPlan.State.ENTER_WAIT: return SignalPlan.Mode.ENTER_WAIT
+		SignalPlan.State.GREEN, SignalPlan.State.YELLOW: return SignalPlan.Mode.GO
+	return draft.lane_mode(phase, row.key, row.arm) if draft != null else -1
+
+
 func _color(row: Dictionary) -> Color:
 	if guide_mode or draft == null:
 		return HudStyle.COLOR_ROW_LABEL
-	return MODES[draft.lane_mode(phase, row.key, row.arm)]
+	if preview_lamp(row) == SignalPlan.State.YELLOW:
+		return Color("#ffd068")
+	return MODES[_mode(row)]
 
 
 func _draw_lane(i: int) -> void:
@@ -464,7 +503,7 @@ func _draw_badge(i: int) -> void:
 	var p := _badge(row)
 	var color := _color(row)
 	var radius := clampf(_scale() * row.width * 0.40, 11, 19)
-	var mode := draft.lane_mode(phase, row.key, row.arm) if draft != null else -1
+	var mode := _mode(row)
 	if i == selected or i == _hover:
 		_badge_shape(p, radius + 4, mode, Color.WHITE if selected == i else HudStyle.COLOR_MUTED)
 		_badge_shape(p, radius + 2, mode, INK)
@@ -526,6 +565,9 @@ func _draw_path(path: JunctionPath.Wait, active: bool) -> void:
 	zone.append(p)
 	var side := Vector2(stop.basis.z.x, stop.basis.z.z).rotated(_angle) * _scale() * path.source.width * 0.48
 	var tint := BLUE if active else Color("#91a8b7")
+	if preview_state >= 0:
+		tint = BLUE
+		active = false
 	if active and _invalid:
 		tint = MODES[0]
 	draw_polyline(zone, Color(tint, 0.24), side.length() * 1.8, true)
@@ -582,6 +624,8 @@ func _pick(pos: Vector2) -> int:
 
 
 func _handle(pos: Vector2) -> int:
+	if preview_state >= 0:
+		return Drag.NONE
 	var path: JunctionPath.Wait = rows[selected].get("path")
 	if path == null:
 		return Drag.NONE

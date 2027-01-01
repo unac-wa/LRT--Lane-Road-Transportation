@@ -5,7 +5,7 @@ extends Control
 #@ai:role=hud_lane_diagram|extends=Control|deps=hud_chrome_style.gd,hud_style.gd,lane.gd,bike_lane_calculator.gd,mixed_road_fields.gd|callers=lane_panel.gd|risk=3
 #@ai:tags=hud,lane,diagram,width,drag,pick,order,double.click
 # @AI:INVARIANT display order is right-to-left: lane index 0 sits on the right edge
-# @AI:INVARIANT lane number = lanes.size() - index, so 01 is leftmost
+# @AI:INVARIANT lane number = slot + 1, matching the junction editor; drawing order stays unchanged
 # @AI:INVARIANT draft width only overrides the selected lane while a resize drag is active
 # @AI:WHY own draw: the sample cross-section look (striped sidewalk, median, active handle) is not a widget
 
@@ -39,6 +39,8 @@ const FIELD_LABELS := {
 	&"sidewalk_left": "左人行道",
 	&"sidewalk_right": "右人行道",
 	&"lane_setback": "停止线退缩",
+	&"lane_setback_a": "隔离带 A 端退缩",
+	&"lane_setback_b": "隔离带 B 端退缩",
 	&"bike_setback_left": "左非机动车道退缩",
 	&"bike_setback_right": "右非机动车道退缩",
 }
@@ -98,6 +100,7 @@ var _draft_key: StringName = &""
 var _draft_index := -1
 var _draft_value := 0.0
 var _hover_field: StringName = &""
+var width_only := false
 
 
 # @AI:FN engine enter tree ; start idle, repaint on resize, install tooltip
@@ -161,6 +164,8 @@ func _field_value(key: StringName, index := -1) -> float:
 		&"bike_setback_left": return _bike_setbacks.x
 		&"bike_setback_right": return _bike_setbacks.y
 		&"lane_setback": return _lanes[index].setback
+		&"lane_setback_a": return _lanes[index].setback_a
+		&"lane_setback_b": return _lanes[index].setback_b
 	return 0.0
 
 
@@ -169,6 +174,10 @@ func _is_sidewalk(key: StringName) -> bool:
 
 
 func _forward(key: StringName, index: int) -> bool:
+	if key == &"lane_setback_a":
+		return true
+	if key == &"lane_setback_b":
+		return false
 	if key == &"lane_setback":
 		return _lanes[index].forward
 	return _lanes[_lanes.size() - 1 if key == &"bike_setback_left" else 0].forward
@@ -391,6 +400,21 @@ func _draw_travel(rect: Rect2, key: StringName, index: int, color: Color, median
 		draw_texture_rect(texture, Rect2(center - extent * 0.5, extent), false)
 
 
+# @AI:FN <=_draw_lane ; median cell with independent a / b retreat lines and kind label
+func _draw_median(rect: Rect2, index: int, color: Color, label: String) -> void:
+	for key: StringName in [&"lane_setback_a", &"lane_setback_b"]:
+		var line := _stop_line(rect, key, index)
+		var draft: bool = _draft_key == key and _draft_index == index
+		var hover: bool = _hover_field == key and _hovered == index
+		var line_color: Color = HudChromeStyle.COLOR_ACCENT_HOVER if draft else (HOVER_OUTLINE if hover else TEXT_VALUE)
+		draw_style_box(_box(line_color, 2, BG, 0), line)
+	var icon_size := mini(14, int(rect.size.x) - 4)
+	if icon_size < 9:
+		return
+	var center := rect.get_center()
+	_draw_text(rect, label, center.y - rect.position.y + 5.0, 12, color)
+
+
 # @AI:FN <=_draw ; one lane cell: fill, number, arrow or kind, width and active handle
 func _draw_lane(index: int, cell: Rect2) -> void:
 	var lane := _lanes[index]
@@ -420,12 +444,12 @@ func _draw_lane(index: int, cell: Rect2) -> void:
 	if lane.kind == Lane.Kind.BIKE and not mixed_kind and cell.size.x >= 38.0:
 		caption.size.x *= 0.5
 		_draw_bike_icon(Rect2(caption.position + Vector2.RIGHT * caption.size.x, caption.size), top_color)
-	_draw_text(caption, "%02d" % (_lanes.size() - index), 19.0, 12 if cell.size.x >= 26.0 else 11, top_color)
+	_draw_text(caption, "%02d" % (index + 1), 19.0, 12 if cell.size.x >= 26.0 else 11, top_color)
 	if is_median:
 		var kind_text := "栅栏" if lane.kind == Lane.Kind.MEDIAN_RAIL else "绿化"
 		if lane.kind == Lane.Kind.MEDIAN_HIGHWAY:
 			kind_text = "波形"
-		_draw_travel(cell, &"lane_setback", index, HudChromeStyle.COLOR_ACCENT_HOVER if selected else TEXT_VALUE, kind_text)
+		_draw_median(cell, index, HudChromeStyle.COLOR_ACCENT_HOVER if selected else TEXT_VALUE, kind_text)
 	elif mixed_kind:
 		_draw_text(cell, "混合", cell.size.y * 0.5 + 5.0, 13, HudChromeStyle.COLOR_ACCENT_HOVER if selected else TEXT_TOP)
 	else:
@@ -467,6 +491,8 @@ static func _box(fill: Color, radius: int, border: Color, border_width: int) -> 
 # @AI:FN <=_gui_input, _press, _leave ; lane under point, grip hit widens the right boundary
 func _hit(point: Vector2, grip: bool) -> int:
 	for i in _cells.size():
+		if width_only and (not grip or i != _selected):
+			continue
 		var rect := _cells[i]
 		if grip:
 			if Lane.is_rail(_lanes[i].kind):
@@ -482,7 +508,7 @@ func _dragging() -> bool:
 
 
 func _field_at(point: Vector2, index: int) -> StringName:
-	if _cells.is_empty() or not Rect2(Vector2.ZERO, size).has_point(point):
+	if width_only or _cells.is_empty() or not Rect2(Vector2.ZERO, size).has_point(point):
 		return &""
 	if point.x < _left_side.end.x:
 		return &"sidewalk_left"
@@ -498,8 +524,14 @@ func _field_at(point: Vector2, index: int) -> StringName:
 		key = &"bike_setback_right"
 		cell = _right_bike
 	elif index >= 0 and not _mixed_fields.is_lane_kind_mixed(index):
-		key = &"lane_setback"
 		cell = _cells[index]
+		if Lane.is_median(_lanes[index].kind):
+			for median_key: StringName in [&"lane_setback_a", &"lane_setback_b"]:
+				var median_line := _stop_line(cell, median_key, index)
+				if absf(point.y - median_line.get_center().y) <= STOP_GRIP and point.x >= median_line.position.x and point.x <= median_line.end.x:
+					return median_key
+			return &""
+		key = &"lane_setback"
 	else:
 		return &""
 	var line := _stop_line(cell, key, index)
@@ -522,7 +554,7 @@ func _update_hover(point: Vector2) -> void:
 		tooltip_text = "%s  %.2f m\n%s" % [_field_label(key, index), _field_value(key, index), hint]
 	elif grip >= 0 or index >= 0:
 		mouse_default_cursor_shape = CURSOR_HSIZE if grip >= 0 else CURSOR_POINTING_HAND
-		tooltip_text = LANE_HINT
+		tooltip_text = "拖动车道边界调整区间宽度" if width_only else LANE_HINT
 	else:
 		mouse_default_cursor_shape = CURSOR_ARROW
 		tooltip_text = ""
@@ -573,7 +605,7 @@ func _press(point: Vector2, button: int, double_click := false) -> void:
 	var key := _field_at(point, index) if button == MOUSE_BUTTON_LEFT else &""
 	_press_point = point
 	if key != &"":
-		if key == &"lane_setback":
+		if key in [&"lane_setback", &"lane_setback_a", &"lane_setback_b"]:
 			lane_selected.emit(index)
 		_pressed = index
 		_drag_field = key

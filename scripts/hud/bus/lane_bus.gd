@@ -23,6 +23,7 @@ signal lane_kind_changed(index: int, kind: int)  # @AI:SIG emit=lane_page.gd,lan
 signal lane_speed_changed(index: int, speed: int)  # @AI:SIG emit=lane_page.gd,lane_panel.gd:_on_lane_speed_changed ; connect=main.gd:_connect_hud
 signal lane_speeds_changed(speeds: PackedInt32Array)  # @AI:SIG emit=lane_page.gd,lane_panel.gd:_apply_group_speed ; connect=main.gd:_connect_hud
 signal lane_setback_changed(index: int, value: float)  # @AI:SIG emit=lane_page.gd,lane_panel.gd:_on_lane_setback_changed ; connect=main.gd:_connect_hud
+signal median_setback_changed(index: int, at_b: bool, value: float)  # @AI:SIG emit=lane_page.gd,lane_panel.gd:_on_median_setback_changed ; connect=main.gd:_connect_hud
 signal lane_arrow_changed(index: int, arrow: int)  # @AI:SIG emit=lane_page.gd,lane_panel.gd:_on_arrow_pressed ; connect=main.gd:_connect_hud
 signal lane_arrow_size_changed(index: int, size: int)  # @AI:SIG emit=lane_page.gd,lane_panel.gd:_on_arrow_size_selected ; connect=main.gd:_connect_hud
 signal bike_setback_changed(left: bool, value: float)  # @AI:SIG emit=lane_page.gd,lane_panel.gd:_on_bike_setback_changed ; connect=main.gd:_connect_hud

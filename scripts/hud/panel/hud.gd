@@ -654,6 +654,10 @@ func set_curve_reset_enabled(on: bool) -> void:
 
 
 # @AI:FN <=main_base.gd lane ops ; true = road width follows lane total deltas
+func selected_bike_ids() -> Array:
+	return _surface_page.selected_bike_ids() if _surface_page != null else []
+
+
 func is_lane_width_locked() -> bool:
 	if _surface_page != null:
 		return _surface_page.is_lane_width_locked()

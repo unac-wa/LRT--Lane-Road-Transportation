@@ -12,6 +12,8 @@ extends ColorRect
 const PHASE_TAB_SCENE := preload("res://scenes/hud/rows/signal_phase_tab.tscn")
 const LIGHT_COLORS := [Color("#61dd9b"), Color("#ffd068"), Color("#ff7974")]
 const MODE_NAMES := ["停车", "放行", "进入待行区"]
+const Timeline := preload("res://scripts/hud/widget/signal_timeline.gd")
+enum Preview { OFF, PLAYING, PAUSED, LIVE }
 
 signal controls_changed(node: int, edge: int, slot: int, controls: PackedVector2Array)  # @AI:SIG emit=_apply_controls ; connect=hud.gd:set_junction_map
 signal setback_changed(node: int, edge: int, slot: int, value: float)  # @AI:SIG emit=_set_marking ; connect=hud.gd:set_junction_map
@@ -56,6 +58,12 @@ signal guide_toggled(node: int, pair: Vector4i)
 @onready var _length: DragNumber = %LengthField
 @onready var _reset: Button = %ResetButton
 @onready var _details: Label = %Details
+@onready var _timeline: Timeline = %Timeline
+@onready var _preview_status: Label = %PreviewStatus
+@onready var _preview_play: Button = %PreviewPlay
+@onready var _follow_live: Button = %FollowLive
+@onready var _wait_guide: Label = %WaitGuide
+@onready var _wait_pair: Button = %WaitPair
 
 # @AI:VAR runtime state: node rows, selected row index and channel echo guard
 var _page: HudSignalPage
@@ -63,6 +71,9 @@ var _node := -1
 var _rows: Array[Dictionary] = []
 var _sync_channel := false
 var _shown_phase := -1
+var _preview := Preview.OFF
+var _live_window := Vector3(-1, SignalPlan.State.RED, 0)
+var _restore_road_body := false
 
 # @AI:VAR indexed button groups: index matches mode/kind/column id
 var _modes: Array[Button] = []
@@ -81,6 +92,12 @@ func bind(page: HudSignalPage) -> void:
 	_times = [%GreenField, %YellowField, %AllRedField]
 	_channel_fields = [%ChannelWidth, %ChannelTaper, %ChannelIsland]
 	_style_controls()
+	set_process(false)
+	_preview_play.pressed.connect(_play_preview)
+	_follow_live.toggled.connect(_follow_running)
+	_timeline.seeked.connect(_seek_preview)
+	%PreviewEnd.pressed.connect(_end_preview)
+	_wait_pair.pressed.connect(_pair_wait)
 	HudStyle.adopt_collapsible(%RoadHeader, %RoadBody, %RoadArrow, false)
 	_length.set_value(8.0)
 	_times[0].set_value(0.0)
@@ -135,8 +152,9 @@ func bind(page: HudSignalPage) -> void:
 func _style_controls() -> void:
 	HudChromeStyle.style_primary(_save)
 	HudChromeStyle.set_button_icon(_save, "save", 17, HudChromeStyle.COLOR_ON_ACCENT)
-	for button: Button in [_back, _add, %DuplicatePhase, _remove, %Discard, %Continue, _reset, _guide_reset_source]:
+	for button: Button in [_back, _add, %DuplicatePhase, _remove, %Discard, %Continue, _reset, _guide_reset_source, _preview_play, %PreviewEnd, _wait_pair]:
 		HudChromeStyle.style_soft_tile(button, HudChromeStyle.RADIUS_SMALL, 10, 6)
+	HudChromeStyle.style_toggle_tile(_follow_live, HudChromeStyle.RADIUS_SMALL, 10, 6)
 	HudChromeStyle.set_button_icon(_back, "back", 16, Color.WHITE)
 	HudChromeStyle.set_button_icon(_add, "plus", 16, Color.WHITE)
 	HudChromeStyle.set_button_icon(%DuplicatePhase, "copy", 16, Color.WHITE)
@@ -195,6 +213,7 @@ func open(edge := -1, slot := -1) -> void:
 				break
 	_title.text = "路口 #%d" % _node
 	_live.text = ""
+	_live_window.x = -1
 	_shown_phase = -1
 	_guide_toggle.set_pressed_no_signal(false)
 	canvas.set_guide_mode(false)
@@ -205,6 +224,7 @@ func open(edge := -1, slot := -1) -> void:
 
 func close(force := false) -> void:
 	if visible:
+		_end_preview()
 		_finish_input()
 	if force and is_close_confirmation_open():
 		dismiss_close_confirmation()
@@ -239,6 +259,7 @@ func cancel_guide_selection() -> bool:
 
 
 func _set_guide_mode(enabled: bool) -> void:
+	_end_preview()
 	_finish_input()
 	_quick_toggle.set_pressed_no_signal(false)
 	canvas.set_guide_mode(enabled)
@@ -321,6 +342,40 @@ func _apply_controls(controls: PackedVector2Array) -> void:
 func _set_mode(mode: int) -> void:
 	_finish_input()
 	_page.set_lane_mode(_rows[canvas.selected].key, mode)
+
+
+func _pair_wait() -> void:
+	_finish_input()
+	_page.pair_wait_with_new_phase(_rows[canvas.selected].key)
+
+
+func _refresh_wait_guide(row: Dictionary) -> void:
+	_wait_guide.visible = row.wait_valid
+	_wait_pair.hide()
+	if not row.wait_valid:
+		return
+	var entering := PackedStringArray()
+	var released := PackedStringArray()
+	for i in canvas.draft.phases.size():
+		if canvas.draft.phases[i].green <= 0.0:
+			continue
+		match canvas.draft.lane_mode(i, row.key, row.arm):
+			SignalPlan.Mode.ENTER_WAIT: entering.append(str(i + 1))
+			SignalPlan.Mode.GO: released.append(str(i + 1))
+	_wait_guide.text = "进区  %s    →    放行  %s" % [
+		"未设置" if entering.is_empty() else "相位 " + "、".join(entering),
+		"未设置" if released.is_empty() else "相位 " + "、".join(released)]
+	_wait_guide.add_theme_color_override(&"font_color", HudStyle.COLOR_ROW_LABEL)
+	var mode := canvas.draft.lane_mode(canvas.phase, row.key, row.arm)
+	if canvas.draft.phases[canvas.phase].green <= 0.0:
+		_wait_guide.text += "\n当前绿灯为 0 秒，无法进区或放行。"
+	elif entering.is_empty() or (released.is_empty() and mode == SignalPlan.Mode.ENTER_WAIT):
+		_wait_pair.show()
+		_wait_pair.text = "相位 %d 进区，新增相位 %d 专用放行" % [canvas.phase + 1, canvas.phase + 2]
+	elif released.is_empty():
+		_wait_guide.text += "\n请在其他相位放行，或回到进区相位新增专用放行。"
+	if released.is_empty() or entering.is_empty():
+		_wait_guide.add_theme_color_override(&"font_color", HudJunctionCanvas.ORANGE)
 
 
 func _set_group_mode(mode: int) -> void:
@@ -429,9 +484,6 @@ func _refresh() -> void:
 	_guide_sidebar.visible = guiding
 	_sidebar.visible = not guiding
 	_live.visible = not guiding and not is_close_confirmation_open()
-	_enable.visible = not guiding
-	_crosswalks.visible = not guiding
-	%TracesSwitch.visible = not guiding
 	_refresh_guide_status()
 	_hint_text("")
 	_lane.select(canvas.selected)
@@ -473,30 +525,57 @@ func _refresh() -> void:
 			_details.text = ""
 		_details.visible = not _details.text.is_empty()
 	var on := canvas.draft != null
-	_quick_toggle.visible = on and not guiding
+	if not on and _preview != Preview.OFF:
+		_reset_preview()
+	var editing := _preview == Preview.OFF
+	%PreviewInfo.visible = not editing
+	%PreviewBar.visible = on and not guiding
+	_guide_toggle.visible = editing
+	_enable.visible = editing and not guiding
+	_crosswalks.visible = editing and not guiding
+	%TracesSwitch.visible = editing and not guiding
+	%RoadHeader.visible = editing
+	_waiting.visible = _waiting.visible and editing
+	_quick_toggle.visible = on and not guiding and editing
 	if not on:
 		_quick_toggle.set_pressed_no_signal(false)
 	for control: Control in [_commands, _timing]:
-		control.visible = on
-	_save.visible = on and (not guiding or is_close_confirmation_open())
-	_phases.visible = on and not guiding
+		control.visible = on and editing
+	_save.visible = on and editing and (not guiding or is_close_confirmation_open())
+	_phases.visible = on and not guiding and editing
 	_legend.visible = on and not guiding
 	_enable.set_pressed_no_signal(on)
 	_lane_live.visible = on
 	_show_lane_state(row.state)
 	_cycle.text = ""
 	_feedback.text = _page.feedback()
-	_feedback.visible = not _feedback.text.is_empty()
+	_feedback.visible = editing and not _feedback.text.is_empty()
 	if not on:
 		_live.text = ""
 		return
 	var plan := canvas.draft
 	var current := canvas.phase
+	var live := _preview == Preview.LIVE
+	var shown := _page.running_plan() if live else plan
+	_timeline.configure(shown, current if editing else -1)
+	_timeline.mouse_filter = Control.MOUSE_FILTER_IGNORE if live else Control.MOUSE_FILTER_STOP
+	_preview_play.disabled = plan.cycle_length() <= 0.0
+	_preview_play.text = "暂停" if _preview == Preview.PLAYING else ("继续播放" if _preview == Preview.PAUSED else "播放草稿")
+	_follow_live.set_pressed_no_signal(live)
+	_follow_live.disabled = _live_window.x < 0
+	%PreviewEnd.visible = not editing
+	if not guiding:
+		_cycle.text = "%s周期 %.1f 秒" % ["实况" if live else "草稿", shown.cycle_length()]
+	if not editing:
+		_render_preview(true)
+		return
+	_preview_status.text = "点击或拖动时间轴预览"
+	_preview_status.add_theme_color_override(&"font_color", HudStyle.COLOR_MUTED)
+	_timeline.cursor = -1.0
 	%PasteTiming.disabled = not _page.can_paste_timing()
 	%CommandsTitle.text = "相位 %d · %s" % [current + 1, "行人指令" if walk else "车道指令"]
 	_refresh_group(row)
-	if not guiding:
-		_cycle.text = "周期 %.1f 秒" % plan.cycle_length()
+	_refresh_wait_guide(row)
 	_save.text = "保存并返回" if is_close_confirmation_open() else ("保存方案 *" if _page.is_dirty() else "保存方案")
 	_remove.disabled = plan.phases.size() <= 1
 	var tabs_changed := _phase_list.get_child_count() != plan.phases.size()
@@ -551,25 +630,133 @@ func _choose_phase(index: int) -> void:
 		_page.select_phase(index)
 
 
+func _play_preview() -> void:
+	_finish_input()
+	if _preview == Preview.OFF or _preview == Preview.LIVE:
+		_timeline.configure(canvas.draft, -1)
+		_timeline.cursor = _timeline.time_before(canvas.phase)
+	_start_preview(Preview.PAUSED if _preview == Preview.PLAYING else Preview.PLAYING)
+
+
+func _follow_running(enabled: bool) -> void:
+	if enabled:
+		_finish_input()
+		_start_preview(Preview.LIVE)
+	else:
+		_end_preview()
+
+
+func _seek_preview(seconds: float) -> void:
+	_finish_input()
+	_timeline.cursor = seconds
+	if _preview == Preview.PAUSED:
+		_render_preview()
+	else:
+		_start_preview(Preview.PAUSED)
+
+
+func _start_preview(mode: Preview) -> void:
+	if _preview == Preview.OFF:
+		canvas.cancel_drag()
+		_quick_toggle.set_pressed_no_signal(false)
+		_restore_road_body = %RoadBody.visible
+		%RoadBody.hide()
+	_preview = mode
+	set_process(mode == Preview.PLAYING)
+	_refresh()
+
+
+func _reset_preview() -> void:
+	set_process(false)
+	_preview = Preview.OFF
+	canvas.preview_state = -1
+	canvas.preview_phase = -1
+	canvas.preview_plan = null
+	%RoadBody.visible = _restore_road_body
+
+
+func _end_preview() -> void:
+	if _preview != Preview.OFF:
+		_reset_preview()
+		_refresh()
+
+
+func _process(delta: float) -> void:
+	if _preview == Preview.PLAYING:
+		_timeline.cursor += delta
+		_render_preview()
+
+
+func _render_preview(force := false) -> void:
+	var plan := _timeline.plan
+	var cycle := plan.cycle_length()
+	if cycle <= 0.0:
+		_end_preview()
+		return
+	var live := _preview == Preview.LIVE
+	var window := _live_window if live else plan.window_at(_timeline.cursor, cycle)
+	var index := int(window.x)
+	var state := int(window.y)
+	if index < 0 or index >= plan.phases.size():
+		_end_preview()
+		return
+	_timeline.cursor = _timeline.time_before(index, state + 1) - window.z if live else fposmod(_timeline.cursor, cycle)
+	_timeline.queue_redraw()
+	_preview_status.text = "%s %d · %s %.1f 秒" % ["实况" if live else "草稿", index + 1, Timeline.LABELS[state], window.z]
+	if not force and index == canvas.preview_phase and state == canvas.preview_state:
+		return
+	canvas.preview_plan = plan
+	canvas.preview_phase = index
+	canvas.preview_state = state
+	canvas.queue_redraw()
+	_preview_status.add_theme_color_override(&"font_color", LIGHT_COLORS[state])
+	var lines := PackedStringArray()
+	var waiting := PackedStringArray()
+	for row in _rows:
+		var lamp := canvas.preview_lamp(row)
+		var label := "%s · %s" % [row.edge_label, row.label]
+		if lamp == SignalPlan.State.ENTER_WAIT:
+			waiting.append(label)
+		elif lamp == SignalPlan.State.GREEN or lamp == SignalPlan.State.YELLOW:
+			lines.append(label)
+	var title := "黄灯" if state == SignalPlan.State.YELLOW else "放行"
+	%PreviewInfo.text = "%s · %d\n%s" % [title, lines.size(), "\n".join(lines)]
+	if not waiting.is_empty():
+		%PreviewInfo.text += "\n\n只进待行区 · %d\n%s" % [waiting.size(), "\n".join(waiting)]
+	_show_lane_state(canvas.preview_lamp(_rows[canvas.selected]))
+
+
 func _monitor(statuses: Array) -> void:
 	if not visible or canvas.draft == null or _rows.is_empty():
 		return
 	for status: Dictionary in statuses:
 		if status.node == _node:
+			if not status.get("online", true) or status.index < 0:
+				break
 			var states: Dictionary = status.get("states", {})
 			for row in _rows:
 				row.state = states.get(row.key, -1)
-			_show_lane_state(_rows[canvas.selected].state)
+			_live_window = Vector3(status.index, status.state, status.remaining)
+			_follow_live.disabled = false
+			if _preview == Preview.LIVE:
+				_render_preview()
+			elif _preview == Preview.OFF:
+				_show_lane_state(_rows[canvas.selected].state)
 			_live.text = "运行相位 %d · %s %.1f 秒" % [status.index + 1, ["绿灯", "黄灯", "全红"][status.state], status.remaining]
 			_live.add_theme_color_override(&"font_color", LIGHT_COLORS[status.state])
-			break
+			return
+	_live_window.x = -1
+	_follow_live.disabled = true
+	_live.text = "信号机已停止"
+	if _preview == Preview.LIVE:
+		_end_preview()
 
 
 func _show_lane_state(state: int) -> void:
 	if state < 0 or state >= HudSignalPage.SIGNAL_STATE_LABELS.size():
 		_lane_live.text = ""
 		return
-	_lane_live.text = "实时 " + HudSignalPage.SIGNAL_STATE_LABELS[state]
+	_lane_live.text = ("预览 " if _preview in [Preview.PAUSED, Preview.PLAYING] else "实时 ") + HudSignalPage.SIGNAL_STATE_LABELS[state]
 	_lane_live.add_theme_color_override(&"font_color", HudSignalPage.SIGNAL_STATE_COLORS[state])
 
 

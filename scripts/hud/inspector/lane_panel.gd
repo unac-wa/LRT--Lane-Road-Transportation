@@ -6,13 +6,14 @@ extends HudBlock
 #@ai:tags=hud,inspector,lane,diagram,width,arrow,ramp,bike
 # @AI:INVARIANT _lanes is a UI-owned copy; lane index == _lanes index, option index == Lane.Kind / Lane.Arrow / Lane.ArrowSize
 # @AI:INVARIANT every programmatic widget write runs under _is_syncing; user edits leave through HudLaneBus or HudSurfaceBus
-# @AI:INVARIANT lane display number = lanes.size() - index, matching the diagram left-to-right order
+# @AI:INVARIANT lane display number = slot + 1, matching the junction editor
 # @AI:INVARIANT new lanes insert right after the selected lane; no selection inserts at index 0
 # @AI:WHY merged panel: the sample card shows the cross-section, lane props and road surface on one scroll page
 
 const MixedRoadFields := preload("res://scripts/game/app/model/mixed_road_fields.gd")
 const LaneDiagram := preload("res://scripts/hud/inspector/lane_diagram.gd")
 const EndSlideDiagram := preload("res://scripts/hud/inspector/end_slide_diagram.gd")
+const StationPanel := preload("res://scripts/hud/inspector/station_panel.gd")
 
 enum SectionAction { MARKINGS, REVERSE, KIND, INSERT, REMOVE }
 
@@ -30,7 +31,7 @@ const FONT_LABEL := 14
 const FONT_VALUE := 16
 const FONT_SMALL := 13
 const ICON_SIZE := 17
-const ARROW_TILE_HEIGHT := 30.0
+const ARROW_TILE_HEIGHT := 36.0
 const ARROW_COLUMNS := 7
 const KIND_ICONS: PackedStringArray = ["car", "bus", "bike", "tree", "guard", "guard"]
 const ARROW_ICONS: PackedStringArray = [
@@ -67,7 +68,11 @@ var _road_controls: VBoxContainer
 var _advanced_controls: VBoxContainer
 var _header_title: Label
 var _width_title: Label
+var _total_width_label: Label
 var _walk_mode := false
+var _station_panel: StationPanel
+var _whole_mode := true
+var _whole_controls: VBoxContainer
 
 # @AI:VAR header widgets: title, editable road width and width lock
 var _width_field: DragNumber
@@ -80,6 +85,7 @@ var _slide_row: HBoxContainer
 var _slide_fields: Array[DragNumber] = []
 var _empty_hint: Label
 var _add_button: Button
+var _whole_bike_options: VBoxContainer
 var _median_button: Button
 var _reverse_button: Button
 var _section_menu: PopupMenu
@@ -88,14 +94,22 @@ var _section_menu: PopupMenu
 var _traffic_fields: Array[Control] = []
 var _lane_props: VBoxContainer
 var _lane_title: Label
+var _previous_lane: Button
+var _next_lane: Button
+var _arrow_caption: Label
 var _lane_kind: OptionButton
 var _lane_width: DragNumber
 var _lane_speed: DragNumber
 var _lane_speed_lock: LockButton
 var _lane_setback: DragNumber
+var _median_setback_a: DragNumber
+var _median_setback_b: DragNumber
 var _dir_group := ButtonGroup.new()
+var _dir_row: HBoxContainer
 var _dir_forward: Button
 var _dir_reverse: Button
+var _setback_row: HBoxContainer
+var _median_setback_row: HBoxContainer
 var _arrow_grid: GridContainer
 var _arrow_group := ButtonGroup.new()
 var _arrow_buttons: Array[Button] = []
@@ -131,20 +145,27 @@ func build() -> void:
 	_body = get_node_or_null("Body") as VBoxContainer
 	if _body == null:
 		return
-	_build_header()
 	var root_body := _body
+	_station_panel = StationPanel.new()
+	root_body.add_child(_station_panel)
+	_station_panel.whole_mode_changed.connect(_set_whole_mode)
+	_station_panel.visibility_changed.connect(_update_bike_visibility)
+	_whole_controls = VBoxContainer.new()
+	root_body.add_child(_whole_controls)
+	_body = _whole_controls
+	_build_header()
 	_road_controls = VBoxContainer.new()
-	root_body.add_child(_road_controls)
+	_whole_controls.add_child(_road_controls)
 	_body = _road_controls
 	_build_diagram()
 	_build_actions()
 	_build_sidewalk_row()
 	_build_end_slides()
-	_body = root_body
+	_body = _whole_controls
 	_build_fold_row()
 	_build_lane_props()
 	_advanced_controls = VBoxContainer.new()
-	root_body.add_child(_advanced_controls)
+	_whole_controls.add_child(_advanced_controls)
 	_body = _advanced_controls
 	_build_advanced()
 	_body = root_body
@@ -336,6 +357,10 @@ func _build_header() -> void:
 
 # @AI:FN <=build ; cross-section diagram plus its right-click menu
 func _build_diagram() -> void:
+	_total_width_label = _make_label("", FONT_SMALL, HudChromeStyle.COLOR_MUTED)
+	_total_width_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	_total_width_label.tooltip_text = "车道组宽度 / 路段宽度"
+	_body.add_child(_total_width_label)
 	_diagram = LaneDiagram.new()
 	_diagram.custom_minimum_size = Vector2(0.0, DIAGRAM_HEIGHT)
 	_diagram.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -412,10 +437,49 @@ func _build_actions() -> void:
 	_reverse_button = _make_action_button("swap", "整组反向")
 	_reverse_button.pressed.connect(func() -> void: HudLaneBus.lane_group_reverse_requested.emit())
 	row.add_child(_reverse_button)
+	_whole_bike_options = VBoxContainer.new()
+	_body.add_child(_whole_bike_options)
+
+
+func _reset_bike_options() -> void:
+	for child in _whole_bike_options.get_children():
+		_whole_bike_options.remove_child(child)
+		child.queue_free()
+	for i in _lanes.size():
+		if _lanes[i].kind != Lane.Kind.BIKE:
+			continue
+		var option := CheckBox.new()
+		option.text = "增道时允许非机动车道 %02d 腾宽" % (i + 1)
+		option.set_meta(&"lane_id", _lanes[i].uid)
+		_whole_bike_options.add_child(option)
+	_update_bike_visibility()
+
+
+func _update_bike_visibility() -> void:
+	if _whole_bike_options != null:
+		_whole_bike_options.visible = _station_panel.visible and not _lane_width_locked and _whole_bike_options.get_child_count() > 0
+
+
+func selected_bike_ids() -> Array:
+	var ids := []
+	for option: CheckBox in _whole_bike_options.get_children():
+		if option.button_pressed:
+			ids.append(option.get_meta(&"lane_id"))
+	return ids
 
 
 # @AI:BLOCK tags=hud.surface,lane.props,kind,width,speed,arrow,setback
 # @AI:FN <=build ; selected lane title, kind, width, speed, direction, arrows and setback
+func _lane_step(delta: int, caption: String, hint: String) -> Button:
+	var button := Button.new()
+	button.text = caption
+	button.tooltip_text = hint
+	button.custom_minimum_size = Vector2(32, FIELD_HEIGHT)
+	HudChromeStyle.style_soft_tile(button, HudChromeStyle.RADIUS_SMALL, 4, 3)
+	button.pressed.connect(func() -> void: _on_lane_button_pressed(_selected_lane + delta))
+	return button
+
+
 func _build_lane_props() -> void:
 	_lane_props = VBoxContainer.new()
 	_lane_props.add_theme_constant_override(&"separation", 7)
@@ -426,7 +490,12 @@ func _build_lane_props() -> void:
 	_lane_props.add_child(title_row)
 	_lane_title = _make_label("车道 --", 16, HudChromeStyle.COLOR_ACCENT, true)
 	_lane_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_previous_lane = _lane_step(1, "‹", "选择横断面左侧相邻车道")
+	_next_lane = _lane_step(-1, "›", "选择横断面右侧相邻车道")
+	title_row.add_child(_previous_lane)
+	_lane_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	title_row.add_child(_lane_title)
+	title_row.add_child(_next_lane)
 	_lane_kind = OptionButton.new()
 	_lane_kind.custom_minimum_size = Vector2(172.0, FIELD_HEIGHT)
 	_lane_kind.size_flags_horizontal = Control.SIZE_SHRINK_END
@@ -467,6 +536,7 @@ func _build_lane_props() -> void:
 	var dir_row := HBoxContainer.new()
 	dir_row.add_theme_constant_override(&"separation", 9)
 	_lane_props.add_child(dir_row)
+	_dir_row = dir_row
 	var dir_label := _make_label("行驶方向", FONT_LABEL, HudChromeStyle.COLOR_TEXT_SOFT)
 	dir_label.custom_minimum_size.x = ROW_LABEL_WIDTH
 	dir_row.add_child(dir_label)
@@ -477,8 +547,14 @@ func _build_lane_props() -> void:
 	_dir_reverse.pressed.connect(_apply_forward.bind(false))
 	dir_row.add_child(_dir_reverse)
 	var arrow_label := _make_label("导向箭头", FONT_LABEL, HudChromeStyle.COLOR_TEXT_SOFT)
-	_lane_props.add_child(arrow_label)
-	_traffic_fields.append(arrow_label)
+	var arrow_header := HBoxContainer.new()
+	_lane_props.add_child(arrow_header)
+	_traffic_fields.append(arrow_header)
+	arrow_header.add_child(arrow_label)
+	_arrow_caption = _make_label("", FONT_LABEL, HudChromeStyle.COLOR_ACCENT)
+	_arrow_caption.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_arrow_caption.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	arrow_header.add_child(_arrow_caption)
 	# @AI:WHY grid 7 columns: 14 arrow tiles fit two compact rows at full panel width
 	_arrow_grid = GridContainer.new()
 	_arrow_grid.columns = ARROW_COLUMNS
@@ -498,14 +574,19 @@ func _build_lane_props() -> void:
 		if ARROW_ICONS[arrow_id].is_empty():
 			button.text = Lane.arrow_label(arrow_id)
 		else:
-			HudChromeStyle.set_button_icon(button, ARROW_ICONS[arrow_id], 20, Color.WHITE)
+			HudChromeStyle.set_button_icon(button, ARROW_ICONS[arrow_id], 24, Color.WHITE)
 			button.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		button.mouse_entered.connect(_show_arrow_caption.bind(arrow_id))
+		button.mouse_exited.connect(_show_arrow_caption)
+		button.focus_entered.connect(_show_arrow_caption.bind(arrow_id))
+		button.focus_exited.connect(_show_arrow_caption)
 		button.pressed.connect(_on_arrow_pressed.bind(arrow_id))
 		_arrow_grid.add_child(button)
 		_arrow_buttons.append(button)
 	var setback_row := HBoxContainer.new()
 	setback_row.add_theme_constant_override(&"separation", 9)
 	_lane_props.add_child(setback_row)
+	_setback_row = setback_row
 	_lane_setback = _make_number(0.0, Lane.SETBACK_MAX, 0.5, 0.0, 2)
 	_lane_setback.tooltip_text = "停止线退缩（米）\n0 = 与斑马线齐平"
 	_lane_setback.value_changed.connect(_on_lane_setback_changed)
@@ -523,6 +604,29 @@ func _build_lane_props() -> void:
 	var arrow_size := _make_group("箭头尺寸", _lane_arrow_size)
 	_traffic_fields.append(arrow_size)
 	setback_row.add_child(arrow_size)
+	_build_median_setback()
+
+
+# @AI:FN <=_build_lane_props ; independent median retreat fields for the a and b ends
+func _build_median_setback() -> void:
+	_median_setback_row = HBoxContainer.new()
+	_median_setback_row.add_theme_constant_override(&"separation", 9)
+	_lane_props.add_child(_median_setback_row)
+	var label := _make_label("隔离带退缩", FONT_LABEL, HudChromeStyle.COLOR_TEXT_SOFT)
+	label.custom_minimum_size.x = ROW_LABEL_WIDTH
+	_median_setback_row.add_child(label)
+	_median_setback_a = _make_number(0.0, Lane.SETBACK_MAX, 0.5, 0.0, 2)
+	_median_setback_a.tooltip_text = "隔离带 A 端退缩（米）\n0 = 不退缩"
+	_median_setback_a.value_changed.connect(_on_median_setback_changed.bind(false))
+	_median_setback_a.preview_changed.connect(_preview_setback.bind(&"lane_setback_a"))
+	_median_setback_a.preview_ended.connect(_diagram.clear_field_preview)
+	_median_setback_row.add_child(_make_tile(_median_setback_a, "m", "A"))
+	_median_setback_b = _make_number(0.0, Lane.SETBACK_MAX, 0.5, 0.0, 2)
+	_median_setback_b.tooltip_text = "隔离带 B 端退缩（米）\n0 = 不退缩"
+	_median_setback_b.value_changed.connect(_on_median_setback_changed.bind(true))
+	_median_setback_b.preview_changed.connect(_preview_setback.bind(&"lane_setback_b"))
+	_median_setback_b.preview_ended.connect(_diagram.clear_field_preview)
+	_median_setback_row.add_child(_make_tile(_median_setback_b, "m", "B"))
 
 
 # @AI:FN <=build ; left and right sidewalk widths
@@ -739,6 +843,7 @@ func _on_lanes_changed(group: LaneGroup, selected: int) -> void:
 		for lane in group.lanes:
 			_lanes.append(lane.copy())
 		_lane_speeds = group.speed_limits.duplicate()
+	_reset_bike_options()
 	if _lanes.is_empty():
 		_selected_lane = -1
 	else:
@@ -750,6 +855,7 @@ func _on_lanes_changed(group: LaneGroup, selected: int) -> void:
 func _on_lanes_cleared() -> void:
 	_lanes.clear()
 	_lane_speeds.clear()
+	_reset_bike_options()
 	_selected_lane = -1
 	_refresh_lane_controls()
 
@@ -855,24 +961,31 @@ func _on_bike_setbacks_changed(left: float, right: float) -> void:
 # @AI:BLOCK tags=hud.surface,refresh,mixed,bike
 # @AI:FN <=_on_lanes_changed, _on_lane_button_pressed ; enable matrix plus guarded mirror push
 func _refresh_lane_controls() -> void:
+	_station_panel.set_lane_index(_selected_lane)
 	var has_lane := _selected_lane >= 0 and _selected_lane < _lanes.size()
 	var is_median := has_lane and Lane.is_median(_lanes[_selected_lane].kind)
 	var is_rail := has_lane and Lane.is_rail(_lanes[_selected_lane].kind)
 	_lane_props.visible = has_lane and not _walk_mode
 	for field in _traffic_fields:
 		field.visible = not is_median
+	_dir_row.visible = has_lane and not is_median
+	_setback_row.visible = has_lane and not is_median
+	_median_setback_row.visible = has_lane and is_median
 	_empty_hint.visible = _lanes.is_empty()
-	_lane_title.text = ("车道 %02d" % (_lanes.size() - _selected_lane)) if has_lane else "车道 --"
+	_lane_title.text = ("车道 %02d" % (_selected_lane + 1)) if has_lane else "车道 --"
+	_previous_lane.disabled = not has_lane or _selected_lane >= _lanes.size() - 1
+	_next_lane.disabled = _selected_lane <= 0
+	_show_arrow_caption()
 	_lane_kind.disabled = not has_lane
 	_lane_width.editable = has_lane and not is_rail
 	_lane_speed.editable = has_lane and not is_median
 	_lane_speed_lock.disabled = not has_lane or is_median
-	_lane_setback.editable = has_lane
+	_lane_setback.editable = has_lane and not is_median
 	_lane_arrow_size.disabled = not has_lane or is_median
 	for arrow_button in _arrow_buttons:
 		arrow_button.disabled = not has_lane or is_median
-	_dir_forward.disabled = not has_lane
-	_dir_reverse.disabled = not has_lane
+	_dir_forward.disabled = not has_lane or is_median
+	_dir_reverse.disabled = not has_lane or is_median
 	_add_button.disabled = _lanes.is_empty()
 	_median_button.disabled = _lanes.is_empty()
 	_reverse_button.disabled = _lanes.is_empty()
@@ -883,14 +996,16 @@ func _refresh_lane_controls() -> void:
 		_lane_width.min_value = limits.x
 		_lane_width.max_value = limits.y
 		_lane_width.tooltip_text = Lane.width_hint(lane.kind) if is_median else "车道宽度"
-		_dir_forward.set_pressed_no_signal(lane.forward)
-		_dir_reverse.set_pressed_no_signal(not lane.forward)
+		_dir_forward.set_pressed_no_signal(lane.forward and not is_median)
+		_dir_reverse.set_pressed_no_signal(not lane.forward and not is_median)
 		_lane_width.clamp_enabled = false
 		_lane_width.set_value(Lane.fit_width(lane.kind, lane.width) if is_median else lane.width)
 		_lane_width.clamp_enabled = true
 		var speed := 0 if is_median else (_lane_speeds[_selected_lane] if _selected_lane < _lane_speeds.size() else 0)
 		_lane_speed.set_value(float(speed))
 		_lane_setback.set_value(lane.setback)
+		_median_setback_a.set_value(lane.setback_a)
+		_median_setback_b.set_value(lane.setback_b)
 		_lane_arrow_size.select(Lane.clamp_arrow_size(lane.arrow_size))
 		var arrow := Lane.clamp_arrow(lane.arrow)
 		for i in _arrow_buttons.size():
@@ -955,11 +1070,12 @@ func _refresh_diagram() -> void:
 
 # @AI:FN <=_refresh_lane_total, _preview_lane_width ; warn when lanes exceed the road width
 func _refresh_width_color(total: float, width: float) -> void:
-	var warn := not _lanes.is_empty() and total > width + HudStyle.TOTAL_WARN_MARGIN
-	_width_field.add_theme_color_override(&"font_color", HudChromeStyle.COLOR_DANGER if warn else HudChromeStyle.COLOR_ACCENT)
-	_width_field.add_theme_color_override(&"font_uneditable_color", HudChromeStyle.COLOR_DANGER if warn else HudChromeStyle.COLOR_ACCENT_HOVER)
-	var prefix := ("车道合计 %.2f m 超过道路总宽 %.2f m\n" % [total, width]) if warn else ""
-	_width_field.tooltip_text = prefix + "道路总宽"
+	var warn := total + 2.0 * absf(_lane_offset) > width + HudStyle.TOTAL_WARN_MARGIN
+	_total_width_label.visible = not _lanes.is_empty()
+	_total_width_label.text = "%.2f / %.2f m" % [total, width]
+	_total_width_label.add_theme_color_override(&"font_color",
+		HudChromeStyle.COLOR_DANGER if warn else HudChromeStyle.COLOR_MUTED)
+	_width_field.tooltip_text = "道路总宽"
 
 
 # @AI:FN <=_refresh_lane_total ; side bike lanes = spare space, direction follows outer lane
@@ -1018,7 +1134,8 @@ func _end_surface_preview() -> void:
 
 
 func _preview_setback(value: float, key: StringName) -> void:
-	_diagram.preview_field(key, _selected_lane if key == &"lane_setback" else -1, snappedf(value, 0.5))
+	var index := _selected_lane if key in [&"lane_setback", &"lane_setback_a", &"lane_setback_b"] else -1
+	_diagram.preview_field(key, index, snappedf(value, 0.5))
 
 
 func _preview_diagram_field(key: StringName, index: int, value: float) -> void:
@@ -1031,6 +1148,10 @@ func _preview_diagram_field(key: StringName, index: int, value: float) -> void:
 		&"lane_setback":
 			if index == _selected_lane:
 				_lane_setback.set_value(value)
+		&"lane_setback_a":
+			_median_setback_a.set_value(value)
+		&"lane_setback_b":
+			_median_setback_b.set_value(value)
 		&"bike_setback_left":
 			_bike_setback_left.set_value(value)
 		&"bike_setback_right":
@@ -1050,6 +1171,12 @@ func _end_diagram_field(key: StringName) -> void:
 		&"lane_setback":
 			if _selected_lane >= 0 and _selected_lane < _lanes.size():
 				_lane_setback.set_value(_lanes[_selected_lane].setback)
+		&"lane_setback_a":
+			if _selected_lane >= 0 and _selected_lane < _lanes.size():
+				_median_setback_a.set_value(_lanes[_selected_lane].setback_a)
+		&"lane_setback_b":
+			if _selected_lane >= 0 and _selected_lane < _lanes.size():
+				_median_setback_b.set_value(_lanes[_selected_lane].setback_b)
 		&"bike_setback_left", &"bike_setback_right":
 			_refresh_bike_row()
 	_is_syncing = false
@@ -1064,6 +1191,12 @@ func _commit_diagram_field(key: StringName, index: int, value: float) -> void:
 		&"lane_setback":
 			if index == _selected_lane:
 				_on_lane_setback_changed(value)
+		&"lane_setback_a":
+			if index == _selected_lane:
+				_on_median_setback_changed(value, false)
+		&"lane_setback_b":
+			if index == _selected_lane:
+				_on_median_setback_changed(value, true)
 		&"bike_setback_left", &"bike_setback_right":
 			_on_bike_setback_changed(value, key == &"bike_setback_left")
 
@@ -1108,7 +1241,7 @@ func _on_lane_kind_selected(index: int) -> void:
 
 # @AI:FN <=direction buttons, section menu, _on_lane_double_clicked ; write direction to the mirror and emit
 func _apply_forward(forward: bool) -> void:
-	if not _can_edit_lane():
+	if not _can_edit_lane() or Lane.is_median(_lanes[_selected_lane].kind):
 		return
 	_lanes[_selected_lane].forward = forward
 	_is_syncing = true
@@ -1119,12 +1252,23 @@ func _apply_forward(forward: bool) -> void:
 	HudLaneBus.lane_forward_changed.emit(_selected_lane, forward)
 
 
+func _show_arrow_caption(hover := -1) -> void:
+	if _selected_lane < 0 or _selected_lane >= _lanes.size():
+		_arrow_caption.text = ""
+		return
+	var current := Lane.clamp_arrow(_lanes[_selected_lane].arrow)
+	_arrow_caption.text = Lane.arrow_label(current)
+	if hover >= 0 and hover != current:
+		_arrow_caption.text += "  →  " + Lane.arrow_label(hover)
+
+
 # @AI:FN <=arrow toggle tiles ; guidance arrow shape of this lane
 func _on_arrow_pressed(arrow_id: int) -> void:
 	if not _can_edit_lane():
 		return
 	var clamped := Lane.clamp_arrow(arrow_id)
 	_lanes[_selected_lane].arrow = clamped
+	_show_arrow_caption()
 	_refresh_diagram()
 	HudLaneBus.lane_arrow_changed.emit(_selected_lane, clamped)
 
@@ -1140,7 +1284,7 @@ func _on_arrow_size_selected(size: int) -> void:
 
 # @AI:FN <=setback field ; manual stop-line retreat snapped to 0.5 m
 func _on_lane_setback_changed(value: float) -> void:
-	if not _can_edit_lane():
+	if not _can_edit_lane() or Lane.is_median(_lanes[_selected_lane].kind):
 		return
 	var setback := clampf(snappedf(value, 0.5), 0.0, Lane.SETBACK_MAX)
 	_is_syncing = true
@@ -1149,6 +1293,25 @@ func _on_lane_setback_changed(value: float) -> void:
 	_lanes[_selected_lane].setback = setback
 	_refresh_diagram()
 	HudLaneBus.lane_setback_changed.emit(_selected_lane, setback)
+
+
+# @AI:FN <=median setback fields, diagram ; independent median retreat per end snapped to 0.5 m
+func _on_median_setback_changed(value: float, at_b: bool) -> void:
+	if not _can_edit_lane():
+		return
+	var setback := clampf(snappedf(value, 0.5), 0.0, Lane.SETBACK_MAX)
+	_is_syncing = true
+	if at_b:
+		_median_setback_b.set_value(setback)
+	else:
+		_median_setback_a.set_value(setback)
+	_is_syncing = false
+	if at_b:
+		_lanes[_selected_lane].setback_b = setback
+	else:
+		_lanes[_selected_lane].setback_a = setback
+	_refresh_diagram()
+	HudLaneBus.median_setback_changed.emit(_selected_lane, at_b, setback)
 
 
 # @AI:FN <=speed lock button ; pressed = whole group, released = single lane
@@ -1225,6 +1388,7 @@ func _on_width_lock_toggled(pressed: bool) -> void:
 # @AI:FN <=HudSurfaceBus.lane_width_lock_changed, width_lock_state_changed ; mirror the lock
 func _on_width_lock_changed(on: bool) -> void:
 	_lane_width_locked = on
+	_reset_bike_options()
 	_width_lock.set_pressed_no_signal(on)
 	_width_lock.queue_redraw()
 	_width_field.editable = _walk_mode or not on
@@ -1233,6 +1397,8 @@ func _on_width_lock_changed(on: bool) -> void:
 
 # @AI:FN <=diagram.menu_requested ; right-click actions, remove disabled at MIN_LANES
 func _open_section_menu(point: Vector2) -> void:
+	var median := _selected_lane >= 0 and _selected_lane < _lanes.size() and Lane.is_median(_lanes[_selected_lane].kind)
+	_section_menu.set_item_disabled(SectionAction.REVERSE, median)
 	_section_menu.set_item_disabled(SectionAction.REMOVE, _lanes.size() <= LaneGroup.MIN_LANES)
 	_section_menu.popup(Rect2i(Vector2i(point), Vector2i.ZERO))
 
@@ -1312,6 +1478,8 @@ func set_sidewalk_mode(on: bool) -> void:
 	_walk_mode = on
 	if _road_controls == null:
 		return
+	_station_panel.set_enabled(not on)
+	_whole_controls.visible = _whole_mode or on
 	_road_controls.visible = not on
 	_lane_props.visible = not on and _selected_lane >= 0 and _selected_lane < _lanes.size()
 	_advanced_controls.visible = not on
@@ -1320,3 +1488,8 @@ func set_sidewalk_mode(on: bool) -> void:
 	_width_lock.visible = not on
 	_width_field.min_value = 1.0 if on else HudStyle.WIDTH_MIN
 	_width_field.editable = on or not _lane_width_locked
+
+
+func _set_whole_mode(whole: bool) -> void:
+	_whole_mode = whole
+	_whole_controls.visible = whole or _walk_mode

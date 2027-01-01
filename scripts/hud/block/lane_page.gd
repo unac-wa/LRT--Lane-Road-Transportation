@@ -47,6 +47,8 @@ var _sidewalks := Vector2.ZERO
 @onready var _lane_kind: OptionButton = %LaneKind
 @onready var _lane_speed: DragNumber = %LaneSpeed
 @onready var _lane_setback: DragNumber = %LaneSetback
+var _median_setback_b: DragNumber
+var _setback_label: Label
 @onready var _lane_arrow: OptionButton = %LaneArrowOption
 @onready var _lane_arrow_size: OptionButton = %LaneArrowSizeOption
 # @AI:VAR speed lock: pressed = whole group unified (default), released = single lane
@@ -94,6 +96,7 @@ var _lane_speed_single := false
 func build() -> void:
 	HudStyle.adopt_collapsible(_lane_header, _lane_body, _lane_arrow_control, true)
 	_bind_options()
+	_build_median_setback()
 	_bind_section()
 	HudLaneBus.lanes_changed.connect(_on_lanes_changed)
 	HudLaneBus.lanes_cleared.connect(_on_lanes_cleared)
@@ -130,6 +133,8 @@ func _bind_section() -> void:
 
 
 func _open_section_menu(point: Vector2) -> void:
+	var median := _selected_lane >= 0 and _selected_lane < _lanes.size() and Lane.is_median(_lanes[_selected_lane].kind)
+	_section_menu.set_item_disabled(SectionAction.REVERSE, median)
 	_section_menu.set_item_disabled(SectionAction.REMOVE, _lanes.size() <= LaneGroup.MIN_LANES)
 	_section_menu.popup(Rect2i(Vector2i(point), Vector2i.ZERO))
 
@@ -209,6 +214,20 @@ func _bind_options() -> void:
 	_bike_setback_right.value_changed.connect(_on_bike_setback_changed.bind(false))
 
 
+# @AI:FN <=build ; second median retreat field beside the shared setback widget
+func _build_median_setback() -> void:
+	var row := _lane_setback.get_parent()
+	_setback_label = row.get_child(0) as Label
+	_median_setback_b = DragNumber.new()
+	HudStyle.bind_number_field(_median_setback_b, 0.0, Lane.SETBACK_MAX, 0.5, 0.0, 2)
+	_median_setback_b.custom_minimum_size = Vector2(80, 0)
+	_median_setback_b.tooltip_text = "隔离带 B 端退缩（米）\n0 = 不退缩"
+	_median_setback_b.visible = false
+	_median_setback_b.value_changed.connect(_on_median_setback_changed.bind(true))
+	row.add_child(_median_setback_b)
+	row.move_child(_median_setback_b, _lane_setback.get_index() + 1)
+
+
 # @AI:BLOCK tags=hud.lane,row.pool
 # @AI:FN <=build, set_lanes ; rebuild from the mirror, only a growing count creates a row
 # @AI:WHY pool: set_lanes runs on every selection refresh; recreating N rows + N dropdowns each time was the cost
@@ -281,7 +300,10 @@ func _lane_text(index: int, lane: Lane) -> String:
 	var mixed_kind := _mixed_fields.is_lane_kind_mixed(index)
 	var kind := "混合值" if mixed_kind else Lane.kind_label(lane.kind)
 	if Lane.is_median(lane.kind) and not mixed_kind:
-		return "%02d   隔离带   %s   %s" % [index + 1, width, kind]
+		var text := "%02d   隔离带   %s   %s" % [index + 1, width, kind]
+		if lane.setback_a > 0.0 or lane.setback_b > 0.0:
+			text += "   退 A %.2f / B %.2f m" % [lane.setback_a, lane.setback_b]
+		return text
 	var direction := "正向" if lane.forward else "反向"
 	var speed := _lane_speeds[index] if index < _lane_speeds.size() else 0
 	var speed_text := ("%d km/h" % speed) if speed > 0 else "不限"
@@ -372,11 +394,16 @@ func _refresh_lane_controls() -> void:
 	_lane_scroll.visible = has_lane
 	_lane_props.visible = has_lane
 	_lane_hint.visible = not has_lane
-	_lane_dir.disabled = not has_lane
+	_lane_dir.visible = not is_median
+	_lane_dir.disabled = not has_lane or is_median
 	_lane_width.editable = has_lane and not is_rail
 	_lane_kind.disabled = not has_lane
 	_lane_speed.editable = has_lane and not is_median
 	_lane_setback.editable = has_lane
+	_lane_setback.tooltip_text = "隔离带 A 端退缩（米）\n0 = 不退缩" if is_median else "该车道停止线在路口前额外后退(仅移动停止线, 0 = 不退缩)"
+	_setback_label.text = "隔离带退缩" if is_median else "路口退缩"
+	_median_setback_b.visible = is_median
+	_median_setback_b.editable = has_lane and is_median
 	_lane_arrow.disabled = not has_lane or is_median
 	_lane_arrow_size.disabled = not has_lane or is_median
 	_lane_add.disabled = _lanes.is_empty()
@@ -396,7 +423,8 @@ func _refresh_lane_controls() -> void:
 		_lane_width.clamp_enabled = true
 		var speed := 0 if is_median else (_lane_speeds[_selected_lane] if _selected_lane < _lane_speeds.size() else 0)
 		_lane_speed.set_value(float(speed))
-		_lane_setback.set_value(lane.setback)
+		_lane_setback.set_value(lane.setback_a if is_median else lane.setback)
+		_median_setback_b.set_value(lane.setback_b if is_median else 0.0)
 		_lane_arrow.selected = Lane.clamp_arrow(lane.arrow)
 		_lane_arrow_size.selected = Lane.clamp_arrow_size(lane.arrow_size)
 	_refresh_mixed_fields()
@@ -545,7 +573,7 @@ func _apply_group_speed(speed: int) -> void:
 
 # @AI:FN -> main_base.gd:_on_lane_forward_changed -> RoadGraph.set_lane_forward
 func _on_lane_dir_selected(index: int) -> void:
-	if not _can_edit_lane():
+	if not _can_edit_lane() or Lane.is_median(_lanes[_selected_lane].kind):
 		return
 	var forward := index == HudStyle.LANE_DIRECTION_FORWARD
 	_lanes[_selected_lane].forward = forward
@@ -571,9 +599,27 @@ func _on_lane_setback_changed(value: float) -> void:
 	_is_syncing = true
 	_lane_setback.set_value(setback)
 	_is_syncing = false
+	if Lane.is_median(_lanes[_selected_lane].kind):
+		_lanes[_selected_lane].setback_a = setback
+		_refresh_lane_buttons()
+		HudLaneBus.median_setback_changed.emit(_selected_lane, false, setback)
+		return
 	_lanes[_selected_lane].setback = setback
 	_refresh_lane_buttons()
 	HudLaneBus.lane_setback_changed.emit(_selected_lane, setback)
+
+
+# @AI:FN <=median b field ; independent median retreat per end snapped to 0.5 m
+func _on_median_setback_changed(value: float, at_b: bool) -> void:
+	if not _can_edit_lane() or not Lane.is_median(_lanes[_selected_lane].kind):
+		return
+	var setback := clampf(snappedf(value, 0.5), 0.0, Lane.SETBACK_MAX)
+	_is_syncing = true
+	_median_setback_b.set_value(setback)
+	_is_syncing = false
+	_lanes[_selected_lane].setback_b = setback
+	_refresh_lane_buttons()
+	HudLaneBus.median_setback_changed.emit(_selected_lane, at_b, setback)
 
 
 # @AI:FN -> main_base.gd:_on_lane_arrow_changed ; guidance arrow shape of this lane

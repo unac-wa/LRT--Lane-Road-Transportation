@@ -133,6 +133,10 @@ func get_draft() -> SignalPlan:
 	return _draft
 
 
+func running_plan() -> SignalPlan:
+	return _plan
+
+
 # @AI:FN =>map editor
 func current_phase() -> int:
 	return -1 if _draft == null or _draft.phases.is_empty() else _phase_index
@@ -388,6 +392,35 @@ func add_phase(duplicate_current := false) -> void:
 	_phase_structure_dirty = true
 	_dirty_phases[_phase_index] = true
 	_error_label.text = ""
+	_refresh_phase_select()
+	_fill_phase()
+	draft_changed.emit()
+
+
+# This shortcut only adds a protected release. Reusing another traffic stream's
+# green interval needs an explicit lane command by the player.
+func pair_wait_with_new_phase(key: String) -> void:
+	_phase_row.finish_input()
+	if current_phase() < 0 or not _lane_rows.has(key) or not _lane_rows[key].accepts(SignalPlan.Mode.ENTER_WAIT):
+		return
+	if _draft.phases[_phase_index].green <= 0.0:
+		_error_label.text = "请先为进区相位设置绿灯时长"
+		draft_changed.emit()
+		return
+	var release := _phase_index + 1
+	_draft.set_lane_mode(_phase_index, key, SignalPlan.Mode.ENTER_WAIT)
+	_draft.add_phase(release)
+	for lane in _lanes:
+		_draft.set_lane_mode(release, lane.key, SignalPlan.Mode.GO if lane.key == key else SignalPlan.Mode.STOP)
+	var shifted: Dictionary[int, bool] = {}
+	for index in _dirty_phases:
+		shifted[index + 1 if index >= release else index] = true
+	_dirty_phases = shifted
+	_dirty_phases[_phase_index] = true
+	_dirty_phases[release] = true
+	_phase_structure_dirty = true
+	_error_label.text = ""
+	_status_label.text = "已在草稿中新增相位 %d，仅放行所选车道" % (release + 1)
 	_refresh_phase_select()
 	_fill_phase()
 	draft_changed.emit()

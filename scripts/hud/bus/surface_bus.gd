@@ -3,6 +3,10 @@ extends Node
 signal clearance_edited(target: float)
 signal pier_edited(index: int, station: float)
 signal bridge_changed(edge_id: int, target: float, stations: PackedFloat32Array, minimum: float, status: String)
+signal station_action(action: StringName, data: Dictionary)
+signal station_state(edge_id: int, edge: RoadEdge, lane_index: int, length: float, trim_a: float, trim_b: float)
+signal station_feedback(edge_id: int, message: String)
+signal station_range_picked(edge_id: int, start: float, end: float)
 
 # @AI:SPEC res://.trae/rules/AI_COMMENT_SPEC.md
 #@ai:role=hud_surface_bus|deps=mixed_road_fields.gd|callers=hud.gd,surface_page.gd,lane_page.gd,main.gd|risk=2

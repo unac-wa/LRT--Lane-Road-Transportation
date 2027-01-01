@@ -4,6 +4,7 @@
 [ext_resource type="Script" path="res://scripts/hud/widget/drag_number.gd" id="2_number"]
 [ext_resource type="Script" path="res://scripts/hud/widget/junction_canvas.gd" id="3_canvas"]
 [ext_resource type="Script" path="res://scripts/hud/widget/collapse_arrow.gd" id="4_arrow"]
+[ext_resource type="Script" path="res://scripts/hud/widget/signal_timeline.gd" id="5_timeline"]
 
 [ext_resource type="StyleBox" path="res://scenes/hud/rows/signal_stop.tres" id="choice_stop"]
 [ext_resource type="StyleBox" path="res://scenes/hud/rows/signal_go.tres" id="choice_go"]
@@ -184,6 +185,52 @@ focus_mode = 0
 mouse_default_cursor_shape = 2
 theme_override_font_sizes/font_size = 15
 text = "删除相位"
+
+[node name="PreviewBar" type="HBoxContainer" parent="Card/Stack"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_constants/separation = 8
+
+[node name="PreviewPlay" type="Button" parent="Card/Stack/PreviewBar"]
+unique_name_in_owner = true
+layout_mode = 2
+focus_mode = 0
+mouse_default_cursor_shape = 2
+tooltip_text = "从所选相位循环播放草稿，不影响模拟"
+text = "播放草稿"
+
+[node name="FollowLive" type="Button" parent="Card/Stack/PreviewBar"]
+unique_name_in_owner = true
+layout_mode = 2
+focus_mode = 0
+mouse_default_cursor_shape = 2
+toggle_mode = true
+tooltip_text = "跟随正在运行的已保存方案"
+text = "跟随实况"
+
+[node name="Timeline" type="Control" parent="Card/Stack/PreviewBar"]
+unique_name_in_owner = true
+layout_mode = 2
+custom_minimum_size = Vector2(96, 34)
+size_flags_horizontal = 3
+mouse_default_cursor_shape = 2
+script = ExtResource("5_timeline")
+
+[node name="PreviewStatus" type="Label" parent="Card/Stack/PreviewBar"]
+unique_name_in_owner = true
+layout_mode = 2
+custom_minimum_size = Vector2(182, 0)
+theme_override_font_sizes/font_size = 14
+horizontal_alignment = 1
+clip_text = true
+text = "点击或拖动时间轴预览"
+
+[node name="PreviewEnd" type="Button" parent="Card/Stack/PreviewBar"]
+unique_name_in_owner = true
+layout_mode = 2
+focus_mode = 0
+mouse_default_cursor_shape = 2
+text = "返回编辑"
 
 [node name="Work" type="HBoxContainer" parent="Card/Stack"]
 layout_mode = 2
@@ -383,6 +430,14 @@ theme_override_colors/font_color = Color(0.376471, 0.831373, 1, 1)
 theme_override_font_sizes/font_size = 16
 autowrap_mode = 3
 
+[node name="PreviewInfo" type="Label" parent="Card/Stack/Work/SidebarScroll/Sidebar"]
+unique_name_in_owner = true
+visible = false
+layout_mode = 2
+theme_override_font_sizes/font_size = 15
+theme_override_constants/line_spacing = 6
+autowrap_mode = 3
+
 [node name="Commands" type="VBoxContainer" parent="Card/Stack/Work/SidebarScroll/Sidebar"]
 unique_name_in_owner = true
 layout_mode = 2
@@ -480,6 +535,21 @@ layout_mode = 2
 mouse_default_cursor_shape = 2
 theme_override_font_sizes/font_size = 14
 text = "全放行"
+
+[node name="WaitGuide" type="Label" parent="Card/Stack/Work/SidebarScroll/Sidebar/Commands"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_font_sizes/font_size = 14
+autowrap_mode = 3
+
+[node name="WaitPair" type="Button" parent="Card/Stack/Work/SidebarScroll/Sidebar/Commands"]
+unique_name_in_owner = true
+layout_mode = 2
+focus_mode = 0
+mouse_default_cursor_shape = 2
+theme_override_font_sizes/font_size = 14
+tooltip_text = "仅改草稿。在当前相位后插入一个只放行此车道的新相位，其余车道和行人均等待。"
+text = "本相位进区，新增专用放行相位"
 
 [node name="Feedback" type="Label" parent="Card/Stack/Work/SidebarScroll/Sidebar"]
 unique_name_in_owner = true
